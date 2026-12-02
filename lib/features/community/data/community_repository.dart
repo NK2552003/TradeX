@@ -948,20 +948,22 @@ class CommunityRepository extends ChangeNotifier {
           .toUtc()
           .toIso8601String();
 
-      List<Map<String, dynamic>> rows = const <Map<String, dynamic>>[];
+      final List<Map<String, dynamic>> rows = <Map<String, dynamic>>[];
       bool usedRpc = false;
       try {
-        final dynamic rpcRes = await client.rpc(
+        final List<dynamic> rpcRes = await client.rpc<List<dynamic>>(
           'community_feed_delta_check',
           params: <String, dynamic>{
             'p_since': sinceIso,
             'p_limit': _postsPageSize,
           },
         );
-        if (rpcRes is List) {
-          rows = rpcRes.whereType<Map<String, dynamic>>().toList();
-          usedRpc = true;
+        for (final Object? item in rpcRes) {
+          if (item is Map) {
+            rows.add(Map<String, dynamic>.from(item));
+          }
         }
+        usedRpc = true;
       } on PostgrestException catch (error) {
         if (error.code != 'PGRST202' &&
             error.code != '42883' &&
@@ -971,7 +973,7 @@ class CommunityRepository extends ChangeNotifier {
       }
 
       if (!usedRpc) {
-        final dynamic query = client
+        var query = client
             .from('community_posts')
             .select(
               'id, author_id, created_at, '
@@ -979,22 +981,22 @@ class CommunityRepository extends ChangeNotifier {
             )
             .eq('is_public', true)
             .eq('moderation_status', 'approved');
-
-        final dynamic scoped = sinceIso != null
-            ? query.gte('created_at', sinceIso)
-            : query;
-
-        final dynamic res = await scoped
+        if (sinceIso != null) {
+          query = query.gte('created_at', sinceIso);
+        }
+        final List<Map<String, dynamic>> res = await query
             .order('created_at', ascending: false)
             .limit(_postsPageSize);
-        rows = (res as List).whereType<Map<String, dynamic>>().toList();
+        for (final Map<String, dynamic> item in res) {
+          rows.add(item);
+        }
       }
 
       if (_disposed) return 0;
 
       final Set<String> existingIds = _forYouPosts.map((p) => p.id).toSet();
-      final List<({String id, CommunityAuthor author})> discovered =
-          <({String id, CommunityAuthor author})>[];
+      final List<MapEntry<String, CommunityAuthor>> discovered =
+          <MapEntry<String, CommunityAuthor>>[];
 
       for (final Map<String, dynamic> row in rows) {
         final String id = row['id']?.toString().trim() ?? '';
@@ -1005,6 +1007,7 @@ class CommunityRepository extends ChangeNotifier {
             _blockedUsers.contains(authorId)) {
           continue;
         }
+        final Object? rawProfile = row['profiles'];
         final Map<String, dynamic>? profileMap = usedRpc
             ? <String, dynamic>{
                 'id': authorId,
@@ -1015,21 +1018,23 @@ class CommunityRepository extends ChangeNotifier {
                 'verified': row['author_verified'],
                 'subscription_tier': row['author_subscription_tier'],
               }
-            : row['profiles'] as Map<String, dynamic>?;
+            : (rawProfile is Map
+                  ? Map<String, dynamic>.from(rawProfile)
+                  : null);
         final CommunityAuthor author = mapProfileToCommunityAuthor(
           authorId: authorId,
           authorProfile: profileMap,
           isFollowing: _followedAuthorIds.contains(authorId),
         );
-        discovered.add((id: id, author: author));
+        discovered.add(MapEntry<String, CommunityAuthor>(id, author));
       }
 
       bool changed = false;
       int newlyAdded = 0;
       // Iterate oldest-to-newest so inserting at index 0 keeps newest first.
-      for (final item in discovered.reversed) {
-        final bool wasAlreadyPending = _pendingNewPostIds.contains(item.id);
-        if (_queuePendingNewPost(item.id, author: item.author)) {
+      for (final MapEntry<String, CommunityAuthor> item in discovered.reversed) {
+        final bool wasAlreadyPending = _pendingNewPostIds.contains(item.key);
+        if (_queuePendingNewPost(item.key, author: item.value)) {
           changed = true;
           if (!wasAlreadyPending) newlyAdded++;
         }
@@ -1117,26 +1122,29 @@ class CommunityRepository extends ChangeNotifier {
     if (ids.isEmpty) return false;
 
     try {
-      final client = SupabaseConfig.client!;
-      List<Map<String, dynamic>> rows = const <Map<String, dynamic>>[];
+      final client = SupabaseConfig.client;
+      if (client == null) return false;
+      final List<Map<String, dynamic>> rows = <Map<String, dynamic>>[];
       try {
-        final dynamic rpcRes = await client.rpc(
+        final List<dynamic> rpcRes = await client.rpc<List<dynamic>>(
           'community_posts_counters_sync',
           params: <String, dynamic>{'p_post_ids': ids},
         );
-        if (rpcRes is List) {
-          rows = rpcRes.whereType<Map<String, dynamic>>().toList();
+        for (final Object? item in rpcRes) {
+          if (item is Map) {
+            rows.add(Map<String, dynamic>.from(item));
+          }
         }
       } on PostgrestException catch (error) {
         if (error.code != 'PGRST202' && error.code != '42883') rethrow;
-        final dynamic fallbackRes = await client
+        final List<Map<String, dynamic>> fallbackRes = await client
             .from('community_posts')
             .select(
               'id, likes_count, comments_count, reposts_count, views_count, '
               'is_pinned, is_public, moderation_status',
             )
             .inFilter('id', ids);
-        rows = (fallbackRes as List).whereType<Map<String, dynamic>>().toList();
+        rows.addAll(fallbackRes);
       }
 
       if (_disposed) return false;
@@ -3967,16 +3975,15 @@ class CommunityRepository extends ChangeNotifier {
           <String, ({int wins, int total})>{};
       Future<void> loadTradeStats() async {
         try {
-          dynamic query = client
+          var query = client
               .from('journal_entries')
               .select('user_id, outcome, pnl, exit_price, opened_at, closed_at')
               .eq('is_public', true);
           if (cutoff != null) {
             query = query.gte('opened_at', cutoff.toIso8601String());
           }
-          final tradeRows = await query.limit(500);
-          for (final row in tradeRows as List) {
-            final r = row as Map<String, dynamic>;
+          final List<Map<String, dynamic>> tradeRows = await query.limit(500);
+          for (final r in tradeRows) {
             final uid = r['user_id']?.toString() ?? '';
             if (uid.isEmpty || _privateStatsAuthorIds.contains(uid)) continue;
             final outcome = r['outcome']?.toString().toLowerCase() ?? '';
@@ -4239,7 +4246,13 @@ class CommunityRepository extends ChangeNotifier {
         if (_isLoading) {
           _pendingFollowRefresh = true;
         } else if (_isUuid(author.id)) {
-          unawaited(fetchFromSupabase());
+          // Defer fetch to microtask so calling updateCurrentAuthor() during a
+          // widget build never triggers synchronous notifyListeners() -> setState().
+          Future<void>.microtask(() {
+            if (!_disposed && !_isLoading) {
+              unawaited(fetchFromSupabase());
+            }
+          });
         }
       } else if (tierChanged && author.id.isNotEmpty) {
         _applyAuthorCountsToCollections(targetAuthorId: author.id);

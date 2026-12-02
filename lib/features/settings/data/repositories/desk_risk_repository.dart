@@ -57,37 +57,24 @@ class DeskRiskRepositoryImpl implements DeskRiskRepository {
   Future<DeskRiskModel> getDeskRiskConfig() async {
     if (SupabaseConfig.isConfigured) {
       try {
-        final client = SupabaseConfig.client!;
+        final client = SupabaseConfig.client;
         final targetUserId = _resolveUserId();
-        if (targetUserId.isEmpty) return _config;
+        if (client == null || targetUserId.isEmpty) return _config;
 
-        try {
-          final configRow = await client
-              .from('desk_risk_configs')
-              .select(
-                'id, firm_name, base_currency, max_firm_leverage, '
-                'max_daily_loss_percent, max_total_drawdown_percent, '
-                'circuit_breaker_threshold_percent, auto_freeze_on_breach, '
-                'allow_crypto, allow_options, require_manager_order_approval, '
-                'approval_threshold_inr, updated_by, updated_at',
-              )
-              .order('updated_at', ascending: false)
-              .limit(1)
-              .maybeSingle();
-          if (configRow != null) {
-            _config = DeskRiskModel.fromJson(configRow);
-            return _config;
-          }
-        } catch (_) {}
-
-        final data = await client
-            .from('desk_risk_policies')
-            .select('*')
-            .eq('admin_id', targetUserId)
+        final configRow = await client
+            .from('desk_risk_configs')
+            .select(
+              'id, firm_name, base_currency, max_firm_leverage, '
+              'max_daily_loss_percent, max_total_drawdown_percent, '
+              'circuit_breaker_threshold_percent, auto_freeze_on_breach, '
+              'allow_crypto, allow_options, require_manager_order_approval, '
+              'approval_threshold_inr, updated_by, updated_at',
+            )
+            .order('updated_at', ascending: false)
+            .limit(1)
             .maybeSingle();
-
-        if (data != null) {
-          _config = DeskRiskModel.fromJson(data);
+        if (configRow != null) {
+          _config = DeskRiskModel.fromJson(configRow);
           return _config;
         }
       } catch (e) {
@@ -116,24 +103,15 @@ class DeskRiskRepositoryImpl implements DeskRiskRepository {
     _config = updated;
     if (SupabaseConfig.isConfigured) {
       try {
-        final client = SupabaseConfig.client!;
+        final client = SupabaseConfig.client;
+        if (client == null) return _config;
         final nowIso = DateTime.now().toUtc().toIso8601String();
         final configPayload = <String, dynamic>{
           ...updated.toJson(),
           'updated_by': targetUserId,
           'updated_at': nowIso,
         };
-
-        try {
-          await client.from('desk_risk_configs').upsert(configPayload);
-        } catch (_) {
-          final policyPayload = <String, dynamic>{
-            ...updated.toJson(),
-            'admin_id': targetUserId,
-            'updated_at': nowIso,
-          };
-          await client.from('desk_risk_policies').upsert(policyPayload);
-        }
+        await client.from('desk_risk_configs').upsert(configPayload);
       } catch (e) {
         debugPrint('DeskRiskRepositoryImpl.updateDeskRiskConfig error: $e');
         rethrow;

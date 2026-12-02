@@ -4,6 +4,7 @@ import 'package:alphajournal/features/market_data/presentation/market_root_scree
     deferred as deferred_market_root;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_search_overlay.dart';
 import 'package:alphajournal/features/community/presentation/widgets/public_record_detail_modal.dart';
 import 'package:alphajournal/core/ads/ad_config.dart';
@@ -425,9 +426,22 @@ class _AppScaffoldState extends State<AppScaffold> {
   }
 
   void _onCommunityRepoChanged() {
-    if (mounted) {
-      setState(() => _unread = _communityRepo.unreadNotifications);
+    if (!mounted) return;
+    final int nextUnread = _communityRepo.unreadNotifications;
+    if (nextUnread == _unread) return;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final int latest = _communityRepo.unreadNotifications;
+        if (latest != _unread) {
+          setState(() => _unread = latest);
+        }
+      });
+      return;
     }
+    setState(() => _unread = nextUnread);
   }
 
   void _openNotificationsOverlay() {
