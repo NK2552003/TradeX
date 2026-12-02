@@ -177,7 +177,7 @@ class _AppScaffoldState extends State<AppScaffold> {
   late final MessagesRepository _messagesRepo = MessagesRepository(
     autoConnect: false,
   );
-  late final CopilotController _aiRepo = CopilotController();
+  late final CopilotController _aiRepo = CopilotController(eagerLoad: false);
   bool _aiRepoWasConnected = false;
   final GlobalKey<MessagesRootScreenState> _messagesKey =
       GlobalKey<MessagesRootScreenState>();

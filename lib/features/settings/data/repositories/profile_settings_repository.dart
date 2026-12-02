@@ -259,10 +259,31 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
     displayName: 'Your account',
     role: UserRole.customer,
   );
+  static const Duration _profileCacheTtl = Duration(minutes: 5);
+  static const Duration _identitiesCacheTtl = Duration(seconds: 60);
+  String? _profileSyncedUserId;
+  DateTime? _profileSyncedAt;
+  Future<UserProfileModel>? _inFlightProfile;
+  Map<String, dynamic>? _cachedNotificationSettings;
+  String? _identitiesCachedUserId;
+  DateTime? _identitiesCachedAt;
+  List<UserIdentity>? _cachedIdentities;
+  Future<List<UserIdentity>>? _inFlightIdentities;
+
+  Map<String, dynamic>? get cachedNotificationSettings =>
+      _cachedNotificationSettings;
 
   /// Clears in-memory cached profile state on logout or account switch so the
   /// next user never inherits a prior session's identity or subscription tier.
   void clearCachedProfile() {
+    _profileSyncedUserId = null;
+    _profileSyncedAt = null;
+    _inFlightProfile = null;
+    _cachedNotificationSettings = null;
+    _identitiesCachedUserId = null;
+    _identitiesCachedAt = null;
+    _cachedIdentities = null;
+    _inFlightIdentities = null;
     _profile = UserProfileModel(
       id: '',
       handle: '',
@@ -349,54 +370,82 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
           return cachedProfile;
         }
 
-        const profileCols =
-            'id, handle, email, display_name, role, status, admin_key, '
-            'referral_code, referred_by_code, bio, avatar_url, experience_level, '
-            'trading_style, location, website, avg_hold_duration, primary_market, '
-            'top_strategy, risk_mantra, public_stats, public_journals, '
-            'notification_settings, subscription_tier, followers_count, '
-            'following_count, posts_count, win_rate, verified, created_at, '
-            'updated_at';
-        final res = await client
-            .from('profiles')
-            .select(profileCols)
-            .eq('id', targetUserId)
-            .maybeSingle();
-
-        if (res != null) {
-          final parsed = UserProfileModel.fromJson(res);
-          final notif = res['notification_settings'] is Map
-              ? Map<String, dynamic>.from(res['notification_settings'] as Map)
-              : null;
-          final bool resolvedStats =
-              res['public_stats'] as bool? ??
-              notif?['public_stats'] as bool? ??
-              savedStats ??
-              parsed.publicStats;
-          final bool resolvedJournals =
-              res['public_journals'] as bool? ??
-              notif?['public_journals'] as bool? ??
-              savedJournals ??
-              parsed.publicJournals;
-          final normalizedAvatar =
-              parsed.avatarUrl != null && parsed.avatarUrl!.trim().isNotEmpty
-              ? SupabaseStorageEgress.resolvePublicCdnUrl(
-                  client: client,
-                  bucket: SupabaseStorageEgress.avatars.bucketId,
-                  ref: parsed.avatarUrl!,
-                )
-              : parsed.avatarUrl;
-          _profile = parsed.copyWith(
-            avatarUrl: normalizedAvatar,
-            publicStats: resolvedStats,
-            publicJournals: resolvedJournals,
-          );
-          // Authoritative tier in live Supabase mode comes from
-          // AccountAccessGate (`get_my_admin_access`) and CustomerQuotaUsage
-          // (`get_customer_quota_usage`), which evaluate `effective_tier`
-          // (subscriptions, admin overrides, and affiliate milestones).
-          // Advisory `profiles.subscription_tier` must never overwrite it.
+        final now = DateTime.now();
+        if (_profileSyncedUserId == targetUserId &&
+            _profileSyncedAt != null &&
+            now.difference(_profileSyncedAt!) < _profileCacheTtl &&
+            _profile.id == targetUserId) {
           return _profile;
+        }
+        if (_inFlightProfile != null && _profileSyncedUserId == targetUserId) {
+          return await _inFlightProfile!;
+        }
+
+        _profileSyncedUserId = targetUserId;
+        final future = () async {
+          const profileCols =
+              'id, handle, email, display_name, role, status, admin_key, '
+              'referral_code, referred_by_code, bio, avatar_url, experience_level, '
+              'trading_style, location, website, avg_hold_duration, primary_market, '
+              'top_strategy, risk_mantra, public_stats, public_journals, '
+              'notification_settings, subscription_tier, followers_count, '
+              'following_count, posts_count, win_rate, verified, created_at, '
+              'updated_at';
+          final res = await client
+              .from('profiles')
+              .select(profileCols)
+              .eq('id', targetUserId)
+              .maybeSingle();
+
+          if (res != null) {
+            final parsed = UserProfileModel.fromJson(res);
+            final notif = res['notification_settings'] is Map
+                ? Map<String, dynamic>.from(
+                    res['notification_settings'] as Map,
+                  )
+                : null;
+            _cachedNotificationSettings = notif;
+            final bool resolvedStats =
+                res['public_stats'] as bool? ??
+                notif?['public_stats'] as bool? ??
+                savedStats ??
+                parsed.publicStats;
+            final bool resolvedJournals =
+                res['public_journals'] as bool? ??
+                notif?['public_journals'] as bool? ??
+                savedJournals ??
+                parsed.publicJournals;
+            final normalizedAvatar =
+                parsed.avatarUrl != null && parsed.avatarUrl!.trim().isNotEmpty
+                ? SupabaseStorageEgress.resolvePublicCdnUrl(
+                    client: client,
+                    bucket: SupabaseStorageEgress.avatars.bucketId,
+                    ref: parsed.avatarUrl!,
+                  )
+                : parsed.avatarUrl;
+            _profile = parsed.copyWith(
+              avatarUrl: normalizedAvatar,
+              publicStats: resolvedStats,
+              publicJournals: resolvedJournals,
+            );
+            _profileSyncedUserId = targetUserId;
+            _profileSyncedAt = DateTime.now();
+            // Authoritative tier in live Supabase mode comes from
+            // AccountAccessGate (`get_my_admin_access`) and CustomerQuotaUsage
+            // (`get_customer_quota_usage`), which evaluate `effective_tier`
+            // (subscriptions, admin overrides, and affiliate milestones).
+            // Advisory `profiles.subscription_tier` must never overwrite it.
+            return _profile;
+          }
+          return _profile;
+        }();
+        _inFlightProfile = future;
+        try {
+          return await future;
+        } finally {
+          if (identical(_inFlightProfile, future)) {
+            _inFlightProfile = null;
+          }
         }
       } catch (e) {
         debugPrint('[ProfileSettingsRepository] getProfile error: $e');
@@ -548,6 +597,11 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
           publicStats: _profile.publicStats,
           publicJournals: _profile.publicJournals,
         );
+        _cachedNotificationSettings = res['notification_settings'] is Map
+            ? Map<String, dynamic>.from(res['notification_settings'] as Map)
+            : notifSettings;
+        _profileSyncedUserId = targetUserId;
+        _profileSyncedAt = DateTime.now();
       } catch (e) {
         debugPrint('[ProfileSettingsRepository] updateProfile error: $e');
       }
@@ -708,21 +762,59 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
 
   final List<ConnectedAccount> _demoConnectedAccounts = <ConnectedAccount>[];
 
+  Future<List<UserIdentity>> _loadUserIdentities(
+    SupabaseClient client, {
+    bool force = false,
+  }) async {
+    final userId = client.auth.currentUser?.id;
+    if (userId == null || userId.isEmpty) return const <UserIdentity>[];
+    final now = DateTime.now();
+    if (!force &&
+        _identitiesCachedUserId == userId &&
+        _cachedIdentities != null &&
+        _identitiesCachedAt != null &&
+        now.difference(_identitiesCachedAt!) < _identitiesCacheTtl) {
+      return _cachedIdentities!;
+    }
+    if (!force &&
+        _inFlightIdentities != null &&
+        _identitiesCachedUserId == userId) {
+      return await _inFlightIdentities!;
+    }
+    _identitiesCachedUserId = userId;
+    final future = () async {
+      try {
+        final identities = await client.auth.getUserIdentities();
+        if (identities.isNotEmpty) {
+          _cachedIdentities = identities;
+          _identitiesCachedAt = DateTime.now();
+          return identities;
+        }
+      } catch (_) {}
+      final fallback = client.auth.currentUser?.identities ?? const [];
+      _cachedIdentities = fallback;
+      _identitiesCachedAt = DateTime.now();
+      return fallback;
+    }();
+    _inFlightIdentities = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightIdentities, future)) {
+        _inFlightIdentities = null;
+      }
+    }
+  }
+
   @override
   Future<bool> hasEmailIdentity() async {
     final client = SupabaseConfig.client;
     if (!SupabaseConfig.isConfigured || client?.auth.currentUser == null) {
       return true;
     }
-    try {
-      final identities = await client!.auth.getUserIdentities();
-      if (identities.isNotEmpty) {
-        return identities.any((i) => i.provider == 'email');
-      }
-    } catch (_) {}
-    final cached = client!.auth.currentUser?.identities;
-    if (cached != null && cached.isNotEmpty) {
-      return cached.any((i) => i.provider == 'email');
+    final identities = await _loadUserIdentities(client!);
+    if (identities.isNotEmpty) {
+      return identities.any((i) => i.provider == 'email');
     }
     return false;
   }
@@ -830,15 +922,7 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
     if (client?.auth.currentUser == null) {
       return [];
     }
-    List<UserIdentity> identities;
-    try {
-      identities = await client!.auth.getUserIdentities();
-    } catch (_) {
-      identities = client!.auth.currentUser?.identities ?? const [];
-    }
-    if (identities.isEmpty) {
-      identities = client.auth.currentUser?.identities ?? const [];
-    }
+    final identities = await _loadUserIdentities(client!);
     return [
       for (final identity in identities.where(
         (i) => i.provider == 'google' || i.provider == 'apple',
@@ -879,6 +963,8 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
     }
     try {
       await client.auth.unlinkIdentity(identity);
+      _cachedIdentities = null;
+      _identitiesCachedAt = null;
     } on AuthException catch (e) {
       throw StateError(e.message);
     }

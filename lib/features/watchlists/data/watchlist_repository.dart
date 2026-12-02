@@ -8,6 +8,7 @@ import 'package:alphajournal/features/market_data/data/asset_market_repository.d
 import 'package:alphajournal/features/market_data/models/market_snapshot.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show CountOption;
 
 abstract class WatchlistRepository {
   Future<List<AppTicker>> getWatchlistTickers({String? category});
@@ -142,7 +143,8 @@ class WatchlistRepositoryImpl implements WatchlistRepository {
           final remote = await client
               .from('watchlist_items')
               .select('ticker, category, is_favorite, watchlists!inner(user_id, name)')
-              .eq('watchlists.user_id', user.id);
+              .eq('watchlists.user_id', user.id)
+              .limit(500);
           rows = (remote as List)
               .whereType<Map>()
               .map((m) => Map<String, dynamic>.from(m))
@@ -230,12 +232,12 @@ class WatchlistRepositoryImpl implements WatchlistRepository {
       final client = SupabaseConfig.client!;
       final user = client.auth.currentUser;
       if (user == null) throw StateError('Sign in to create watchlists.');
-      final existing = await client
+      final existingCount = await client
           .from('watchlists')
-          .select('id')
+          .count()
           .eq('user_id', user.id);
       await CustomerLimitations.assertCanCreateWatchlist(
-        currentWatchlistCount: existing.length,
+        currentWatchlistCount: existingCount,
       );
       await client.from('watchlists').insert({
         'user_id': user.id,
@@ -322,7 +324,8 @@ class WatchlistRepositoryImpl implements WatchlistRepository {
         .from('watchlist_items')
         .select('id, alert_armed, watchlists!inner(user_id)')
         .eq('ticker', symbol)
-        .eq('watchlists.user_id', user.id);
+        .eq('watchlists.user_id', user.id)
+        .limit(1);
     if (items.isEmpty) {
       throw StateError(
         'Add this symbol to a watchlist before creating an alert.',
@@ -330,13 +333,15 @@ class WatchlistRepositoryImpl implements WatchlistRepository {
     }
     final bool alreadyArmed = items.first['alert_armed'] == true;
     if (!alreadyArmed) {
-      final armedRows = await client
+      final armedRes = await client
           .from('watchlist_items')
           .select('id, watchlists!inner(user_id)')
           .eq('alert_armed', true)
-          .eq('watchlists.user_id', user.id);
+          .eq('watchlists.user_id', user.id)
+          .limit(1)
+          .count(CountOption.exact);
       await CustomerLimitations.assertCanCreatePriceAlert(
-        currentAlertCount: armedRows.length,
+        currentAlertCount: armedRes.count,
       );
     }
     await client

@@ -357,22 +357,44 @@ class AdminConsoleRepository {
             .select(
               'id,handle,display_name,email,subscription_tier,status,role,created_at',
             )
-            .order('created_at', ascending: false);
+            .order('created_at', ascending: false)
+            .limit(200);
 
         if (rows.isNotEmpty) {
-          // Also fetch counts of trader_notes, journal_entries, strategies per user
-          final notesRows = await client
-              .from('trader_notes')
-              .select('user_id')
-              .catchError((_) => <dynamic>[]);
-          final journalsRows = await client
-              .from('journal_entries')
-              .select('user_id')
-              .catchError((_) => <dynamic>[]);
-          final strategiesRows = await client
-              .from('strategies')
-              .select('user_id')
-              .catchError((_) => <dynamic>[]);
+          final List<String> profileIds = rows
+              .whereType<Map<String, dynamic>>()
+              .map((r) => r['id']?.toString() ?? '')
+              .where((id) => id.isNotEmpty)
+              .toList(growable: false);
+          // Fetch scoped counts of trader_notes, journal_entries, strategies in parallel
+          final List<List<dynamic>> countResults = profileIds.isEmpty
+              ? const <List<dynamic>>[<dynamic>[], <dynamic>[], <dynamic>[]]
+              : await Future.wait<List<dynamic>>(<Future<List<dynamic>>>[
+                  client
+                      .from('trader_notes')
+                      .select('user_id')
+                      .inFilter('user_id', profileIds)
+                      .limit(5000)
+                      .then<List<dynamic>>((v) => v)
+                      .catchError((_) => <dynamic>[]),
+                  client
+                      .from('journal_entries')
+                      .select('user_id')
+                      .inFilter('user_id', profileIds)
+                      .limit(5000)
+                      .then<List<dynamic>>((v) => v)
+                      .catchError((_) => <dynamic>[]),
+                  client
+                      .from('strategies')
+                      .select('user_id')
+                      .inFilter('user_id', profileIds)
+                      .limit(5000)
+                      .then<List<dynamic>>((v) => v)
+                      .catchError((_) => <dynamic>[]),
+                ]);
+          final notesRows = countResults[0];
+          final journalsRows = countResults[1];
+          final strategiesRows = countResults[2];
 
           final Map<String, int> noteCounts = <String, int>{};
           final Map<String, int> journalCounts = <String, int>{};
@@ -521,7 +543,8 @@ class AdminConsoleRepository {
         final rows = await SupabaseConfig.client!
             .from('desk_order_approvals')
             .select('*')
-            .order('created_at', ascending: false);
+            .order('created_at', ascending: false)
+            .limit(200);
         if ((rows as List).isNotEmpty) {
           _orderApprovals = rows
               .whereType<Map<String, dynamic>>()
@@ -685,7 +708,8 @@ class AdminConsoleRepository {
         final rows = await SupabaseConfig.client!
             .from('desk_risk_breaches')
             .select('*')
-            .order('created_at', ascending: false);
+            .order('created_at', ascending: false)
+            .limit(200);
         if ((rows as List).isNotEmpty) {
           _riskBreaches = rows
               .whereType<Map<String, dynamic>>()

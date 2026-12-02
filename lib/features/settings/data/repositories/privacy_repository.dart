@@ -160,11 +160,20 @@ class PrivacyRepositoryImpl implements PrivacyRepository {
 
         final profile = await ProfileSettingsRepositoryImpl.instance
             .getProfile();
-        final res = await client
-            .from('profiles')
-            .select('notification_settings')
-            .eq('id', targetUserId)
-            .maybeSingle();
+        Map<String, dynamic>? notif =
+            ProfileSettingsRepositoryImpl.instance.cachedNotificationSettings;
+        if (notif == null) {
+          final res = await client
+              .from('profiles')
+              .select('notification_settings')
+              .eq('id', targetUserId)
+              .maybeSingle();
+          if (res != null) {
+            notif = res['notification_settings'] is Map
+                ? Map<String, dynamic>.from(res['notification_settings'] as Map)
+                : <String, dynamic>{};
+          }
+        }
 
         unawaited(
           StaleCacheStore.markThrottleWindow(
@@ -172,10 +181,7 @@ class PrivacyRepositoryImpl implements PrivacyRepository {
             actor: targetUserId,
           ),
         );
-        if (res != null) {
-          final notif = res['notification_settings'] is Map
-              ? Map<String, dynamic>.from(res['notification_settings'] as Map)
-              : <String, dynamic>{};
+        if (notif != null) {
           final msgPriv = notif['message_privacy'] is Map
               ? Map<String, dynamic>.from(notif['message_privacy'] as Map)
               : <String, dynamic>{};

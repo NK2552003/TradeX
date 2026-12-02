@@ -1,4 +1,4 @@
-import 'dart:async' show unawaited;
+import 'dart:async' show Completer, scheduleMicrotask, unawaited;
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -42,6 +42,18 @@ class AssetMarketRepository {
   final Map<String, Map<String, dynamic>> _detailCache = {};
   final Map<String, List<double>> _sparkCache = {};
   final Map<String, Future<List<double>>> _inFlightSparks = {};
+  final Map<String, Completer<List<double>>> _pendingSparkCompleters = {};
+  bool _sparkBatchScheduled = false;
+  final Map<String, ({MarketPageResult<MarketInstrument> value, DateTime expiresAt})>
+      _instrumentsPageCache = {};
+  final Map<String, Future<MarketPageResult<MarketInstrument>>>
+      _instrumentsPageInFlight = {};
+  final Map<String, ({MarketPageResult<Map<String, dynamic>> value, DateTime expiresAt})>
+      _coveragePageCache = {};
+  final Map<String, Future<MarketPageResult<Map<String, dynamic>>>>
+      _coveragePageInFlight = {};
+  static const Duration _pageCacheTtl = Duration(minutes: 2);
+  static const int _maxPageCacheEntries = 32;
   DateTime? _snapshotExpiresAt;
   Future<MarketSnapshot>? _communityPreviewSnapshot;
   DateTime? _communityPreviewExpiresAt;
@@ -65,6 +77,10 @@ class AssetMarketRepository {
     _screenerCache.clear();
     _detailCache.clear();
     _sparkCache.clear();
+    _instrumentsPageCache.clear();
+    _instrumentsPageInFlight.clear();
+    _coveragePageCache.clear();
+    _coveragePageInFlight.clear();
     _snapshot = null;
     _snapshotExpiresAt = null;
     if (_enableDiskCache) {
@@ -395,6 +411,44 @@ class AssetMarketRepository {
       return MarketPageResult(items: items, totalCount: total);
     }
 
+    final cacheKey = '$page|$pageSize|$sort|$q';
+    final cached = _instrumentsPageCache[cacheKey];
+    if (cached != null && cached.expiresAt.isAfter(DateTime.now())) {
+      return cached.value;
+    }
+    final inFlight = _instrumentsPageInFlight[cacheKey];
+    if (inFlight != null) return inFlight;
+
+    final future = _loadInstrumentsPageFromDb(
+      page: page,
+      pageSize: pageSize,
+      q: q,
+      sort: sort,
+    );
+    _instrumentsPageInFlight[cacheKey] = future;
+    try {
+      final result = await future;
+      if (_instrumentsPageCache.length >= _maxPageCacheEntries) {
+        _instrumentsPageCache.remove(_instrumentsPageCache.keys.first);
+      }
+      _instrumentsPageCache[cacheKey] = (
+        value: result,
+        expiresAt: DateTime.now().add(_pageCacheTtl),
+      );
+      return result;
+    } finally {
+      if (identical(_instrumentsPageInFlight[cacheKey], future)) {
+        _instrumentsPageInFlight.remove(cacheKey);
+      }
+    }
+  }
+
+  Future<MarketPageResult<MarketInstrument>> _loadInstrumentsPageFromDb({
+    required int page,
+    required int pageSize,
+    required String q,
+    required String sort,
+  }) async {
     final client = _database;
     final from = page * pageSize;
     final to = from + pageSize - 1;
@@ -623,6 +677,42 @@ class AssetMarketRepository {
       );
     }
 
+    final cacheKey = '$page|$pageSize|$q';
+    final cached = _coveragePageCache[cacheKey];
+    if (cached != null && cached.expiresAt.isAfter(DateTime.now())) {
+      return cached.value;
+    }
+    final inFlight = _coveragePageInFlight[cacheKey];
+    if (inFlight != null) return inFlight;
+
+    final future = _loadCoveragePageFromDb(
+      page: page,
+      pageSize: pageSize,
+      q: q,
+    );
+    _coveragePageInFlight[cacheKey] = future;
+    try {
+      final result = await future;
+      if (_coveragePageCache.length >= _maxPageCacheEntries) {
+        _coveragePageCache.remove(_coveragePageCache.keys.first);
+      }
+      _coveragePageCache[cacheKey] = (
+        value: result,
+        expiresAt: DateTime.now().add(_pageCacheTtl),
+      );
+      return result;
+    } finally {
+      if (identical(_coveragePageInFlight[cacheKey], future)) {
+        _coveragePageInFlight.remove(cacheKey);
+      }
+    }
+  }
+
+  Future<MarketPageResult<Map<String, dynamic>>> _loadCoveragePageFromDb({
+    required int page,
+    required int pageSize,
+    required String q,
+  }) async {
     final client = _database;
     final from = page * pageSize;
     final to = from + pageSize - 1;
@@ -2276,35 +2366,32 @@ class AssetMarketRepository {
     return out;
   }
 
-  /// Lazy sparkline loader for on-demand chart rendering
-  Future<List<double>> getSpark(String symbol) async {
+  /// Lazy sparkline loader for on-demand chart rendering.
+  /// Coalesces same-frame [getSpark] calls into a single batched
+  /// `stock_price_history` `.inFilter('ticker', ...)` query to prevent N+1 DB
+  /// fan-out across market mover lists and watchlists.
+  Future<List<double>> getSpark(String symbol) {
     if (_sparkCache.containsKey(symbol)) {
-      return _sparkCache[symbol]!;
+      return Future<List<double>>.value(_sparkCache[symbol]!);
     }
     final existing = _inFlightSparks[symbol];
     if (existing != null) {
       return existing;
     }
-    final future = () async {
-      final List rows;
-      if (usesDatabase) {
-        try {
-          final result = await _database
-              .from('stock_price_history')
-              .select('date, close')
-              .eq('ticker', symbol)
-              .order('date', ascending: false)
-              .limit(36);
-          rows = result.reversed.toList();
-        } catch (_) {
-          return const <
-            double
-          >[]; // Allow the next request to retry a temporary outage.
-        }
-      } else {
-        final hist = await history(symbol);
-        rows = hist['data'] as List? ?? [];
+    if (usesDatabase) {
+      final completer = Completer<List<double>>();
+      _pendingSparkCompleters[symbol] = completer;
+      _inFlightSparks[symbol] = completer.future;
+      if (!_sparkBatchScheduled) {
+        _sparkBatchScheduled = true;
+        scheduleMicrotask(_flushPendingSparks);
       }
+      return completer.future;
+    }
+
+    final future = () async {
+      final hist = await history(symbol);
+      final rows = hist['data'] as List? ?? [];
       final spark = rows
           .map((c) => (c['close'] as num?)?.toDouble())
           .whereType<double>()
@@ -2314,10 +2401,66 @@ class AssetMarketRepository {
       return spark;
     }();
     _inFlightSparks[symbol] = future;
+    return future.whenComplete(() {
+      if (identical(_inFlightSparks[symbol], future)) {
+        _inFlightSparks.remove(symbol);
+      }
+    });
+  }
+
+  Future<void> _flushPendingSparks() async {
+    _sparkBatchScheduled = false;
+    if (_pendingSparkCompleters.isEmpty) return;
+    final batch = Map<String, Completer<List<double>>>.from(
+      _pendingSparkCompleters,
+    );
+    _pendingSparkCompleters.clear();
+
     try {
-      return await future;
-    } finally {
-      _inFlightSparks.remove(symbol);
+      if (batch.length == 1) {
+        final entry = batch.entries.single;
+        final symbol = entry.key;
+        final rows = await _database
+            .from('stock_price_history')
+            .select('date, close')
+            .eq('ticker', symbol)
+            .order('date', ascending: false)
+            .limit(36);
+        final list =
+            (rows as List? ?? const <dynamic>[])
+                .whereType<Map>()
+                .toList()
+              ..sort(
+                (a, b) => '${a['date'] ?? ''}'.compareTo('${b['date'] ?? ''}'),
+              );
+        final spark = list
+            .map((c) => (c['close'] as num?)?.toDouble())
+            .whereType<double>()
+            .where((v) => v.isFinite)
+            .toList(growable: false);
+        _sparkCache[symbol] = spark;
+        if (!entry.value.isCompleted) {
+          entry.value.complete(spark);
+        }
+        _inFlightSparks.remove(symbol);
+        return;
+      }
+
+      final resolved = await _loadSparksBatch(batch.keys.toList());
+      for (final entry in batch.entries) {
+        final result = resolved[entry.key] ?? const <double>[];
+        if (!entry.value.isCompleted) {
+          entry.value.complete(result);
+        }
+        _inFlightSparks.remove(entry.key);
+      }
+    } catch (_) {
+      for (final entry in batch.entries) {
+        if (!entry.value.isCompleted) {
+          entry.value.complete(const <double>[]);
+        }
+        _inFlightSparks.remove(entry.key);
+      }
     }
   }
 

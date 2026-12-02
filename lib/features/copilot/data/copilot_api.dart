@@ -46,6 +46,7 @@ class CopilotApi {
   };
 
   Future<Json> getWorkspace() => _request('GET', '/v1/workspace');
+  Future<Json?> getWorkspaceIfChanged() async => getWorkspace();
   Future<Json> action(Json body) => _request('POST', '/v1/actions', body);
   Future<Json> stop(String id) => _request('POST', '/v1/threads/$id/stop', {});
   Future<Json> computer(

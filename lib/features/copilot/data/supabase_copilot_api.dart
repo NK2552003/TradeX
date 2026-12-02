@@ -36,6 +36,8 @@ class SupabaseCopilotApi extends CopilotApi {
   final http.Client _http;
   final Map<String, Completer<void>> _stops = {};
   final CloudWorkspaceStore Function()? _storeOverride;
+  int? _lastRevision;
+  String? _lastRevisionOwner;
 
   CloudWorkspaceStore session() {
     if (_storeOverride != null) return _storeOverride();
@@ -68,9 +70,22 @@ class SupabaseCopilotApi extends CopilotApi {
   };
 
   @override
+  Future<Json?> getWorkspaceIfChanged() async {
+    final store = session();
+    if (_lastRevision != null && _lastRevisionOwner == store.owner) {
+      final rev = await store.readRevision();
+      if (rev == _lastRevision) return null;
+    }
+    return getWorkspace();
+  }
+
+  @override
   Future<Json> getWorkspace() async {
     final store = session();
-    final state = await store.read();
+    final row = await store.readRow();
+    _lastRevision = (row['revision'] as num?)?.toInt();
+    _lastRevisionOwner = store.owner;
+    final state = Map<String, dynamic>.from(row['state'] as Map);
     // A tab closed during a call must not leave its thread locked forever.
     final cutoff = DateTime.now().toUtc().subtract(const Duration(minutes: 4));
     if (records(state['threads']).any(
@@ -96,7 +111,13 @@ class SupabaseCopilotApi extends CopilotApi {
         }
         return {};
       });
-      return {...await store.read(), 'setup': capabilities};
+      final refreshedRow = await store.readRow();
+      _lastRevision = (refreshedRow['revision'] as num?)?.toInt();
+      _lastRevisionOwner = store.owner;
+      return {
+        ...Map<String, dynamic>.from(refreshedRow['state'] as Map),
+        'setup': capabilities,
+      };
     }
     return {...state, 'setup': capabilities};
   }
@@ -110,6 +131,7 @@ class SupabaseCopilotApi extends CopilotApi {
         501,
       );
     }
+    _lastRevision = null;
     return session().change((state) => WorkspaceMutations.apply(state, body));
   }
 

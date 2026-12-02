@@ -512,6 +512,24 @@ class MessagesRepository extends ChangeNotifier {
       final Map<String, List<ChatMessage>> loadedMessages =
           <String, List<ChatMessage>>{};
 
+      // Preload all unique sender public keys in a single batch query before decrypting.
+      final cacheSenders = <String>{};
+      for (final rawList in rawMessages.values) {
+        if (rawList is! List) continue;
+        for (final mRaw in rawList) {
+          if (mRaw is! Map) continue;
+          final body = mRaw['cipher_body']?.toString() ?? '';
+          final sid = mRaw['sender_id']?.toString() ?? '';
+          if (body.startsWith(MessageCipher.prefix) && sid.isNotEmpty) {
+            cacheSenders.add(sid);
+          }
+        }
+      }
+      if (cacheSenders.isNotEmpty &&
+          PrivateMessageService.instance.isLocallyUnlockedFast) {
+        await PrivateMessageService.instance.preloadPeerKeys(cacheSenders);
+      }
+
       for (final item in rawThreads) {
         if (item is! Map) continue;
         final tmap = Map<String, dynamic>.from(item);
@@ -1079,11 +1097,20 @@ class MessagesRepository extends ChangeNotifier {
             .order('created_at', ascending: false)
             .limit(threadIds.length * 30);
 
+        final allSenderIds = <String>{};
         for (final mmap in allMsgRows) {
           final tid = mmap['thread_id']?.toString() ?? '';
+          final sid = mmap['sender_id']?.toString() ?? '';
+          final body = mmap['body']?.toString() ?? '';
+          if (sid.isNotEmpty && body.startsWith(MessageCipher.prefix)) {
+            allSenderIds.add(sid);
+          }
           if (tid.isNotEmpty) {
             (msgRowsByThread[tid] ??= <Map<String, dynamic>>[]).add(mmap);
           }
+        }
+        if (allSenderIds.isNotEmpty) {
+          await PrivateMessageService.instance.preloadPeerKeys(allSenderIds);
         }
         for (final list in msgRowsByThread.values) {
           list.sort(
@@ -1620,14 +1647,17 @@ class MessagesRepository extends ChangeNotifier {
     }
   }
 
+  static const int _maxRealtimeReconnectAttempts = 10;
+
   void _scheduleRealtimeReconnect() {
     if (_realtimeRetryTimer != null) return;
     if (!_canUseSupabase || _resolveUserId().isEmpty) return;
-    final delaySec = min(15, 1 << min(_realtimeRetryAttempt, 4));
+    if (_realtimeRetryAttempt >= _maxRealtimeReconnectAttempts) return;
+    final delaySec = min(300, 2 << min(_realtimeRetryAttempt, 8));
     _realtimeRetryAttempt++;
     _realtimeRetryTimer = Timer(Duration(seconds: delaySec), () {
       _realtimeRetryTimer = null;
-      if (_resolveUserId().isNotEmpty) {
+      if (_canUseSupabase && _resolveUserId().isNotEmpty) {
         _subscribeRealtime();
         unawaited(syncIncremental());
       }
@@ -1648,21 +1678,13 @@ class MessagesRepository extends ChangeNotifier {
     }
     _activeThreadChannelId = threadId;
     try {
+      // Broadcast-only active-thread channel for instant peer ciphertext push;
+      // postgres_changes on chat_messages is already owned by _realtimeChannel
+      // so we avoid opening a duplicate WAL/RLS subscription per open thread.
       _activeThreadChannel = client.channel('rt:thread:$threadId')
         ..onBroadcast(
           event: 'chat_msg',
           callback: (payload) => unawaited(ingestRealtimeMessageRow(payload)),
-        )
-        ..onPostgresChanges(
-          event: PostgresChangeEvent.all,
-          schema: 'public',
-          table: 'chat_messages',
-          filter: PostgresChangeFilter(
-            type: PostgresChangeFilterType.eq,
-            column: 'thread_id',
-            value: threadId,
-          ),
-          callback: (payload) => _handleRealtimeMessageChange(payload),
         )
         ..subscribe();
     } catch (e) {
@@ -1675,7 +1697,8 @@ class MessagesRepository extends ChangeNotifier {
   void _subscribeRealtime() {
     if (!_canUseSupabase) return;
     final client = SupabaseConfig.client;
-    if (client == null || _resolveUserId().isEmpty) return;
+    final currentUserId = _resolveUserId();
+    if (client == null || currentUserId.isEmpty) return;
 
     try {
       if (_realtimeChannel != null) {
@@ -1701,6 +1724,11 @@ class MessagesRepository extends ChangeNotifier {
           event: PostgresChangeEvent.all,
           schema: 'public',
           table: 'chat_participants',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'user_id',
+            value: currentUserId,
+          ),
           callback: (payload) => _handleRealtimeParticipantChange(payload),
         )
         ..onPostgresChanges(
@@ -2350,18 +2378,9 @@ class MessagesRepository extends ChangeNotifier {
           'created_at': message.sentAt.toIso8601String(),
         });
         if (_isUuid(threadId)) {
-          // Trigger update_chat_thread_last_message already updates chat_threads
-          // on insert; keep this best-effort so secondary metadata errors do not
-          // mark an already-persisted message as failed.
-          try {
-            await client
-                .from('chat_threads')
-                .update({
-                  'last_message_preview': 'Encrypted message',
-                  'last_message_at': message.sentAt.toIso8601String(),
-                })
-                .eq('id', threadId);
-          } catch (_) {}
+          // Database trigger admin_refresh_chat_preview already updates
+          // chat_threads.last_message_preview & last_message_at on insert, so
+          // avoid issuing a redundant client-side UPDATE write.
           // Also push low-latency broadcast payload over the thread channel so
           // open peers receive the new ciphertext instantaneously.
           if (_activeThreadChannel != null &&
@@ -3501,6 +3520,7 @@ class MessagesRepository extends ChangeNotifier {
 
   @override
   void dispose() {
+    _accessEnabled = false;
     _authSubscription?.cancel();
     if (_unlockListener != null) {
       PrivateMessageService.instance.unlockRevision.removeListener(

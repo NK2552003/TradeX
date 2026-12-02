@@ -125,6 +125,11 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
     final bool annual = cycle == 'annual';
     if (annual == _isAnnual || _repricing) return;
 
+    if (_catalogue != null) {
+      setState(() => _isAnnual = annual);
+      return;
+    }
+
     setState(() {
       _isAnnual = annual;
       _repricing = true;

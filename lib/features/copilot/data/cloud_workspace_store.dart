@@ -76,6 +76,18 @@ class CloudWorkspaceStore {
     }
   }
 
+  Future<int> readRevision() async {
+    _checkOwner();
+    final rows =
+        await request(http.Request('GET', uri({'select': 'revision'}))) as List;
+    if (rows.isEmpty) return 0;
+    final row = rows.first;
+    if (row is Map && row['revision'] is num) {
+      return (row['revision'] as num).toInt();
+    }
+    return 0;
+  }
+
   Future<Json> readRow() async {
     _checkOwner();
     final rows =

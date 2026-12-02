@@ -349,7 +349,7 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
           } else {
             _strategies.insert(0, s);
           }
-          _recordTickerLinks(s);
+          _recordTickerLinks(s, syncRemote: false);
         }
         _publish();
       } else {
@@ -459,7 +459,7 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
             final strategy = _mapRowToStrategy(newRecord);
             _strategies.removeWhere((s) => s.id == strategy.id);
             _strategies.insert(0, strategy);
-            _recordTickerLinks(strategy);
+            _recordTickerLinks(strategy, syncRemote: false);
             _publish();
           }
         }
@@ -475,7 +475,7 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
             } else {
               _strategies.insert(0, strategy);
             }
-            _recordTickerLinks(strategy);
+            _recordTickerLinks(strategy, syncRemote: false);
             _publish();
           } else {
             _strategies.removeWhere((s) => s.id == strategy.id);
@@ -492,6 +492,7 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
             EntityTickerLinksRepository.instance.removeLinks(
               entityType: 'strategy',
               entityId: deletedId,
+              syncRemote: false,
             ),
           );
           _publish();
@@ -594,11 +595,11 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
 
   void _syncAllTickerLinks() {
     for (final AppStrategy s in _strategies) {
-      _recordTickerLinks(s);
+      _recordTickerLinks(s, syncRemote: false);
     }
   }
 
-  void _recordTickerLinks(AppStrategy strategy) {
+  void _recordTickerLinks(AppStrategy strategy, {bool syncRemote = true}) {
     final Set<String> tickers = <String>{
       ...strategy.linkedTickers,
       ...EntityTickerLinksRepository.extractTickers(strategy.content),
@@ -608,6 +609,7 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
         entityType: 'strategy',
         entityId: strategy.id,
         tickers: tickers,
+        syncRemote: syncRemote,
       );
     }
   }
@@ -878,7 +880,7 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
             } else {
               _strategies[at] = strategy;
             }
-            _recordTickerLinks(strategy);
+            _recordTickerLinks(strategy, syncRemote: false);
             _publish();
           }
           return strategy;
@@ -1049,9 +1051,10 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
         for (final v in _versions[saved.id] ?? const <AppStrategyVersion>[])
           if (!v.isCurrent) ...NoteAttachments.extractRefs(v.content),
       };
-      for (final ref in removedRefs.difference(historicalRefs)) {
+      final toDelete = removedRefs.difference(historicalRefs);
+      if (toDelete.isNotEmpty) {
         try {
-          await deleteAttachment(ref);
+          await _deleteAttachmentsBatch(toDelete);
         } catch (e) {
           debugPrint(
             '[StrategiesRepository] update attachment cleanup warning: $e',
@@ -1096,9 +1099,9 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
         for (final v in _versions[id] ?? const <AppStrategyVersion>[])
           ...NoteAttachments.extractRefs(v.content),
       };
-      for (final ref in allRefs) {
+      if (allRefs.isNotEmpty) {
         try {
-          await deleteAttachment(ref);
+          await _deleteAttachmentsBatch(allRefs);
         } catch (_) {}
       }
     }
@@ -1651,41 +1654,51 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
 
   @override
   Future<void> deleteAttachment(String storagePath) async {
+    await _deleteAttachmentsBatch(<String>[storagePath]);
+  }
+
+  Future<void> _deleteAttachmentsBatch(Iterable<String> storagePaths) async {
     RecordAccess.requireService();
     final currentUserId = _resolveUserId();
     if (currentUserId.isEmpty) {
       throw StateError('Unauthorized: user must be authenticated.');
     }
 
-    String cleanPath = storagePath.trim();
-    if (cleanPath.startsWith('strategy-attachments/')) {
-      cleanPath = cleanPath.substring('strategy-attachments/'.length);
-    }
-    while (cleanPath.startsWith('/')) {
-      cleanPath = cleanPath.substring(1);
-    }
-    if (cleanPath.contains('?')) {
-      cleanPath = cleanPath.split('?').first;
-    }
-
-    final segments = cleanPath.split('/');
-    if (segments.isNotEmpty && _isUuid(segments.first)) {
-      if (segments.first != currentUserId) {
-        throw StateError(
-          'Unauthorized: cannot delete attachments belonging to another user.',
-        );
+    final List<String> cleanPaths = <String>[];
+    for (final storagePath in storagePaths) {
+      String cleanPath = storagePath.trim();
+      if (cleanPath.startsWith('strategy-attachments/')) {
+        cleanPath = cleanPath.substring('strategy-attachments/'.length);
       }
+      while (cleanPath.startsWith('/')) {
+        cleanPath = cleanPath.substring(1);
+      }
+      if (cleanPath.contains('?')) {
+        cleanPath = cleanPath.split('?').first;
+      }
+      if (cleanPath.isEmpty) continue;
+
+      final segments = cleanPath.split('/');
+      if (segments.isNotEmpty && _isUuid(segments.first)) {
+        if (segments.first != currentUserId) {
+          throw StateError(
+            'Unauthorized: cannot delete attachments belonging to another user.',
+          );
+        }
+      }
+      StrategyAttachments.invalidate(cleanPath);
+      cleanPaths.add(cleanPath);
     }
 
-    StrategyAttachments.invalidate(cleanPath);
+    if (cleanPaths.isEmpty) return;
 
     if (SupabaseConfig.isConfigured) {
       final client = SupabaseConfig.client!;
-      await client.storage.from('strategy-attachments').remove([cleanPath]);
+      await client.storage.from('strategy-attachments').remove(cleanPaths);
       await client
           .from('strategy_attachments')
           .delete()
-          .eq('storage_path', cleanPath)
+          .inFilter('storage_path', cleanPaths)
           .eq('user_id', currentUserId)
           .catchError((_) => null);
     }

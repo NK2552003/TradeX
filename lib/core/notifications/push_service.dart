@@ -12,18 +12,27 @@ class PushService extends ChangeNotifier {
   static final instance = PushService();
   String status = 'default';
   bool busy = false;
+  bool _initialized = false;
+  StreamSubscription<AuthState>? _authSub;
   StreamSubscription<String>? _tokens;
+  Future<void>? _refreshInFlight;
   String? _endpoint;
+  String? _lastRegisteredSignature;
   static const publicKey = String.fromEnvironment('WEB_PUSH_PUBLIC_KEY');
 
   void initialize() {
+    if (_initialized) return;
     final client = SupabaseConfig.client;
     if (client == null) return;
-    client.auth.onAuthStateChange.listen((event) {
+    _initialized = true;
+    _authSub = client.auth.onAuthStateChange.listen((event) {
+      if (event.event == AuthChangeEvent.tokenRefreshed) return;
       if (event.session != null) {
         refresh().catchError((Object _) {});
       } else {
         _tokens?.cancel();
+        _tokens = null;
+        _lastRegisteredSignature = null;
         status = 'default';
         notifyListeners();
       }
@@ -31,7 +40,23 @@ class PushService extends ChangeNotifier {
     refresh().catchError((Object _) {});
   }
 
-  Future<void> refresh() async {
+  Future<void> refresh() {
+    if (_refreshInFlight != null) return _refreshInFlight!;
+    late final Future<void> future;
+    future = () async {
+      try {
+        await _refreshImpl();
+      } finally {
+        if (identical(_refreshInFlight, future)) {
+          _refreshInFlight = null;
+        }
+      }
+    }();
+    _refreshInFlight = future;
+    return future;
+  }
+
+  Future<void> _refreshImpl() async {
     final client = SupabaseConfig.client;
     final user = client?.auth.currentUser;
     status = await platform.pushStatus();
@@ -49,6 +74,7 @@ class PushService extends ChangeNotifier {
         }
       }
     } else if (user == null) {
+      _lastRegisteredSignature = null;
       status = 'default';
     }
     notifyListeners();
@@ -57,40 +83,55 @@ class PushService extends ChangeNotifier {
   Future<void> _register(
     SupabaseClient client,
     String userId,
-    Map<String, dynamic> sub,
-  ) async {
+    Map<String, dynamic> sub, {
+    bool force = false,
+  }) async {
     if (client.auth.currentUser?.id != userId) {
       throw StateError('Your account changed.');
     }
+    final endpoint = sub['endpoint'] as String;
+    final keys = sub['keys'] as Map<String, dynamic>?;
+    final p256dh = keys?['p256dh']?.toString() ?? '';
+    final auth = keys?['auth']?.toString() ?? '';
+    final utcOffset = DateTime.now().timeZoneOffset.inMinutes;
+    final signature = '$userId|$endpoint|$p256dh|$auth|$utcOffset';
+    if (!force && _lastRegisteredSignature == signature) {
+      return;
+    }
     await client.from('push_subscriptions').upsert({
       'user_id': userId,
-      'endpoint': sub['endpoint'],
-      'p256dh': sub['keys']['p256dh'],
-      'auth': sub['keys']['auth'],
-      'utc_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
+      'endpoint': endpoint,
+      'p256dh': p256dh,
+      'auth': auth,
+      'utc_offset_minutes': utcOffset,
       'updated_at': DateTime.now().toUtc().toIso8601String(),
     }, onConflict: 'endpoint');
-    _endpoint = sub['endpoint'] as String;
-    if (!kIsWeb) {
-      await _tokens?.cancel();
+    _endpoint = endpoint;
+    _lastRegisteredSignature = signature;
+    if (!kIsWeb && _tokens == null) {
       _tokens = platform.tokenChanges.listen((token) async {
         if (client.auth.currentUser?.id != userId) return;
+        final nextEndpoint = 'fcm:$token';
+        final nextOffset = DateTime.now().timeZoneOffset.inMinutes;
+        final nextSignature = '$userId|$nextEndpoint|||$nextOffset';
+        if (_lastRegisteredSignature == nextSignature) return;
         final previous = _endpoint;
         try {
           await client.from('push_subscriptions').upsert({
             'user_id': userId,
-            'endpoint': 'fcm:$token',
+            'endpoint': nextEndpoint,
             'p256dh': '',
             'auth': '',
-            'utc_offset_minutes': DateTime.now().timeZoneOffset.inMinutes,
+            'utc_offset_minutes': nextOffset,
           }, onConflict: 'endpoint');
-          if (previous != null && previous != 'fcm:$token') {
+          if (previous != null && previous != nextEndpoint) {
             await client
                 .from('push_subscriptions')
                 .delete()
                 .eq('endpoint', previous);
           }
-          _endpoint = 'fcm:$token';
+          _endpoint = nextEndpoint;
+          _lastRegisteredSignature = nextSignature;
         } catch (_) {
           status = 'default';
           notifyListeners();
@@ -116,7 +157,7 @@ class PushService extends ChangeNotifier {
         await platform.disablePush();
         throw StateError('Your account changed. Please try again.');
       }
-      await _register(client, user.id, sub);
+      await _register(client, user.id, sub, force: true);
       status = 'subscribed';
     } catch (_) {
       // Do not leave an unregistered browser subscription looking enabled.
@@ -134,6 +175,7 @@ class PushService extends ChangeNotifier {
   Future<void> disable() async {
     await _tokens?.cancel();
     _tokens = null;
+    _lastRegisteredSignature = null;
     final endpoint = await platform.disablePush();
     if (endpoint.isNotEmpty) {
       await SupabaseConfig.client
@@ -143,5 +185,15 @@ class PushService extends ChangeNotifier {
     }
     status = 'default';
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _authSub?.cancel();
+    _authSub = null;
+    _tokens?.cancel();
+    _tokens = null;
+    _initialized = false;
+    super.dispose();
   }
 }

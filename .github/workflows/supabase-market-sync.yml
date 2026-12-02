@@ -95,8 +95,8 @@ jobs:
     timeout-minutes: 360
     strategy:
       fail-fast: false
-      # 500 symbols per job, at most ten provider requests in flight overall.
-      max-parallel: 5
+      # 500 symbols per job; keep concurrency gentle on Micro Postgres compute.
+      max-parallel: 2
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:

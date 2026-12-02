@@ -144,52 +144,73 @@ async function handleAiChatRequest(
 
   const persona = typeof body.persona === 'string' ? body.persona.trim() : 'swing';
   let threadId = typeof body.threadId === 'string' && body.threadId.trim().length > 0 ? body.threadId.trim() : null;
+  const hadExistingThread = threadId !== null;
 
-  // 2. Authorize and load referenced context server-side
+  // 2. Authorize and load referenced context server-side (bounded & batched)
   const authorizedContexts: string[] = [];
   const sources: Array<{ kind: string; id: string; title: string }> = [];
 
   if (body.context && typeof body.context === 'object') {
     const ctx = body.context as Record<string, unknown>;
-    const recordRefs = Array.isArray(ctx.recordRefs) ? ctx.recordRefs : [];
+    const rawRefs = Array.isArray(ctx.recordRefs) ? ctx.recordRefs : [];
+    const normalizedRefs: Array<{ kind: 'note' | 'journal' | 'strategy'; id: string }> = [];
+    const seenKeys = new Set<string>();
 
-    for (const ref of recordRefs) {
+    for (const ref of rawRefs) {
+      if (normalizedRefs.length >= 10) break;
       if (!ref || typeof ref !== 'object') continue;
-      const kind = String(ref.kind ?? '').toLowerCase();
-      const id = String(ref.id ?? '');
+      const rawKind = String((ref as Record<string, unknown>).kind ?? '').toLowerCase();
+      const id = String((ref as Record<string, unknown>).id ?? '').trim();
       if (!id) continue;
+      const kind =
+        rawKind === 'note' ? 'note'
+          : (rawKind === 'journal' || rawKind === 'trade') ? 'journal'
+          : rawKind === 'strategy' ? 'strategy'
+          : null;
+      if (!kind) continue;
+      const key = `${kind}:${id}`;
+      if (seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      normalizedRefs.push({ kind, id });
+    }
 
-      if (kind === 'note') {
-        const { data: note } = await adminClient
-          .from('trader_notes')
-          .select('id, user_id, title, content, is_public')
-          .eq('id', id)
-          .maybeSingle();
+    const noteIds = normalizedRefs.filter((r) => r.kind === 'note').map((r) => r.id);
+    const journalIds = normalizedRefs.filter((r) => r.kind === 'journal').map((r) => r.id);
+    const strategyIds = normalizedRefs.filter((r) => r.kind === 'strategy').map((r) => r.id);
 
+    const [notesRes, tradesRes, strategiesRes] = await Promise.all([
+      noteIds.length > 0
+        ? adminClient.from('trader_notes').select('id, user_id, title, content, is_public').in('id', noteIds)
+        : Promise.resolve({ data: [] }),
+      journalIds.length > 0
+        ? adminClient.from('journal_entries').select('id, user_id, ticker, side, entry_price, exit_price, pnl, notes').in('id', journalIds)
+        : Promise.resolve({ data: [] }),
+      strategyIds.length > 0
+        ? adminClient.from('strategies').select('id, user_id, name, content, is_public').in('id', strategyIds)
+        : Promise.resolve({ data: [] }),
+    ]);
+
+    const notesById = new Map((notesRes.data ?? []).map((n) => [n.id, n]));
+    const tradesById = new Map((tradesRes.data ?? []).map((t) => [t.id, t]));
+    const strategiesById = new Map((strategiesRes.data ?? []).map((s) => [s.id, s]));
+
+    for (const ref of normalizedRefs) {
+      if (ref.kind === 'note') {
+        const note = notesById.get(ref.id);
         if (note && (note.user_id === user.id || note.is_public)) {
           authorizedContexts.push(`[Note: ${note.title}]\n${note.content}`);
           sources.push({ kind: 'note', id: note.id, title: note.title });
         }
-      } else if (kind === 'journal' || kind === 'trade') {
-        const { data: trade } = await adminClient
-          .from('journal_entries')
-          .select('id, user_id, ticker, side, entry_price, exit_price, pnl, notes')
-          .eq('id', id)
-          .maybeSingle();
-
+      } else if (ref.kind === 'journal') {
+        const trade = tradesById.get(ref.id);
         if (trade && trade.user_id === user.id) {
           authorizedContexts.push(
             `[Trade: ${trade.ticker} ${trade.side}] Entry: ${trade.entry_price}, Exit: ${trade.exit_price ?? 'Open'}, PnL: ${trade.pnl ?? 0}\nNotes: ${trade.notes ?? ''}`
           );
           sources.push({ kind: 'journal', id: trade.id, title: `${trade.ticker} trade` });
         }
-      } else if (kind === 'strategy') {
-        const { data: strat } = await adminClient
-          .from('strategies')
-          .select('id, user_id, name, content, is_public')
-          .eq('id', id)
-          .maybeSingle();
-
+      } else if (ref.kind === 'strategy') {
+        const strat = strategiesById.get(ref.id);
         if (strat && (strat.user_id === user.id || strat.is_public)) {
           authorizedContexts.push(`[Strategy Playbook: ${strat.name}]\n${strat.content}`);
           sources.push({ kind: 'strategy', id: strat.id, title: strat.name });
@@ -402,10 +423,12 @@ Directives:
             p_output_tokens: completeText.length,
           });
         }
-        await adminClient
-          .from('ai_threads')
-          .update({ updated_at: new Date().toISOString() })
-          .eq('id', threadId);
+        if (!hadExistingThread || !requestId) {
+          await adminClient
+            .from('ai_threads')
+            .update({ updated_at: new Date().toISOString() })
+            .eq('id', threadId);
+        }
 
         logger.log('info', 'ai_chat_stream_completed', {
           persona,

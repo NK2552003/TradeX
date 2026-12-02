@@ -137,42 +137,37 @@ class CommunityPostWriter {
         'stop_loss': double.tryParse(setup.stopLoss ?? ''),
         'target1': double.tryParse(setup.target ?? ''),
       }, onConflict: 'post_id');
-      if (setup.candles.isNotEmpty) {
-        await client
-            .from('community_post_attachments')
-            .insert(candleAttachment(post.id, setup));
-      }
     }
-    if (post.effectiveImageUrls.isNotEmpty) {
-      await client.from('community_post_attachments').insert([
-        for (final url in post.effectiveImageUrls.toSet())
-          {
-            'post_id': post.id,
-            'kind': 'image',
-            'ref_id': url,
-            'url': url,
-            'title': 'Chart image',
-          },
-      ]);
-    }
-    final audio = post.audioAttachment;
-    if (audio != null && audio.url.trim().isNotEmpty) {
-      await client.from('community_post_attachments').insert({
-        'post_id': post.id,
-        'kind': 'audio',
-        'url': audio.url.trim(),
-        'title': audio.title.trim(),
-        'ref_id': jsonEncode(audio.toJson()),
-      });
-    }
-    final attachment = post.attachment;
-    if (attachment != null) {
-      await client.from('community_post_attachments').insert({
-        'post_id': post.id,
-        'kind': attachment.source.kind.name,
-        'ref_id': attachment.source.id,
-        'title': attachment.source.title,
-      });
+    final List<Map<String, dynamic>> attachmentRows = <Map<String, dynamic>>[
+      if (setup != null && setup.candles.isNotEmpty)
+        candleAttachment(post.id, setup),
+      for (final url in post.effectiveImageUrls.toSet())
+        {
+          'post_id': post.id,
+          'kind': 'image',
+          'ref_id': url,
+          'url': url,
+          'title': 'Chart image',
+        },
+      if (post.audioAttachment != null &&
+          post.audioAttachment!.url.trim().isNotEmpty)
+        {
+          'post_id': post.id,
+          'kind': 'audio',
+          'url': post.audioAttachment!.url.trim(),
+          'title': post.audioAttachment!.title.trim(),
+          'ref_id': jsonEncode(post.audioAttachment!.toJson()),
+        },
+      if (post.attachment != null)
+        {
+          'post_id': post.id,
+          'kind': post.attachment!.source.kind.name,
+          'ref_id': post.attachment!.source.id,
+          'title': post.attachment!.source.title,
+        },
+    ];
+    if (attachmentRows.isNotEmpty) {
+      await client.from('community_post_attachments').insert(attachmentRows);
     }
     final poll = post.poll;
     if (poll != null) {

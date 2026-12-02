@@ -59,8 +59,7 @@ class _AccountSecurityPageState extends State<AccountSecurityPage> {
       _authSub = SupabaseConfig.client?.auth.onAuthStateChange.listen((data) {
         if (!mounted) return;
         if (data.event == AuthChangeEvent.userUpdated ||
-            data.event == AuthChangeEvent.signedIn ||
-            data.event == AuthChangeEvent.tokenRefreshed) {
+            data.event == AuthChangeEvent.signedIn) {
           _loadSecurityData();
         }
       });

@@ -50,12 +50,63 @@ class CustomerQuotaUsage {
   final bool allowPdfExport;
   final bool allowAdvancedBacktest;
 
-  static Future<CustomerQuotaUsage> fetch({String? userId}) async {
+  static const Duration _cacheTtl = Duration(seconds: 60);
+  static CustomerQuotaUsage? _cachedUsage;
+  static String? _cachedKey;
+  static DateTime? _cachedAt;
+  static Future<CustomerQuotaUsage>? _inFlight;
+  static String? _inFlightKey;
+
+  static void invalidate() {
+    _cachedUsage = null;
+    _cachedKey = null;
+    _cachedAt = null;
+  }
+
+  static Future<CustomerQuotaUsage> fetch({
+    String? userId,
+    bool forceRefresh = false,
+  }) async {
     final client = SupabaseConfig.client;
     final signedInId = client?.auth.currentUser?.id;
     if (client == null || signedInId == null) {
       throw StateError('Sign in to load your plan usage.');
     }
+    final key = '$signedInId|${userId ?? signedInId}';
+    final now = DateTime.now();
+    if (!forceRefresh &&
+        _cachedUsage != null &&
+        _cachedKey == key &&
+        _cachedAt != null &&
+        now.difference(_cachedAt!) < _cacheTtl) {
+      return _cachedUsage!;
+    }
+    if (!forceRefresh && _inFlight != null && _inFlightKey == key) {
+      return await _inFlight!;
+    }
+
+    _inFlightKey = key;
+    final future = _fetchFromRpc(client, signedInId, userId: userId);
+    _inFlight = future;
+    try {
+      final result = await future;
+      _cachedUsage = result;
+      _cachedKey = key;
+      _cachedAt = DateTime.now();
+      return result;
+    } finally {
+      if (identical(_inFlight, future)) {
+        _inFlight = null;
+        _inFlightKey = null;
+      }
+    }
+  }
+
+  static Future<CustomerQuotaUsage> _fetchFromRpc(
+    dynamic client,
+    String signedInId, {
+    String? userId,
+  }) async {
     final raw = await client.rpc(
       'get_customer_quota_usage',
       params: {'target_user_id': userId},

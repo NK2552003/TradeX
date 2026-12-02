@@ -1,3 +1,4 @@
+import 'package:alphajournal/core/security/message_cipher.dart';
 import 'package:alphajournal/core/security/private_message_service.dart';
 import 'package:uuid/uuid.dart';
 import 'dart:async';
@@ -189,8 +190,21 @@ class ChatRepositoryImpl implements ChatRepository {
           .order('created_at', ascending: false)
           .limit(100);
 
+      final rawRows = response as List<dynamic>;
+      final encryptedSenders = <String>{
+        for (final row in rawRows.whereType<Map>())
+          if ((row['content']?.toString() ?? '').startsWith(
+                MessageCipher.prefix,
+              ) &&
+              (row['sender_id']?.toString() ?? '').isNotEmpty)
+            row['sender_id'].toString(),
+      };
+      if (encryptedSenders.isNotEmpty) {
+        await PrivateMessageService.instance.preloadPeerKeys(encryptedSenders);
+      }
+
       final messages = (await Future.wait(
-        (response as List<dynamic>).map((row) async {
+        rawRows.map((row) async {
           final map = row as Map<String, dynamic>;
           final senderId = map['sender_id'] as String;
           return AppChatMessage(
