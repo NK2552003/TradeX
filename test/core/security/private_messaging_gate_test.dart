@@ -244,5 +244,104 @@ void main() {
       expect(find.text('UNLOCKED_HOME'), findsNothing);
       expect(find.text('Unlock private messages'), findsOneWidget);
     });
+
+    testWidgets(
+      'supports forgot-passkey reset flow with validation, explicit confirmation, and unlock',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 1200);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        String? resetPassphrase;
+        await tester.pumpWidget(
+          _wrapGate(
+            PrivateMessagingGate(
+              checkStatus: () async => (unlocked: false, hasIdentity: true),
+              unlockWithPassphrase: (_) async {
+                throw StateError('Wrong old passkey');
+              },
+              resetWithPassphrase: (secret) async {
+                resetPassphrase = secret;
+              },
+              builder: (_) => const Text('UNLOCKED_HOME'),
+            ),
+            size: const Size(1280, 1200),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+
+        // Open reset mode
+        final openResetBtn = find.byKey(
+          const ValueKey<String>('private-messaging-open-reset-button'),
+        );
+        expect(openResetBtn, findsOneWidget);
+        await tester.ensureVisible(openResetBtn);
+        await tester.pump();
+        await tester.tap(openResetBtn);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.text('Reset encryption passkey'), findsOneWidget);
+        expect(find.text('RESET PASSKEY'), findsOneWidget);
+
+        final fields = find.byType(TextField);
+        expect(fields, findsNWidgets(2));
+
+        // Reject short passphrase
+        await tester.enterText(fields.at(0), 'short');
+        await tester.enterText(fields.at(1), 'short');
+        await tester.pump(const Duration(milliseconds: 150));
+        final submitBtn = find.byKey(
+          const ValueKey<String>('private-messaging-reset-submit-button'),
+        );
+        await tester.ensureVisible(submitBtn);
+        await tester.pump();
+        await tester.tap(submitBtn);
+        await tester.pump();
+        expect(resetPassphrase, isNull);
+        expect(find.textContaining('at least 16 characters'), findsOneWidget);
+
+        // Reject without acknowledgment checkbox
+        await tester.enterText(
+          fields.at(0),
+          'brand-new-recovery-passkey-2026',
+        );
+        await tester.enterText(
+          fields.at(1),
+          'brand-new-recovery-passkey-2026',
+        );
+        await tester.pump(const Duration(milliseconds: 150));
+        await tester.ensureVisible(submitBtn);
+        await tester.pump();
+        await tester.tap(submitBtn);
+        await tester.pump();
+        expect(resetPassphrase, isNull);
+        expect(
+          find.text(
+            'Please confirm that you understand earlier encrypted messages and AI history cannot be recovered.',
+          ),
+          findsOneWidget,
+        );
+
+        // Confirm acknowledgment and submit
+        final ackBox = find.byKey(
+          const ValueKey<String>('private-messaging-reset-ack-checkbox'),
+        );
+        await tester.ensureVisible(ackBox);
+        await tester.pump();
+        await tester.tap(
+          find.descendant(of: ackBox, matching: find.byType(GestureDetector)),
+        );
+        await tester.pump();
+
+        await tester.ensureVisible(submitBtn);
+        await tester.pump();
+        await tester.tap(submitBtn);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(resetPassphrase, 'brand-new-recovery-passkey-2026');
+        expect(find.text('UNLOCKED_HOME'), findsOneWidget);
+      },
+    );
   });
 }

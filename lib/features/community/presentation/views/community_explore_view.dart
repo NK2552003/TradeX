@@ -561,6 +561,7 @@ class _CommunityExploreViewState extends State<CommunityExploreView> {
               key: ValueKey('explore-${spec.id}-${post.id}'),
               post: post,
               variant: CommunityPostCardVariant.boxed,
+              repository: repo,
               onTap: () => widget.onPostTap?.call(post),
               onLike: () => repo.toggleLike(post.id),
               onRepost: () => repo.toggleRepost(post.id),

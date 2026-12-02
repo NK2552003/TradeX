@@ -5,6 +5,18 @@ import 'package:cryptography/cryptography.dart';
 /// Static X25519 recipient keys do not provide forward secrecy.
 class MessageCipher {
   static const prefix = 'e2ee:v1:';
+  static const String signingDomain = 'alphajournal/signing/v1';
+
+  /// Compatibility reader for immutable `message_identities.signing_key`
+  /// entries created prior to the AlphaJournal rebrand.
+  static const String legacySigningDomain = 'tradex/signing/v1';
+
+  static const String e2eeDomain = 'alphajournal/e2ee/v1';
+
+  /// Compatibility reader for historical E2EE envelopes created prior to the
+  /// AlphaJournal rebrand.
+  static const String legacyE2eeDomain = 'tradex/e2ee/v1';
+
   final _aes = AesGcm.with256bits();
   final _dh = X25519();
 
@@ -25,30 +37,40 @@ class MessageCipher {
     );
   }
 
-  Future<SimpleKeyPair> _signingIdentity(SimpleKeyPair identity) async {
+  Future<SimpleKeyPair> _signingIdentity(
+    SimpleKeyPair identity, {
+    String signingDomain = MessageCipher.signingDomain,
+  }) async {
     final seed = await Hkdf(hmac: Hmac.sha256(), outputLength: 32).deriveKey(
       secretKey: SecretKey(await identity.extractPrivateKeyBytes()),
-      nonce: utf8.encode('alphajournal/signing/v1'),
+      nonce: utf8.encode(signingDomain),
       info: const [],
     );
     return Ed25519().newKeyPairFromSeed(await seed.extractBytes());
   }
 
-  Future<SimplePublicKey> signingPublicKey(SimpleKeyPair identity) async =>
-      (await _signingIdentity(identity)).extractPublicKey();
+  Future<SimplePublicKey> signingPublicKey(
+    SimpleKeyPair identity, {
+    String signingDomain = MessageCipher.signingDomain,
+  }) async =>
+      (await _signingIdentity(
+        identity,
+        signingDomain: signingDomain,
+      )).extractPublicKey();
 
   Future<SecretKey> _wrappingKey(
     SimpleKeyPair local,
     SimplePublicKey remote,
-    String context,
-  ) async {
+    String context, {
+    String e2eeDomain = MessageCipher.e2eeDomain,
+  }) async {
     final shared = await _dh.sharedSecretKey(
       keyPair: local,
       remotePublicKey: remote,
     );
     return Hkdf(hmac: Hmac.sha256(), outputLength: 32).deriveKey(
       secretKey: shared,
-      nonce: utf8.encode('alphajournal/e2ee/v1'),
+      nonce: utf8.encode(e2eeDomain),
       info: utf8.encode(context),
     );
   }
@@ -90,6 +112,8 @@ class MessageCipher {
     required String sender,
     required SimpleKeyPair identity,
     required Map<String, SimplePublicKey> recipients,
+    String signingDomain = MessageCipher.signingDomain,
+    String e2eeDomain = MessageCipher.e2eeDomain,
   }) async {
     if (recipients.isEmpty || !recipients.containsKey(sender)) {
       throw StateError('Encryption requires the sender and every recipient.');
@@ -101,7 +125,12 @@ class MessageCipher {
       final aad = '$context/$sender/${entry.key}';
       wrapped[entry.key] = await seal(
         keyBytes,
-        await _wrappingKey(identity, entry.value, aad),
+        await _wrappingKey(
+          identity,
+          entry.value,
+          aad,
+          e2eeDomain: e2eeDomain,
+        ),
         aad,
       );
     }
@@ -117,7 +146,7 @@ class MessageCipher {
     );
     final signature = await Ed25519().sign(
       utf8.encode('$context\n$data'),
-      keyPair: await _signingIdentity(identity),
+      keyPair: await _signingIdentity(identity, signingDomain: signingDomain),
     );
     return prefix +
         base64Encode(
@@ -166,11 +195,28 @@ class MessageCipher {
       throw StateError('This account cannot decrypt this message.');
     }
     final aad = '$context/$sender/$recipient';
-    final key = await open(
-      Map<String, dynamic>.from(wrapped as Map),
-      await _wrappingKey(identity, senderKey, aad),
-      aad,
-    );
+    final wrappedMap = Map<String, dynamic>.from(wrapped as Map);
+    List<int> key;
+    try {
+      key = await open(
+        wrappedMap,
+        await _wrappingKey(identity, senderKey, aad, e2eeDomain: e2eeDomain),
+        aad,
+      );
+    } on SecretBoxAuthenticationError {
+      // Compatibility fallback for historical envelopes sealed under the
+      // pre-rebrand HKDF domain separator.
+      key = await open(
+        wrappedMap,
+        await _wrappingKey(
+          identity,
+          senderKey,
+          aad,
+          e2eeDomain: legacyE2eeDomain,
+        ),
+        aad,
+      );
+    }
     return utf8.decode(
       await open(
         Map<String, dynamic>.from(data['payload'] as Map),

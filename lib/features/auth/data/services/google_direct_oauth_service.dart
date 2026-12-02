@@ -81,6 +81,46 @@ class GoogleDirectOAuthService {
   final GoogleDirectOAuthBrowserAdapter _browser;
   final DateTime Function() _now;
   final Random _random;
+  String? _pendingErrorMessage;
+
+  /// Returns and clears any direct Google OIDC callback error recorded during
+  /// early startup (before `AuthWrapper` mounted).
+  String? consumePendingError() {
+    final err = _pendingErrorMessage;
+    _pendingErrorMessage = null;
+    return err;
+  }
+
+  /// Resolves the appropriate OAuth redirect URI for the active platform.
+  ///
+  /// Web falls back to the current origin; native platforms use the verified
+  /// HTTPS App/Universal Link callback with `app_return=1` so browsers on
+  /// macOS, Windows, Linux, or unverified mobile installs automatically hand
+  /// the PKCE authorization code back to the installed AlphaJournal app.
+  static String resolveOAuthRedirectUrl({
+    required bool isWeb,
+    required Uri baseUri,
+  }) {
+    if (isWeb) return baseUri.origin;
+    return AppConstants.nativeAuthReturnCallbackUrl;
+  }
+
+  /// Resolves the browser launch mode for Supabase-brokered OAuth sign-in.
+  ///
+  /// Desktop and Android launch the external system browser so OS link/scheme
+  /// handoff returns directly to AlphaJournal after sign-in; iOS uses the
+  /// in-app authentication browser sheet.
+  static LaunchMode resolveOAuthLaunchMode({
+    required bool isWeb,
+    TargetPlatform? platformOverride,
+  }) {
+    if (isWeb) return LaunchMode.platformDefault;
+    final platform = platformOverride ?? defaultTargetPlatform;
+    if (platform == TargetPlatform.iOS) {
+      return LaunchMode.inAppBrowserView;
+    }
+    return LaunchMode.externalApplication;
+  }
 
   /// Returns true when [originUri] is an approved AlphaJournal HTTPS host or a
   /// loopback development host registered for first-party `/auth/callback`.
@@ -154,6 +194,7 @@ class GoogleDirectOAuthService {
     String? webClientIdOverride,
     bool? directEnabledOverride,
   }) async {
+    _pendingErrorMessage = null;
     final isWeb = isWebOverride ?? kIsWeb;
     final baseUri = baseUriOverride ?? Uri.base;
     final webClientId = (webClientIdOverride ?? EnvConfig.googleWebClientId)
@@ -189,10 +230,8 @@ class GoogleDirectOAuthService {
 
     final launched = await client.auth.signInWithOAuth(
       OAuthProvider.google,
-      redirectTo: isWeb ? baseUri.origin : AppConstants.nativeAuthCallbackUrl,
-      authScreenLaunchMode: isWeb
-          ? LaunchMode.platformDefault
-          : LaunchMode.inAppBrowserView,
+      redirectTo: resolveOAuthRedirectUrl(isWeb: isWeb, baseUri: baseUri),
+      authScreenLaunchMode: resolveOAuthLaunchMode(isWeb: isWeb),
       queryParams: const <String, String>{'prompt': 'select_account'},
     );
     if (!launched) {
@@ -200,24 +239,39 @@ class GoogleDirectOAuthService {
     }
   }
 
-  /// Inspects [uri] for a direct Google OIDC `#id_token=...` or `#error=...`
-  /// callback, immediately scrubs the URL fragment, validates CSRF `state` and
-  /// TTL against `sessionStorage`, and exchanges the ID token with Supabase.
+  GoogleDirectOAuthCallbackResult _recordFailure(String message) {
+    _pendingErrorMessage = message;
+    return GoogleDirectOAuthCallbackResult.failure(message);
+  }
+
+  /// Inspects [uri] (or the untouched initial browser callback captured before
+  /// Flutter routing mutated `window.history`) for a direct Google OIDC
+  /// `#id_token=...` or `#error=...` callback, immediately scrubs the URL
+  /// fragment, validates CSRF `state` and TTL against storage, and exchanges
+  /// the ID token with Supabase.
   Future<GoogleDirectOAuthCallbackResult> consumeWebCallbackIfPresent({
     required Uri uri,
     required SupabaseClient? client,
     Future<void> Function({required String idToken, required String nonce})?
     exchangeIdToken,
   }) async {
-    final fragmentParams = _parseFragmentParams(uri.fragment);
+    final capturedHref = _browser.takeInitialCallbackHref();
+    final effectiveUri =
+        (uri.fragment.isEmpty &&
+            capturedHref != null &&
+            capturedHref.isNotEmpty)
+        ? (Uri.tryParse(capturedHref) ?? uri)
+        : uri;
+
+    final fragmentParams = _parseFragmentParams(effectiveUri.fragment);
     final idToken = fragmentParams['id_token']?.trim() ?? '';
     final returnedError =
         fragmentParams['error']?.trim() ??
-        uri.queryParameters['error']?.trim() ??
+        effectiveUri.queryParameters['error']?.trim() ??
         '';
     final returnedState =
         fragmentParams['state']?.trim() ??
-        uri.queryParameters['state']?.trim() ??
+        effectiveUri.queryParameters['state']?.trim() ??
         '';
 
     final rawPending = _browser.readSessionValue(storageKey);
@@ -238,18 +292,18 @@ class GoogleDirectOAuthService {
 
     if (returnedError.isNotEmpty) {
       if (returnedError == 'access_denied') {
-        return const GoogleDirectOAuthCallbackResult.failure(
+        return _recordFailure(
           'Google sign-in was cancelled. You can try again anytime.',
         );
       }
-      return const GoogleDirectOAuthCallbackResult.failure(
+      return _recordFailure(
         'Google sign-in could not be completed. Please try again.',
       );
     }
 
     if (rawPending == null || rawPending.isEmpty) {
       debugPrint('[GoogleDirectOAuth] Missing pending handshake state.');
-      return const GoogleDirectOAuthCallbackResult.failure(
+      return _recordFailure(
         'Your Google sign-in session expired. Please try signing in again.',
       );
     }
@@ -263,7 +317,7 @@ class GoogleDirectOAuthService {
       pending = decoded;
     } catch (_) {
       debugPrint('[GoogleDirectOAuth] Malformed pending handshake payload.');
-      return const GoogleDirectOAuthCallbackResult.failure(
+      return _recordFailure(
         'Your Google sign-in session could not be verified. Please try again.',
       );
     }
@@ -280,16 +334,16 @@ class GoogleDirectOAuthService {
             handshakeTtl.inMilliseconds ||
         _now().millisecondsSinceEpoch < createdAtMs - 60000) {
       debugPrint('[GoogleDirectOAuth] Expired or incomplete handshake state.');
-      return const GoogleDirectOAuthCallbackResult.failure(
+      return _recordFailure(
         'Your Google sign-in session expired. Please try signing in again.',
       );
     }
 
     if (expectedOrigin.isNotEmpty &&
-        uri.hasAuthority &&
-        uri.origin != expectedOrigin) {
+        effectiveUri.hasAuthority &&
+        effectiveUri.origin != expectedOrigin) {
       debugPrint('[GoogleDirectOAuth] Origin mismatch on callback.');
-      return const GoogleDirectOAuthCallbackResult.failure(
+      return _recordFailure(
         'Google sign-in origin could not be verified. Please try again.',
       );
     }
@@ -297,13 +351,13 @@ class GoogleDirectOAuthService {
     if (returnedState.isEmpty ||
         !constantTimeEquals(returnedState, expectedState)) {
       debugPrint('[GoogleDirectOAuth] CSRF state verification failed.');
-      return const GoogleDirectOAuthCallbackResult.failure(
+      return _recordFailure(
         'Google sign-in verification failed. Please retry from AlphaJournal.',
       );
     }
 
     if (exchangeIdToken == null && client == null) {
-      return const GoogleDirectOAuthCallbackResult.failure(
+      return _recordFailure(
         'Authentication service is unavailable. Please retry in a moment.',
       );
     }
@@ -318,17 +372,18 @@ class GoogleDirectOAuthService {
           nonce: rawNonce,
         );
       }
+      _pendingErrorMessage = null;
       return const GoogleDirectOAuthCallbackResult.success();
     } on AuthException catch (e) {
       debugPrint('[GoogleDirectOAuth] Supabase token exchange rejected.');
-      return GoogleDirectOAuthCallbackResult.failure(
+      return _recordFailure(
         e.message.trim().isNotEmpty
             ? e.message
             : 'Unable to complete Google sign-in. Please try again.',
       );
     } catch (_) {
       debugPrint('[GoogleDirectOAuth] Unexpected token exchange failure.');
-      return const GoogleDirectOAuthCallbackResult.failure(
+      return _recordFailure(
         'Unable to complete Google sign-in right now. Please try again.',
       );
     }

@@ -1,14 +1,17 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:alphajournal/core/config/app_constants.dart';
 import 'package:alphajournal/features/auth/data/services/google_direct_oauth_browser.dart';
 import 'package:alphajournal/features/auth/data/services/google_direct_oauth_service.dart';
 
 class _FakeBrowserAdapter implements GoogleDirectOAuthBrowserAdapter {
   final Map<String, String> storage = <String, String>{};
   String? lastNavigatedUrl;
+  String? initialCallbackHref;
   final List<String> scrubbedPaths = <String>[];
 
   @override
@@ -32,6 +35,13 @@ class _FakeBrowserAdapter implements GoogleDirectOAuthBrowserAdapter {
   @override
   void scrubUrlFragment(String replacementPath) {
     scrubbedPaths.add(replacementPath);
+  }
+
+  @override
+  String? takeInitialCallbackHref() {
+    final href = initialCallbackHref;
+    initialCallbackHref = null;
+    return href;
   }
 }
 
@@ -308,5 +318,125 @@ void main() {
       expect(pkceResult.handled, isFalse);
       expect(pkceResult.authenticated, isFalse);
     });
+
+    test(
+      'recovers #id_token from captured initial href when router already stripped fragment',
+      () async {
+        final browser = _FakeBrowserAdapter();
+        final now = DateTime.utc(2026, 12, 2, 12, 0, 0);
+        final service = GoogleDirectOAuthService(
+          browserAdapter: browser,
+          nowProvider: () => now,
+          secureRandom: Random(7),
+        );
+
+        final dummyClient = SupabaseClient(
+          'https://example.supabase.co',
+          'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.dummy',
+        );
+        addTearDown(dummyClient.dispose);
+
+        await service.signInWithGoogle(
+          client: dummyClient,
+          isWebOverride: true,
+          baseUriOverride: Uri.parse('https://app.alphajournal.in/auth/login'),
+          webClientIdOverride: '12345.apps.googleusercontent.com',
+          directEnabledOverride: true,
+        );
+
+        final stored =
+            jsonDecode(browser.storage[GoogleDirectOAuthService.storageKey]!)
+                as Map<String, dynamic>;
+        final expectedState = stored['state'] as String;
+        final expectedRawNonce = stored['nonce'] as String;
+
+        // Simulate web/index.html having captured the untouched #id_token href
+        // while GoRouter/PathUrlStrategy already replaced window.location to
+        // `/auth/callback` without a fragment.
+        browser.initialCallbackHref =
+            'https://app.alphajournal.in/auth/callback'
+            '#state=$expectedState&id_token=recovered.google.jwt&token_type=Bearer';
+
+        String? capturedToken;
+        String? capturedNonce;
+        final result = await service.consumeWebCallbackIfPresent(
+          uri: Uri.parse('https://app.alphajournal.in/auth/callback'),
+          client: null,
+          exchangeIdToken: ({required idToken, required nonce}) async {
+            capturedToken = idToken;
+            capturedNonce = nonce;
+          },
+        );
+
+        expect(result.handled, isTrue);
+        expect(result.authenticated, isTrue);
+        expect(capturedToken, 'recovered.google.jwt');
+        expect(capturedNonce, expectedRawNonce);
+        expect(browser.initialCallbackHref, isNull);
+        expect(service.consumePendingError(), isNull);
+      },
+    );
+
+    test(
+      'retains startup error once via consumePendingError and configures native app_return callback',
+      () async {
+        final browser = _FakeBrowserAdapter();
+        final now = DateTime.utc(2026, 12, 2, 12, 0, 0);
+        final service = GoogleDirectOAuthService(
+          browserAdapter: browser,
+          nowProvider: () => now,
+        );
+
+        browser.writeSessionValue(
+          GoogleDirectOAuthService.storageKey,
+          jsonEncode({
+            'state': 'expected-state',
+            'nonce': 'raw-nonce',
+            'origin': 'https://app.alphajournal.in',
+            'createdAtMs': now.millisecondsSinceEpoch,
+          }),
+        );
+
+        final failed = await service.consumeWebCallbackIfPresent(
+          uri: Uri.parse(
+            'https://app.alphajournal.in/auth/callback#error=access_denied&state=expected-state',
+          ),
+          client: null,
+        );
+        expect(failed.handled, isTrue);
+        expect(failed.authenticated, isFalse);
+        expect(service.consumePendingError(), contains('cancelled'));
+        expect(service.consumePendingError(), isNull);
+
+        expect(
+          GoogleDirectOAuthService.resolveOAuthRedirectUrl(
+            isWeb: false,
+            baseUri: Uri.parse('https://app.alphajournal.in/auth/login'),
+          ),
+          AppConstants.nativeAuthReturnCallbackUrl,
+        );
+        expect(
+          GoogleDirectOAuthService.resolveOAuthLaunchMode(
+            isWeb: false,
+            platformOverride: TargetPlatform.macOS,
+          ),
+          LaunchMode.externalApplication,
+        );
+        expect(
+          GoogleDirectOAuthService.resolveOAuthLaunchMode(
+            isWeb: false,
+            platformOverride: TargetPlatform.android,
+          ),
+          LaunchMode.externalApplication,
+        );
+        expect(
+          GoogleDirectOAuthService.resolveOAuthLaunchMode(
+            isWeb: false,
+            platformOverride: TargetPlatform.iOS,
+          ),
+          LaunchMode.inAppBrowserView,
+        );
+      },
+    );
   });
 }

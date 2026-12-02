@@ -333,6 +333,18 @@ class CustomerRoute {
     }
     if (segments.length == 1) {
       final destination = segments.first;
+      // Native custom-scheme OAuth callbacks (`alphajournal://auth/callback`)
+      // have scheme/host stripped by Flutter's deep-link router, arriving as
+      // `/callback?code=...`. Keep `AuthWrapper` mounted so Supabase consumes
+      // the PKCE callback cleanly instead of flashing a 404 page.
+      if (destination == 'callback') {
+        return CustomerRoute(
+          stage: AuthStage.login,
+          destination: afterAuthentication(uri)?.$2.destination,
+          request: afterAuthentication(uri)?.$2.request,
+          profileHandle: afterAuthentication(uri)?.$2.profileHandle,
+        );
+      }
       final known =
           destination == 'affiliate_application' ||
           UserRole.values.any(

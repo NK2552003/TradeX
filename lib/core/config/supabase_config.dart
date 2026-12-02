@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:alphajournal/core/config/cross_subdomain_storage.dart';
@@ -11,6 +13,7 @@ class SupabaseConfig {
   static String supabaseAnonKey = EnvConfig.supabaseAnonKey;
 
   static bool _isInitialized = false;
+  static CrossSubdomainLocalStorage? _localStorage;
   static bool get isInitialized => _isInitialized;
 
   /// Returns true if valid Supabase credentials (not default placeholders) are present
@@ -48,23 +51,38 @@ class SupabaseConfig {
         return;
       }
 
+      final localStorage = CrossSubdomainLocalStorage.forUrl(supabaseUrl);
       await Supabase.initialize(
         url: supabaseUrl,
         publishableKey: supabaseAnonKey,
         debug: kDebugMode,
-        authOptions: FlutterAuthClientOptions(
-          localStorage: CrossSubdomainLocalStorage.forUrl(supabaseUrl),
-        ),
+        authOptions: FlutterAuthClientOptions(localStorage: localStorage),
       );
+      _localStorage = localStorage;
       _isInitialized = true;
       debugPrint(
         '[SupabaseConfig] Supabase SDK successfully initialized for $supabaseUrl.',
       );
     } catch (e, stack) {
       _isInitialized = false;
+      _localStorage = null;
       debugPrint(
         '[SupabaseConfig] Failed to initialize Supabase SDK: $e\n$stack',
       );
+    }
+  }
+
+  /// Explicitly flushes the current Supabase session to local storage and
+  /// shared `.alphajournal.in` cookies so cross-subdomain redirects right after
+  /// OAuth never race ahead of Supabase's unawaited `onAuthStateChange` writer.
+  static Future<void> persistActiveSession() async {
+    final session = client?.auth.currentSession;
+    final storage = _localStorage;
+    if (session == null || storage == null) return;
+    try {
+      await storage.persistSession(jsonEncode(session.toJson()));
+    } catch (e) {
+      debugPrint('[SupabaseConfig] persistActiveSession warning: $e');
     }
   }
 

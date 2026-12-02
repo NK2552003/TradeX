@@ -132,6 +132,53 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Anton&family=Noto+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script>
+    (() => {
+      var capturedOAuthHref = null;
+      var nativeReturnUrl = null;
+      try {
+        var href = String(window.location && window.location.href || '');
+        var hash = String(window.location && window.location.hash || '');
+        if (hash && /(?:^|[#&])(id_token|error|error_description)=/i.test(hash)) {
+          capturedOAuthHref = href;
+        }
+        var parsed = new URL(href);
+        var pathLower = String(parsed.pathname || '').toLowerCase();
+        var isNativeCallbackPath =
+          pathLower === '/auth/callback' ||
+          pathLower === '/auth/callback/' ||
+          pathLower === '/settings_security' ||
+          pathLower === '/settings_security/';
+        var allowedKeys = ['code', 'state', 'error', 'error_code', 'error_description', 'type', 'token_hash'];
+        var hasCallbackParam = allowedKeys.some(function(k) {
+          return parsed.searchParams.has(k);
+        });
+        if (isNativeCallbackPath && parsed.searchParams.get('app_return') === '1' && hasCallbackParam) {
+          var cleanParams = new URLSearchParams();
+          allowedKeys.forEach(function(k) {
+            var v = parsed.searchParams.get(k);
+            if (v !== null && v !== '') cleanParams.set(k, v);
+          });
+          var targetPath = pathLower.indexOf('/settings_security') === 0
+            ? 'settings_security'
+            : 'auth/callback';
+          nativeReturnUrl = 'alphajournal://' + targetPath + '?' + cleanParams.toString();
+          window.__ajNativeAuthHandoff = true;
+          try {
+            window.history.replaceState(null, '', parsed.pathname + '?app_return=1');
+          } catch (_) {}
+        }
+      } catch (_) {}
+      window.__ajConsumeOAuthCallbackHref = function() {
+        var value = capturedOAuthHref;
+        capturedOAuthHref = null;
+        return value;
+      };
+      window.__ajGetNativeReturnUrl = function() {
+        return nativeReturnUrl;
+      };
+    })();
+  </script>
   <link rel="preload" as="script" href="flutter_bootstrap.js">
   <script src="nav_transition.js"></script>
   <script src="app_update.js"></script>
@@ -297,7 +344,9 @@
     }
     .startup-recovery h2 { margin: 0 0 10px; font-size: 20px; }
     .startup-recovery p { margin: 0; color: var(--muted); line-height: 1.5; }
-    .startup-recovery button {
+    .startup-recovery button,
+    .startup-recovery a.startup-primary-btn {
+      display: inline-block;
       margin-top: 20px;
       padding: 11px 18px;
       border: 0;
@@ -305,7 +354,15 @@
       background: var(--fg);
       color: var(--bg);
       cursor: pointer;
+      text-decoration: none;
       font: 600 14px/1 "Noto Sans", system-ui, sans-serif;
+    }
+    .startup-recovery a.startup-secondary-link {
+      display: inline-block;
+      margin-top: 12px;
+      color: var(--muted);
+      font: 500 13px/1.4 "Noto Sans", system-ui, sans-serif;
+      text-decoration: underline;
     }
     @keyframes aj-pulse { from { opacity: 0.4; } to { opacity: 1; } }
     @media (prefers-reduced-motion: reduce) {
@@ -460,14 +517,44 @@
       // Flutter calls this after authentication AND account access resolve.
       // A first frame or a timer alone can expose intermediate loading screens.
       window.alphajournalReady = hideSplash;
-      startupWatchdog = setTimeout(recoverStartup, 30000);
-      window.addEventListener('error', function(event) {
-        const target = event.target;
-        if (target?.tagName === 'SCRIPT' &&
-            /(?:flutter_bootstrap|main\.dart)\.js/.test(target.src || '')) {
-          recoverStartup();
+      if (window.__ajNativeAuthHandoff && typeof window.__ajGetNativeReturnUrl === 'function') {
+        const nativeUrl = window.__ajGetNativeReturnUrl();
+        const splash = document.getElementById('splash-loader');
+        if (nativeUrl && splash) {
+          startupReady = true;
+          const card = document.createElement('section');
+          card.className = 'startup-recovery';
+          card.setAttribute('role', 'status');
+          const title = document.createElement('h2');
+          title.textContent = 'Returning to AlphaJournal…';
+          const body = document.createElement('p');
+          body.textContent = 'Google sign-in completed. Click below if your AlphaJournal app did not open automatically.';
+          const openBtn = document.createElement('a');
+          openBtn.className = 'startup-primary-btn';
+          openBtn.href = nativeUrl;
+          openBtn.textContent = 'Open AlphaJournal App';
+          const spacer = document.createElement('div');
+          const webLink = document.createElement('a');
+          webLink.className = 'startup-secondary-link';
+          webLink.href = '/auth/login';
+          webLink.textContent = 'Continue in browser instead';
+          spacer.appendChild(webLink);
+          card.append(title, body, openBtn, spacer);
+          splash.replaceChildren(card);
+          setTimeout(function() {
+            window.location.href = nativeUrl;
+          }, 80);
         }
-      }, true);
+      } else {
+        startupWatchdog = setTimeout(recoverStartup, 30000);
+        window.addEventListener('error', function(event) {
+          const target = event.target;
+          if (target?.tagName === 'SCRIPT' &&
+              /(?:flutter_bootstrap|main\.dart)\.js/.test(target.src || '')) {
+            recoverStartup();
+          }
+        }, true);
+      }
     })();
   </script>
   <script src="app_install.js"></script>

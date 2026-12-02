@@ -244,75 +244,189 @@ class _AiCopilotSettingsPageState extends State<AiCopilotSettingsPage> {
         .catchError((_) => true);
     if (!mounted) return;
     final TextEditingController passCtrl = TextEditingController();
+    final TextEditingController confirmCtrl = TextEditingController();
     String? dialogError;
     bool unlocking = false;
+    bool resetMode = false;
+    bool confirmLoss = false;
     try {
       final bool? unlocked = await UiDialog.show<bool>(
         context,
         maxWidth: 460,
         child: StatefulBuilder(
           builder: (ctx, setModalState) => UiDialog(
-            title: hasIdentity
+            title: resetMode
+                ? 'Reset Encryption Passkey'
+                : hasIdentity
                 ? 'Unlock Encrypted AI Workspace'
                 : 'Set Up Encrypted AI Workspace',
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  hasIdentity
-                      ? 'Enter your account password or recovery passphrase to decrypt and sync your Copilot threads, memories, and workspace settings.'
-                      : 'Create a 16+ character recovery passphrase to encrypt your Copilot history and settings across devices.',
-                  style: context.uiText.caption.copyWith(
-                    color: context.ui.colors.foregroundMuted,
+                if (resetMode) ...[
+                  const UiCallout(
+                    title: 'Previous encrypted history cannot be recovered',
+                    message:
+                        'Resetting generates a fresh encryption key for Messages and AI Copilot. Earlier encrypted history sealed under your old passkey will become unreadable.',
+                    intent: UiIntent.warning,
+                    icon: Icons.warning_amber_rounded,
                   ),
-                ),
-                SizedBox(height: context.sp(context.ui.spacing.md)),
+                  SizedBox(height: context.sp(context.ui.spacing.md)),
+                ] else ...[
+                  Text(
+                    hasIdentity
+                        ? 'Enter your account password or recovery passphrase to decrypt and sync your Copilot threads, memories, and workspace settings.'
+                        : 'Create a 16+ character recovery passphrase to encrypt your Copilot history and settings across devices.',
+                    style: context.uiText.caption.copyWith(
+                      color: context.ui.colors.foregroundMuted,
+                    ),
+                  ),
+                  SizedBox(height: context.sp(context.ui.spacing.md)),
+                ],
                 UiPasswordField(
                   controller: passCtrl,
-                  label: hasIdentity
+                  label: resetMode
+                      ? 'New Recovery Passphrase (min 16 chars)'
+                      : hasIdentity
                       ? 'Password or Recovery Passphrase'
                       : 'Recovery Passphrase (min 16 chars)',
-                  hintText: 'Enter passphrase…',
+                  hintText: resetMode || !hasIdentity
+                      ? 'At least 16 characters'
+                      : 'Enter passphrase…',
+                  showStrength: resetMode || !hasIdentity,
                   onChanged: (_) {
                     if (dialogError != null) {
                       setModalState(() => dialogError = null);
                     }
                   },
                 ),
+                if (resetMode) ...[
+                  SizedBox(height: context.sp(context.ui.spacing.sm)),
+                  UiPasswordField(
+                    controller: confirmCtrl,
+                    label: 'Confirm New Recovery Passphrase',
+                    hintText: 'Re-enter new passphrase…',
+                    showStrength: false,
+                    onChanged: (_) {
+                      if (dialogError != null) {
+                        setModalState(() => dialogError = null);
+                      }
+                    },
+                  ),
+                  SizedBox(height: context.sp(context.ui.spacing.sm)),
+                  UiCheckbox(
+                    value: confirmLoss,
+                    label:
+                        'I understand earlier encrypted messages and AI history cannot be recovered.',
+                    semanticLabel:
+                        'Confirm understanding that earlier encrypted history cannot be recovered',
+                    intent: UiIntent.warning,
+                    onChanged: unlocking
+                        ? null
+                        : (v) => setModalState(() {
+                            confirmLoss = v;
+                            dialogError = null;
+                          }),
+                  ),
+                ],
                 if (dialogError != null) ...[
                   SizedBox(height: context.sp(context.ui.spacing.sm)),
                   UiCallout(
-                    title: 'Unlock Failed',
+                    title: resetMode ? 'Reset Failed' : 'Unlock Failed',
                     message: dialogError!,
                     intent: UiIntent.danger,
+                  ),
+                ],
+                if (hasIdentity && !resetMode) ...[
+                  SizedBox(height: context.sp(context.ui.spacing.sm)),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: UiButton(
+                      label: 'Forgot passkey? Reset encryption',
+                      leadingIcon: Icons.lock_reset_rounded,
+                      variant: UiVariant.ghost,
+                      intent: UiIntent.warning,
+                      size: UiSize.sm,
+                      onPressed: unlocking
+                          ? null
+                          : () => setModalState(() {
+                              resetMode = true;
+                              confirmLoss = false;
+                              dialogError = null;
+                              passCtrl.clear();
+                              confirmCtrl.clear();
+                            }),
+                    ),
                   ),
                 ],
               ],
             ),
             actions: [
               UiButton(
-                label: 'Cancel',
+                label: resetMode ? 'Back' : 'Cancel',
                 variant: UiVariant.ghost,
                 onPressed: unlocking
                     ? null
-                    : () => Navigator.of(ctx).pop(false),
+                    : () {
+                        if (resetMode) {
+                          setModalState(() {
+                            resetMode = false;
+                            confirmLoss = false;
+                            dialogError = null;
+                            passCtrl.clear();
+                            confirmCtrl.clear();
+                          });
+                        } else {
+                          Navigator.of(ctx).pop(false);
+                        }
+                      },
               ),
               UiButton(
-                label: 'Unlock',
+                label: resetMode ? 'Reset & Unlock' : 'Unlock',
+                intent: resetMode ? UiIntent.danger : UiIntent.primary,
                 loading: unlocking,
                 onPressed: unlocking
                     ? null
                     : () async {
+                        if (resetMode) {
+                          if (passCtrl.text.trim().length < 16) {
+                            setModalState(
+                              () => dialogError =
+                                  'Choose a new recovery passphrase of at least 16 characters.',
+                            );
+                            return;
+                          }
+                          if (passCtrl.text != confirmCtrl.text) {
+                            setModalState(
+                              () =>
+                                  dialogError = 'New passphrases do not match.',
+                            );
+                            return;
+                          }
+                          if (!confirmLoss) {
+                            setModalState(
+                              () => dialogError =
+                                  'Please confirm that earlier encrypted history cannot be recovered.',
+                            );
+                            return;
+                          }
+                        }
                         setModalState(() {
                           unlocking = true;
                           dialogError = null;
                         });
                         try {
-                          await PrivateMessageService.instance.unlock(
-                            passCtrl.text,
-                            allowAccountPassword: hasIdentity,
-                          );
+                          if (resetMode) {
+                            await PrivateMessageService.instance.resetIdentity(
+                              passCtrl.text,
+                            );
+                          } else {
+                            await PrivateMessageService.instance.unlock(
+                              passCtrl.text,
+                              allowAccountPassword: hasIdentity,
+                            );
+                          }
                           if (ctx.mounted) Navigator.of(ctx).pop(true);
                         } catch (e) {
                           if (!ctx.mounted) return;
@@ -332,6 +446,7 @@ class _AiCopilotSettingsPageState extends State<AiCopilotSettingsPage> {
       }
     } finally {
       passCtrl.dispose();
+      confirmCtrl.dispose();
     }
   }
 

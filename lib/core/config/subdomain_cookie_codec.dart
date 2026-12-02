@@ -135,6 +135,7 @@ class SubdomainCookieCodec {
       final frag = uri.fragment.toLowerCase();
       if (frag.contains('access_token=') ||
           frag.contains('refresh_token=') ||
+          frag.contains('id_token=') ||
           frag.contains('error=')) {
         return true;
       }

@@ -21,6 +21,7 @@ class PrivateMessagingGate extends StatefulWidget {
     this.onUnlocked,
     this.checkStatus,
     this.unlockWithPassphrase,
+    this.resetWithPassphrase,
   });
 
   final WidgetBuilder builder;
@@ -33,6 +34,7 @@ class PrivateMessagingGate extends StatefulWidget {
   final VoidCallback? onUnlocked;
   final PrivateMessagingStatusCheck? checkStatus;
   final PrivateMessagingUnlockAction? unlockWithPassphrase;
+  final PrivateMessagingUnlockAction? resetWithPassphrase;
 
   @override
   State<PrivateMessagingGate> createState() => _PrivateMessagingGateState();
@@ -41,12 +43,18 @@ class PrivateMessagingGate extends StatefulWidget {
 class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
   final TextEditingController _passphraseController = TextEditingController();
   final TextEditingController _confirmationController = TextEditingController();
+  final TextEditingController _resetPassphraseController =
+      TextEditingController();
+  final TextEditingController _resetConfirmationController =
+      TextEditingController();
 
   bool _ready = false;
   bool _initializing = true;
   bool _loading = true;
   bool _exists = false;
   bool _checkFailed = false;
+  bool _resetMode = false;
+  bool _confirmResetLoss = false;
   String _error = '';
 
   @override
@@ -126,6 +134,8 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
     }
     _passphraseController.dispose();
     _confirmationController.dispose();
+    _resetPassphraseController.dispose();
+    _resetConfirmationController.dispose();
     super.dispose();
   }
 
@@ -254,12 +264,108 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
         setState(() {
           _ready = true;
           _exists = true;
+          _resetMode = false;
+          _confirmResetLoss = false;
           _error = '';
         });
         widget.onUnlocked?.call();
       }
     } catch (error, stackTrace) {
       debugPrint('[PrivateMessagingGate] Unlock failed: $error\n$stackTrace');
+      if (mounted) {
+        setState(() {
+          _ready = false;
+          _error = error is StateError
+              ? error.message.toString()
+              : _describeError(error);
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _loading = false);
+      }
+    }
+  }
+
+  void _enterResetMode() {
+    setState(() {
+      _resetMode = true;
+      _confirmResetLoss = false;
+      _error = '';
+      _resetPassphraseController.clear();
+      _resetConfirmationController.clear();
+    });
+  }
+
+  void _exitResetMode() {
+    setState(() {
+      _resetMode = false;
+      _confirmResetLoss = false;
+      _error = '';
+      _resetPassphraseController.clear();
+      _resetConfirmationController.clear();
+    });
+  }
+
+  Future<void> _resetPasskey() async {
+    if (_loading || _checkFailed) return;
+    final passphrase = _resetPassphraseController.text;
+    final confirmation = _resetConfirmationController.text;
+
+    if (passphrase.trim().length < 16) {
+      setState(
+        () => _error =
+            'Choose a new recovery passphrase of at least 16 characters and save it in your password manager.',
+      );
+      return;
+    }
+    if (passphrase != confirmation) {
+      setState(() => _error = 'The new passphrases do not match.');
+      return;
+    }
+    if (!_confirmResetLoss) {
+      setState(
+        () => _error =
+            'Please confirm that you understand earlier encrypted messages and AI history cannot be recovered.',
+      );
+      return;
+    }
+
+    setState(() {
+      _loading = true;
+      _error = '';
+    });
+
+    try {
+      final resetAction = widget.resetWithPassphrase;
+      if (resetAction != null) {
+        await resetAction(passphrase);
+      } else {
+        await PrivateMessageService.instance.resetIdentity(passphrase);
+        if (!PrivateMessageService.instance.isLocallyUnlockedFast) {
+          throw StateError(
+            'Unable to verify your new encryption key. Please try again.',
+          );
+        }
+      }
+      if (mounted) {
+        _passphraseController.clear();
+        _confirmationController.clear();
+        _resetPassphraseController.clear();
+        _resetConfirmationController.clear();
+        setState(() {
+          _ready = true;
+          _exists = true;
+          _resetMode = false;
+          _confirmResetLoss = false;
+          _error = '';
+        });
+        widget.onUnlocked?.call();
+      }
+    } catch (error, stackTrace) {
+      debugPrint(
+        '[PrivateMessagingGate] Passkey reset failed: $error\n$stackTrace',
+      );
       if (mounted) {
         setState(() {
           _ready = false;
@@ -399,11 +505,15 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
         ? 'VERIFYING'
         : _checkFailed
         ? 'CONNECTION ISSUE'
+        : _resetMode
+        ? 'RESET PASSKEY'
         : _exists
         ? 'DEVICE UNLOCK'
         : 'FIRST-TIME SETUP';
     final UiIntent badgeIntent = _checkFailed
         ? UiIntent.danger
+        : _resetMode
+        ? UiIntent.warning
         : _exists
         ? UiIntent.info
         : UiIntent.primary;
@@ -482,14 +592,25 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
         !_exists &&
         _confirmationController.text.isNotEmpty &&
         _passphraseController.text != _confirmationController.text;
+    final int resetTrimmedLength = _resetPassphraseController.text
+        .trim()
+        .length;
+    final bool hasResetConfirmationMismatch =
+        _resetMode &&
+        _resetConfirmationController.text.isNotEmpty &&
+        _resetPassphraseController.text != _resetConfirmationController.text;
 
     final String heading = _checkFailed
         ? 'Encrypted storage unavailable'
+        : _resetMode
+        ? 'Reset encryption passkey'
         : _exists
         ? 'Unlock private messages'
         : 'Secure private messaging';
     final String subtitle = _checkFailed
         ? 'We could not check your encryption identity right now.'
+        : _resetMode
+        ? 'Create a fresh recovery passphrase to regain access to private messages and your encrypted AI assistant workspace.'
         : _exists
         ? 'Enter your account password (or legacy recovery passphrase) to unlock private messages and encrypted AI workspace history on this device.'
         : 'Set a recovery passphrase to protect your direct messages and AI workspace.';
@@ -575,6 +696,92 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
               onPressed: _loading ? null : widget.onLogout,
             ),
           ],
+        ] else if (_resetMode) ...<Widget>[
+          const UiCallout(
+            title: 'Previous encrypted history cannot be recovered',
+            message:
+                'Resetting generates a new encryption key for your account. Older encrypted messages and encrypted AI workspace history sealed with your previous passkey will become unreadable, while all new messages and AI chats will use your new passkey.',
+            intent: UiIntent.warning,
+            icon: Icons.warning_amber_rounded,
+          ),
+          SizedBox(height: context.sp(theme.spacing.lg)),
+          UiField(
+            label: 'New recovery passphrase',
+            required: true,
+            helper: '${resetTrimmedLength.clamp(0, 16)}/16 minimum characters',
+            child: UiPasswordField(
+              key: const ValueKey<String>(
+                'private-messaging-reset-passphrase-field',
+              ),
+              controller: _resetPassphraseController,
+              hintText: 'At least 16 characters',
+              showStrength: true,
+              textInputAction: TextInputAction.next,
+              onChanged: (_) => setState(() {
+                if (_error.isNotEmpty) _error = '';
+              }),
+            ),
+          ),
+          SizedBox(height: context.sp(theme.spacing.md)),
+          UiField(
+            label: 'Confirm new recovery passphrase',
+            required: true,
+            error: hasResetConfirmationMismatch
+                ? 'Passphrases do not match'
+                : null,
+            child: UiPasswordField(
+              key: const ValueKey<String>(
+                'private-messaging-reset-confirm-field',
+              ),
+              controller: _resetConfirmationController,
+              hintText: 'Re-enter new recovery passphrase',
+              showStrength: false,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _resetPasskey(),
+              onChanged: (_) => setState(() {
+                if (_error.isNotEmpty) _error = '';
+              }),
+            ),
+          ),
+          SizedBox(height: context.sp(theme.spacing.md)),
+          UiCheckbox(
+            key: const ValueKey<String>('private-messaging-reset-ack-checkbox'),
+            value: _confirmResetLoss,
+            label:
+                'I understand earlier encrypted messages and AI history cannot be recovered after resetting.',
+            semanticLabel:
+                'Confirm understanding that earlier encrypted messages and AI history cannot be recovered',
+            intent: UiIntent.warning,
+            onChanged: _loading
+                ? null
+                : (v) => setState(() {
+                    _confirmResetLoss = v;
+                    if (_error.isNotEmpty) _error = '';
+                  }),
+          ),
+          SizedBox(height: context.sp(theme.spacing.lg)),
+          UiButton(
+            key: const ValueKey<String>('private-messaging-reset-submit-button'),
+            label: _loading ? 'Resetting passkey…' : 'Reset passkey & unlock',
+            leadingIcon: Icons.lock_reset_rounded,
+            variant: UiVariant.primary,
+            intent: UiIntent.danger,
+            size: UiSize.lg,
+            expand: true,
+            loading: _loading,
+            onPressed: _loading ? null : _resetPasskey,
+          ),
+          SizedBox(height: context.sp(theme.spacing.sm)),
+          UiButton(
+            key: const ValueKey<String>('private-messaging-reset-cancel-button'),
+            label: 'Back to unlock',
+            leadingIcon: Icons.arrow_back_rounded,
+            variant: UiVariant.outline,
+            intent: UiIntent.neutral,
+            size: UiSize.md,
+            expand: true,
+            onPressed: _loading ? null : _exitResetMode,
+          ),
         ] else ...<Widget>[
           UiCallout(
             title: _exists
@@ -582,7 +789,7 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
                 : 'Your recovery passphrase',
             message: _exists
                 ? 'Signed-in password accounts unlock automatically. If you signed in with Google or changed devices, enter your AlphaJournal password (or legacy recovery passphrase) once.'
-                : 'Choose a unique passphrase of at least 16 characters and save it in a password manager. We cannot reset or recover it for you. New messages and AI workspace saves are encrypted before upload; AI replies still read prompts server-side.',
+                : 'Choose a unique passphrase of at least 16 characters and save it in a password manager. We cannot recover a forgotten passphrase without resetting your encryption key. New messages and AI workspace saves are encrypted before upload; AI replies still read prompts server-side.',
             intent: UiIntent.info,
             icon: Icons.lock_outline_rounded,
           ),
@@ -643,6 +850,21 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
             loading: _loading,
             onPressed: _loading ? null : _unlock,
           ),
+          if (_exists) ...<Widget>[
+            SizedBox(height: context.sp(theme.spacing.sm)),
+            UiButton(
+              key: const ValueKey<String>(
+                'private-messaging-open-reset-button',
+              ),
+              label: 'Forgot passkey? Reset encryption',
+              leadingIcon: Icons.lock_reset_rounded,
+              variant: UiVariant.ghost,
+              intent: UiIntent.warning,
+              size: UiSize.md,
+              expand: true,
+              onPressed: _loading ? null : _enterResetMode,
+            ),
+          ],
           SizedBox(height: context.sp(theme.spacing.lg)),
           const UiDivider(label: 'Need another option?'),
           SizedBox(height: context.sp(theme.spacing.md)),

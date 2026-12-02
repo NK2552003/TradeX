@@ -439,11 +439,12 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
         widget.currentUser ??
         (widget.repository is CommunityRepository
             ? (widget.repository as CommunityRepository).currentAuthor
-            : null);
+            : CommunityRepositoryScope.active?.currentAuthor);
     if (current == null) return false;
     final author = widget.post.author;
-    if (author.id == current.id ||
-        author.handle.toLowerCase() == current.handle.toLowerCase()) {
+    final authorId = author.id.trim();
+    final currentId = current.id.trim();
+    if (authorId.isNotEmpty && authorId == currentId) {
       return true;
     }
     final cleanCurrentHandle = current.handle
@@ -933,27 +934,26 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  if (_isAuthor) ...<Widget>[
-                    UiButton(
-                      label: 'Edit',
-                      icon: Icons.edit_outlined,
-                      size: UiSize.xs,
-                      variant: UiVariant.soft,
-                      intent: UiIntent.primary,
-                      onPressed: () => _handleEditPost(context),
-                    ),
-                    SizedBox(width: context.sp(theme.spacing.xs)),
-                  ],
                   UiIconButton(
                     icon: Icons.ios_share_rounded,
-                    size: UiSize.xs,
+                    size: context.uiRes.isMobile ? UiSize.md : UiSize.xs,
                     tooltip: 'Share',
                     onPressed: () => _handleShare(context),
                   ),
                   SizedBox(width: context.sp(theme.spacing.xxs)),
+                  if (_isAuthor) ...<Widget>[
+                    UiIconButton(
+                      key: const ValueKey<String>('community-post-edit-button'),
+                      icon: Icons.edit_outlined,
+                      size: context.uiRes.isMobile ? UiSize.md : UiSize.xs,
+                      tooltip: 'Edit post',
+                      onPressed: () => _handleEditPost(context),
+                    ),
+                    SizedBox(width: context.sp(theme.spacing.xxs)),
+                  ],
                   UiIconButton(
                     icon: Icons.auto_awesome_outlined,
-                    size: UiSize.xs,
+                    size: context.uiRes.isMobile ? UiSize.md : UiSize.xs,
                     tooltip: 'Explain post with AI',
                     onPressed: () => showCommunityCopilotForPost(
                       context,
@@ -964,7 +964,7 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
                   SizedBox(width: context.sp(theme.spacing.xxs)),
                   UiIconButton(
                     icon: Icons.more_horiz_rounded,
-                    size: UiSize.xs,
+                    size: context.uiRes.isMobile ? UiSize.md : UiSize.xs,
                     tooltip: 'More options',
                     onPressed: () {
                       CommunityPostOptionsSheet.show(

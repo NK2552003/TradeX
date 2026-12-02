@@ -79,11 +79,20 @@ class CrossSubdomainLocalStorage extends LocalStorage {
   void _writeCookieChunks(String value) {
     const domain = '.${SubdomainCookieCodec.rootDomain}';
     final secure = _isSecureContext;
-    // Always clear any prior signed-out marker before storing chunks so large
-    // OAuth sessions are never invalidated on the next read by a stale marker.
+    // Always clear any prior signed-out marker (both host-only and root-domain)
+    // before storing chunks so large OAuth sessions are never invalidated on
+    // the next read by a stale marker.
+    web.document.cookie = SubdomainCookieCodec.formatDeleteCookie(
+      _signedOutCookie,
+      secure: secure,
+    );
     web.document.cookie = SubdomainCookieCodec.formatDeleteCookie(
       _signedOutCookie,
       domain: domain,
+      secure: secure,
+    );
+    web.document.cookie = SubdomainCookieCodec.formatDeleteCookie(
+      '$_cookieBase.n',
       secure: secure,
     );
     final chunks = SubdomainCookieCodec.splitForCookies(value);

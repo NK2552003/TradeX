@@ -71,6 +71,39 @@ class PrivateMessageService {
         _cachedSeed!.length == 32;
   }
 
+  /// Resolves the `(identity, signingDomain)` combination whose derived
+  /// Ed25519 public key matches [expectedSigning], checking both current and
+  /// pre-rebrand compatibility domains and raw/clamped WebCrypto seed variants.
+  Future<({SimpleKeyPair identity, String signingDomain})?>
+  _resolveMatchingSigningConfig(List<int> seed, String expectedSigning) async {
+    if (seed.length != 32 || expectedSigning.isEmpty) return null;
+    final rawIdentity = await cipher.identityFromSeedBytes(seed);
+    final clampedIdentity = await X25519().newKeyPairFromSeed(seed);
+    final candidates = <({SimpleKeyPair identity, String signingDomain})>[
+      (identity: rawIdentity, signingDomain: MessageCipher.signingDomain),
+      (identity: clampedIdentity, signingDomain: MessageCipher.signingDomain),
+      // Compatibility readers for immutable pre-rebrand signing keys.
+      (
+        identity: rawIdentity,
+        signingDomain: MessageCipher.legacySigningDomain,
+      ),
+      (
+        identity: clampedIdentity,
+        signingDomain: MessageCipher.legacySigningDomain,
+      ),
+    ];
+    for (final candidate in candidates) {
+      final derived = await cipher.signingPublicKey(
+        candidate.identity,
+        signingDomain: candidate.signingDomain,
+      );
+      if (base64Encode(derived.bytes) == expectedSigning) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
   Future<bool> _matchesIdentityRow(
     List<int> seed,
     Map<String, dynamic> row,
@@ -86,13 +119,12 @@ class PrivateMessageService {
       return false;
     }
     if (expectedSigning.isNotEmpty) {
-      final rawSigning = await cipher.signingPublicKey(identity);
-      if (base64Encode(rawSigning.bytes) != expectedSigning) {
-        final clamped = await X25519().newKeyPairFromSeed(seed);
-        final clampedSigning = await cipher.signingPublicKey(clamped);
-        if (base64Encode(clampedSigning.bytes) != expectedSigning) {
-          return false;
-        }
+      final resolved = await _resolveMatchingSigningConfig(
+        seed,
+        expectedSigning,
+      );
+      if (resolved == null) {
+        return false;
       }
     }
     return true;
@@ -511,6 +543,7 @@ class PrivateMessageService {
       }
     }
     if (owner != user) throw StateError('Account changed. Please try again.');
+    _statusVerifiedAt = DateTime.now();
     await _persistUnlockedSeed(user, seed);
   }
 
@@ -557,6 +590,122 @@ class PrivateMessageService {
         .from('message_identities')
         .update({'salt': base64Encode(saltBytes), 'backup': backup})
         .eq('user_id', user);
+    _statusVerifiedAt = DateTime.now();
+    await _persistUnlockedSeed(user, seed);
+  }
+
+  /// Updates the E2EE recovery passphrase without changing the account's
+  /// published X25519/Ed25519 keys, preserving all existing encrypted messages
+  /// and AI workspace history.
+  ///
+  /// When the device is not yet unlocked, [currentPassphrase] is verified first
+  /// via [unlock] before re-wrapping the seed under [newPassphrase].
+  Future<void> updatePassphrase({
+    String? currentPassphrase,
+    required String newPassphrase,
+    bool allowAccountPassword = false,
+  }) async {
+    if (newPassphrase.isEmpty) {
+      throw StateError('Enter a new recovery passphrase.');
+    }
+    if (!allowAccountPassword && newPassphrase.trim().length < 16) {
+      throw StateError(
+        'Choose a recovery passphrase of at least 16 characters. Save it in your password manager.',
+      );
+    }
+    final status = await checkStatus();
+    if (!status.hasIdentity) {
+      await unlock(newPassphrase, allowAccountPassword: allowAccountPassword);
+      return;
+    }
+    if (!status.unlocked) {
+      final current = currentPassphrase ?? '';
+      if (current.isEmpty) {
+        throw StateError(
+          'Enter your current password or recovery passphrase to verify ownership before changing your passkey.',
+        );
+      }
+      await unlock(current, allowAccountPassword: true);
+    }
+    await rekeyBackup(newPassphrase);
+  }
+
+  /// Generates a fresh E2EE identity and replaces the signed-in owner's
+  /// `message_identities` / `message_public_keys` via the server-verified
+  /// `reset_own_message_identity` RPC.
+  ///
+  /// Use this only when the user forgot their previous recovery passphrase and
+  /// explicitly confirmed that older encrypted messages and AI history locked
+  /// to the lost key cannot be recovered.
+  Future<void> resetIdentity(
+    String newPassphrase, {
+    bool allowAccountPassword = false,
+  }) async {
+    final user = owner;
+    if (newPassphrase.isEmpty) {
+      throw StateError('Enter a new recovery passphrase to reset encryption.');
+    }
+    if (!allowAccountPassword && newPassphrase.trim().length < 16) {
+      throw StateError(
+        'Choose a recovery passphrase of at least 16 characters. Save it in your password manager.',
+      );
+    }
+
+    final pair = await cipher.newIdentity();
+    final seed = await pair.extractPrivateKeyBytes();
+    final public = await pair.extractPublicKey();
+    final signing = await cipher.signingPublicKey(pair);
+    final publicKeyB64 = base64Encode(public.bytes);
+    final signingKeyB64 = base64Encode(signing.bytes);
+    final saltBytes = await (await AesGcm.with256bits().newSecretKey())
+        .extractBytes();
+    final recoveryKey = await Pbkdf2(
+      macAlgorithm: Hmac.sha256(),
+      iterations: 600000,
+      bits: 256,
+    ).deriveKey(
+      secretKey: SecretKey(utf8.encode(newPassphrase)),
+      nonce: saltBytes,
+    );
+    final backup = await cipher.seal(seed, recoveryKey, 'recovery/$user');
+
+    try {
+      await client.rpc(
+        'reset_own_message_identity',
+        params: <String, dynamic>{
+          'p_public_key': publicKeyB64,
+          'p_signing_key': signingKeyB64,
+          'p_salt': base64Encode(saltBytes),
+          'p_backup': backup,
+        },
+      );
+    } on PostgrestException catch (error) {
+      final msg = error.message.toLowerCase();
+      if (error.code == 'PGRST202' ||
+          error.code == '42883' ||
+          msg.contains('could not find the function')) {
+        throw StateError(
+          'Passkey reset is not enabled on the server yet. Apply the latest Supabase security migration and retry.',
+        );
+      }
+      rethrow;
+    }
+
+    if (owner != user) throw StateError('Account changed. Please try again.');
+
+    // Refresh local self-key pin and clear cached peer/status maps so all
+    // subsequent encrypt/decrypt operations immediately use the rotated key.
+    _peerKeyCache.remove('$user:$user');
+    _peerKeyInFlight.remove('$user:$user');
+    _inFlightStatusCheck = null;
+    try {
+      await storage.write(
+        key: '${_key(user)}.peer.$user',
+        value: '$publicKeyB64:$signingKeyB64',
+      );
+    } catch (_) {}
+
+    _statusVerifiedAt = DateTime.now();
     await _persistUnlockedSeed(user, seed);
   }
 
@@ -711,17 +860,18 @@ class PrivateMessageService {
       );
     }
     // Ensure the signing key derived from identity matches the published
-    // signing_key (handles legacy unclamped vs clamped WebCrypto seeds).
+    // signing_key (handles legacy unclamped/clamped seeds and pre-rebrand
+    // immutable signing domains).
     final publishedSigning = await signingPublicKey(user);
-    final rawSigning = await cipher.signingPublicKey(identity);
-    if (!_bytesEqual(rawSigning.bytes, publishedSigning.bytes)) {
-      final clamped = await X25519().newKeyPairFromSeed(
-        await identity.extractPrivateKeyBytes(),
-      );
-      final clampedSigning = await cipher.signingPublicKey(clamped);
-      if (_bytesEqual(clampedSigning.bytes, publishedSigning.bytes)) {
-        identity = clamped;
-      }
+    final seedBytes = await identity.extractPrivateKeyBytes();
+    final matchedSigning = await _resolveMatchingSigningConfig(
+      seedBytes,
+      base64Encode(publishedSigning.bytes),
+    );
+    var signingDomain = MessageCipher.signingDomain;
+    if (matchedSigning != null) {
+      identity = matchedSigning.identity;
+      signingDomain = matchedSigning.signingDomain;
     }
     if (owner != user) throw StateError('Account changed. Please try again.');
     return cipher.encrypt(
@@ -730,6 +880,7 @@ class PrivateMessageService {
       sender: user,
       identity: identity,
       recipients: recipients,
+      signingDomain: signingDomain,
     );
   }
 
@@ -793,13 +944,27 @@ class PrivateMessageService {
           !error.message.contains('Message signature is invalid')) {
         rethrow;
       }
-      // Recover self-encrypted rows written while _identity used either raw
-      // unclamped WebCrypto seed bytes or clamped seed bytes for Ed25519 signing.
+      // Recover self-encrypted rows written while _identity used raw/clamped
+      // WebCrypto seed bytes or pre/post-rebrand Ed25519 signing domains.
       final seedBytes = await identity.extractPrivateKeyBytes();
       final clamped = await X25519().newKeyPairFromSeed(seedBytes);
       final candidates = <SimplePublicKey>[
-        await cipher.signingPublicKey(identity),
-        await cipher.signingPublicKey(clamped),
+        await cipher.signingPublicKey(
+          identity,
+          signingDomain: MessageCipher.signingDomain,
+        ),
+        await cipher.signingPublicKey(
+          clamped,
+          signingDomain: MessageCipher.signingDomain,
+        ),
+        await cipher.signingPublicKey(
+          identity,
+          signingDomain: MessageCipher.legacySigningDomain,
+        ),
+        await cipher.signingPublicKey(
+          clamped,
+          signingDomain: MessageCipher.legacySigningDomain,
+        ),
       ];
       for (final candidate in candidates) {
         if (_bytesEqual(candidate.bytes, senderSigningKey.bytes)) continue;

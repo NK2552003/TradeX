@@ -1,9 +1,10 @@
 import 'package:alphajournal/core/notifications/push_service.dart';
 import 'dart:async';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:alphajournal/app.dart';
 import 'package:alphajournal/core/app-ui/theme/app_theme_controller.dart';
@@ -11,6 +12,7 @@ import 'package:alphajournal/core/config/env_config.dart';
 import 'package:alphajournal/core/config/legacy_brand_storage_migration.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/core/billing/revenuecat_billing.dart';
+import 'package:alphajournal/features/auth/data/services/google_direct_oauth_service.dart';
 
 void _debugLog(String message, [Object? error, StackTrace? stackTrace]) {
   if (!kDebugMode) return;
@@ -20,6 +22,11 @@ void _debugLog(String message, [Object? error, StackTrace? stackTrace]) {
 }
 
 Future<void> main() async {
+  // Capture the untouched browser callback URL (including `#id_token=...`
+  // fragment) BEFORE `usePathUrlStrategy()` / `GoRouter` can rewrite history
+  // and strip URL hashes on initial startup.
+  final Uri? initialWebUri = kIsWeb ? Uri.base : null;
+
   runZonedGuarded(
     () async {
       WidgetsFlutterBinding.ensureInitialized();
@@ -47,6 +54,30 @@ Future<void> main() async {
         await SupabaseConfig.initialize();
       } catch (e) {
         _debugLog('[main] SupabaseConfig.initialize caught error', e);
+      }
+
+      // 2b. On Web, complete first-party Google OIDC (`#id_token=...`) BEFORE
+      // switching to `PathUrlStrategy` / mounting `GoRouter` (whose default
+      // `includeHash: false` strips `#id_token=...` via `history.replaceState`)
+      // and flush session cookies before any cross-subdomain navigation.
+      if (kIsWeb && SupabaseConfig.isConfigured) {
+        try {
+          final directResult = await GoogleDirectOAuthService.instance
+              .consumeWebCallbackIfPresent(
+                uri: initialWebUri ?? Uri.base,
+                client: SupabaseConfig.client,
+              );
+          if (directResult.authenticated ||
+              SupabaseConfig.client?.auth.currentSession != null) {
+            await SupabaseConfig.persistActiveSession();
+          }
+        } catch (e) {
+          _debugLog('[main] Direct Google OIDC callback check warning', e);
+        }
+      }
+
+      if (kIsWeb) {
+        usePathUrlStrategy();
       }
 
       try {

@@ -57,6 +57,10 @@
     return false;
   };
 
+  if (window.__ajNativeAuthHandoff === true) {
+    return;
+  }
+
   cleanupLegacyFlutterWorker()
     .then(reloaded => {
       if (!reloaded) _flutter.loader.load();

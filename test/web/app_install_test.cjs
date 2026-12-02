@@ -91,6 +91,39 @@ test('installed related Android app receives the current verified HTTPS route', 
   assert.equal(window.alphajournalInstall.openInstalledApp(), false);
 });
 
+test('installed related Android app never hijacks OAuth callback routes', async () => {
+  const assigned = [];
+  const window = {
+    matchMedia: () => ({matches: false, addEventListener: () => {}}),
+    addEventListener: () => {},
+  };
+  const location = {
+    hostname: 'app.alphajournal.in',
+    protocol: 'https:',
+    href: 'https://app.alphajournal.in/auth/callback#state=s1&id_token=tok1',
+    assign: value => assigned.push(value),
+  };
+  vm.runInNewContext(source, {
+    window,
+    location,
+    navigator: {
+      getInstalledRelatedApps: async () => [
+        {platform: 'play', id: 'release.package.from.manifest'},
+      ],
+    },
+    URL,
+    Set,
+    Number,
+    JSON,
+    Date,
+    localStorage: {getItem: () => null, setItem: () => {}},
+    sessionStorage: {getItem: () => null, setItem: () => {}},
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(assigned.length, 0);
+  assert.equal(window.alphajournalInstall.openInstalledApp(), false);
+});
+
 function createCookieJar() {
   const cookies = new Map();
   return {

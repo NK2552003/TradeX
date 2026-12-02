@@ -87,28 +87,25 @@ class CommunityAuthorHeader extends StatelessWidget {
               ? _buildStackedMeta(context, theme, verifiedColor, timeAgo)
               : _buildInlineMeta(context, theme, verifiedColor, timeAgo),
         ),
-        if (onEdit != null) ...[
-          UiButton(
-            label: 'Edit',
+        if (onEdit != null)
+          UiIconButton(
+            key: const ValueKey<String>('community-post-edit-button'),
             icon: Icons.edit_outlined,
-            size: UiSize.xs,
-            variant: UiVariant.soft,
-            intent: UiIntent.primary,
+            size: isMobile ? UiSize.md : UiSize.xs,
+            tooltip: 'Edit post',
             onPressed: onEdit,
           ),
-          SizedBox(width: context.sp(theme.spacing.xs)),
-        ],
         if (onExplainAi != null)
           UiIconButton(
             icon: Icons.auto_awesome_outlined,
-            size: context.uiRes.isMobile ? UiSize.md : UiSize.xs,
+            size: isMobile ? UiSize.md : UiSize.xs,
             tooltip: 'Explain post with AI',
             onPressed: onExplainAi,
           ),
         if (onMoreTap != null)
           UiIconButton(
             icon: Icons.more_horiz_rounded,
-            size: context.uiRes.isMobile ? UiSize.md : UiSize.xs,
+            size: isMobile ? UiSize.md : UiSize.xs,
             tooltip: 'More options',
             onPressed: onMoreTap,
           )

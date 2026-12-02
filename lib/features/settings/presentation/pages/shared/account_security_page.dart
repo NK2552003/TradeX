@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/security/private_message_service.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/auth/presentation/pages/auth_wrapper.dart';
 import 'package:alphajournal/features/settings/data/repositories/profile_settings_repository.dart';
@@ -49,12 +50,18 @@ class _AccountSecurityPageState extends State<AccountSecurityPage> {
   final TextEditingController _newPwdController = TextEditingController();
   final TextEditingController _confirmPwdController = TextEditingController();
   bool _changingPassword = false;
+  bool _e2eeHasIdentity = false;
+  bool _e2eeUnlocked = false;
+  bool _e2eeStatusLoaded = false;
 
   @override
   void initState() {
     super.initState();
     _repo = widget.repository ?? ProfileSettingsRepositoryImpl();
     _captureInitialOAuthError();
+    PrivateMessageService.instance.unlockRevision.addListener(
+      _onEncryptionStatusChanged,
+    );
     if (SupabaseConfig.isConfigured) {
       _authSub = SupabaseConfig.client?.auth.onAuthStateChange.listen((data) {
         if (!mounted) return;
@@ -69,11 +76,46 @@ class _AccountSecurityPageState extends State<AccountSecurityPage> {
 
   @override
   void dispose() {
+    PrivateMessageService.instance.unlockRevision.removeListener(
+      _onEncryptionStatusChanged,
+    );
     _authSub?.cancel();
     _curPwdController.dispose();
     _newPwdController.dispose();
     _confirmPwdController.dispose();
     super.dispose();
+  }
+
+  void _onEncryptionStatusChanged() {
+    if (!mounted) return;
+    _refreshE2eeStatus();
+  }
+
+  Future<void> _refreshE2eeStatus() async {
+    if (!SupabaseConfig.isConfigured ||
+        SupabaseConfig.client?.auth.currentUser == null) {
+      if (mounted) {
+        setState(() {
+          _e2eeHasIdentity = false;
+          _e2eeUnlocked = false;
+          _e2eeStatusLoaded = true;
+        });
+      }
+      return;
+    }
+    try {
+      final status = await PrivateMessageService.instance.checkStatus();
+      if (!mounted) return;
+      setState(() {
+        _e2eeHasIdentity = status.hasIdentity;
+        _e2eeUnlocked = status.unlocked;
+        _e2eeStatusLoaded = true;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _e2eeStatusLoaded = true);
+      }
+    }
   }
 
   void _captureInitialOAuthError() {
@@ -133,6 +175,7 @@ class _AccountSecurityPageState extends State<AccountSecurityPage> {
       final hasEmail = await _hasEmailIdentitySafe();
       final sessions = await _getActiveSessionsSafe();
       final secPrefs = await _getSecurityPrefsSafe();
+      await _refreshE2eeStatus();
       if (mounted) {
         setState(() {
           _currentEmail =
@@ -717,6 +760,10 @@ class _AccountSecurityPageState extends State<AccountSecurityPage> {
               ),
               SizedBox(height: context.sp(theme.spacing.lg)),
 
+              // Encrypted Messages & AI Passkey Section
+              _buildEncryptionPasskeySection(theme, isMobile),
+              SizedBox(height: context.sp(theme.spacing.lg)),
+
               // Connected Accounts
               AppSettingsSectionBlock(
                 title: 'Connected Accounts',
@@ -900,6 +947,429 @@ class _AccountSecurityPageState extends State<AccountSecurityPage> {
         ),
       ),
     );
+  }
+
+  Widget _buildEncryptionPasskeySection(UiTheme theme, bool isMobile) {
+    final colors = theme.colors;
+    final String statusLabel = !_e2eeStatusLoaded
+        ? 'Checking…'
+        : !_e2eeHasIdentity
+        ? 'Not set up'
+        : _e2eeUnlocked
+        ? 'Unlocked on this device'
+        : 'Locked on this device';
+    final UiIntent statusIntent = !_e2eeStatusLoaded
+        ? UiIntent.neutral
+        : !_e2eeHasIdentity
+        ? UiIntent.info
+        : _e2eeUnlocked
+        ? UiIntent.success
+        : UiIntent.warning;
+
+    final List<Widget> actions = <Widget>[
+      UiButton(
+        key: const ValueKey<String>('security-change-e2ee-passkey-button'),
+        label: _e2eeHasIdentity ? 'Change Passkey' : 'Set Up Passkey',
+        leadingIcon: Icons.key_rounded,
+        variant: UiVariant.outline,
+        size: UiSize.sm,
+        expand: isMobile,
+        onPressed: _showChangeEncryptionPasskeyDialog,
+      ),
+      if (_e2eeHasIdentity)
+        UiButton(
+          key: const ValueKey<String>('security-reset-e2ee-passkey-button'),
+          label: 'Reset Passkey',
+          leadingIcon: Icons.lock_reset_rounded,
+          variant: UiVariant.soft,
+          intent: UiIntent.warning,
+          size: UiSize.sm,
+          expand: isMobile,
+          onPressed: _showResetEncryptionPasskeyDialog,
+        ),
+    ];
+
+    return AppSettingsSectionBlock(
+      title: 'Encrypted Messages & AI Passkey',
+      description:
+          'Manage the end-to-end encryption recovery passphrase protecting your direct messages and AI Copilot workspace history.',
+      children: [
+        UiCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.enhanced_encryption_outlined,
+                    size: context.sz(20),
+                    color: colors.primary,
+                  ),
+                  SizedBox(width: context.sp(theme.spacing.sm)),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: context.sp(theme.spacing.xs),
+                          runSpacing: context.sp(theme.spacing.xs),
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              'Encryption Recovery Passkey',
+                              style: context.uiText.bodyStrong,
+                            ),
+                            UiBadge(
+                              label: statusLabel,
+                              intent: statusIntent,
+                              size: UiSize.xs,
+                              variant: UiBadgeVariant.soft,
+                            ),
+                          ],
+                        ),
+                        SizedBox(height: context.sp(theme.spacing.xxs)),
+                        Text(
+                          _e2eeHasIdentity
+                              ? 'Change your passkey to keep all existing encrypted messages and AI history, or reset your encryption key if you forgot your old passkey.'
+                              : 'Create a 16+ character passkey to encrypt direct messages and AI Copilot history across devices.',
+                          style: context.uiText.caption.copyWith(
+                            color: colors.foregroundMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: context.sp(theme.spacing.md)),
+              if (isMobile)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    actions.first,
+                    if (actions.length > 1) ...[
+                      SizedBox(height: context.sp(theme.spacing.xs)),
+                      actions[1],
+                    ],
+                  ],
+                )
+              else
+                Wrap(
+                  spacing: context.sp(theme.spacing.sm),
+                  runSpacing: context.sp(theme.spacing.sm),
+                  children: actions,
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showChangeEncryptionPasskeyDialog() async {
+    final curCtrl = TextEditingController();
+    final newCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    String? dialogError;
+    bool saving = false;
+    final bool needsCurrent = _e2eeHasIdentity && !_e2eeUnlocked;
+
+    try {
+      final bool? updated = await UiDialog.show<bool>(
+        context,
+        maxWidth: 460,
+        child: StatefulBuilder(
+          builder: (ctx, setModalState) => UiDialog(
+            title: _e2eeHasIdentity
+                ? 'Change Encryption Passkey'
+                : 'Set Up Encryption Passkey',
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  _e2eeHasIdentity
+                      ? 'Re-wraps your existing encryption key with a new recovery passphrase. All encrypted messages and AI history remain readable.'
+                      : 'Choose a unique passphrase of at least 16 characters and store it in your password manager.',
+                  style: context.uiText.caption.copyWith(
+                    color: context.ui.colors.foregroundMuted,
+                  ),
+                ),
+                SizedBox(height: context.sp(context.ui.spacing.md)),
+                if (needsCurrent) ...[
+                  UiPasswordField(
+                    controller: curCtrl,
+                    label: 'Current Passkey or Account Password',
+                    hintText: 'Enter current passkey…',
+                    showStrength: false,
+                    onChanged: (_) {
+                      if (dialogError != null) {
+                        setModalState(() => dialogError = null);
+                      }
+                    },
+                  ),
+                  SizedBox(height: context.sp(context.ui.spacing.sm)),
+                ],
+                UiPasswordField(
+                  controller: newCtrl,
+                  label: 'New Recovery Passkey (min 16 chars)',
+                  hintText: 'At least 16 characters',
+                  showStrength: true,
+                  onChanged: (_) {
+                    if (dialogError != null) {
+                      setModalState(() => dialogError = null);
+                    }
+                  },
+                ),
+                SizedBox(height: context.sp(context.ui.spacing.sm)),
+                UiPasswordField(
+                  controller: confirmCtrl,
+                  label: 'Confirm New Recovery Passkey',
+                  hintText: 'Re-enter new passkey…',
+                  showStrength: false,
+                  onChanged: (_) {
+                    if (dialogError != null) {
+                      setModalState(() => dialogError = null);
+                    }
+                  },
+                ),
+                if (dialogError != null) ...[
+                  SizedBox(height: context.sp(context.ui.spacing.sm)),
+                  UiCallout(
+                    title: 'Update Failed',
+                    message: dialogError!,
+                    intent: UiIntent.danger,
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              UiButton(
+                label: 'Cancel',
+                variant: UiVariant.outline,
+                onPressed: saving ? null : () => Navigator.of(ctx).pop(false),
+              ),
+              UiButton(
+                label: _e2eeHasIdentity ? 'Update Passkey' : 'Save Passkey',
+                intent: UiIntent.primary,
+                loading: saving,
+                onPressed: saving
+                    ? null
+                    : () async {
+                        if (needsCurrent && curCtrl.text.isEmpty) {
+                          setModalState(
+                            () => dialogError =
+                                'Enter your current passkey or account password first.',
+                          );
+                          return;
+                        }
+                        if (newCtrl.text.trim().length < 16) {
+                          setModalState(
+                            () => dialogError =
+                                'Choose a recovery passkey of at least 16 characters.',
+                          );
+                          return;
+                        }
+                        if (newCtrl.text != confirmCtrl.text) {
+                          setModalState(
+                            () => dialogError = 'New passkeys do not match.',
+                          );
+                          return;
+                        }
+                        setModalState(() {
+                          saving = true;
+                          dialogError = null;
+                        });
+                        try {
+                          await PrivateMessageService.instance.updatePassphrase(
+                            currentPassphrase: needsCurrent
+                                ? curCtrl.text
+                                : null,
+                            newPassphrase: newCtrl.text,
+                          );
+                          if (ctx.mounted) Navigator.of(ctx).pop(true);
+                        } catch (e) {
+                          if (!ctx.mounted) return;
+                          setModalState(() {
+                            saving = false;
+                            dialogError = e is StateError
+                                ? e.message
+                                : e.toString().replaceFirst('Bad state: ', '');
+                          });
+                        }
+                      },
+              ),
+            ],
+          ),
+        ),
+      );
+      if (updated == true && mounted) {
+        await _refreshE2eeStatus();
+        if (!mounted) return;
+        UiToast.show(
+          context,
+          title: 'Encryption Passkey Saved',
+          message:
+              'Your messages and AI workspace passkey has been updated cleanly.',
+          intent: UiIntent.success,
+        );
+      }
+    } finally {
+      curCtrl.dispose();
+      newCtrl.dispose();
+      confirmCtrl.dispose();
+    }
+  }
+
+  Future<void> _showResetEncryptionPasskeyDialog() async {
+    final newCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+    String? dialogError;
+    bool resetting = false;
+    bool confirmedLoss = false;
+
+    try {
+      final bool? didReset = await UiDialog.show<bool>(
+        context,
+        maxWidth: 460,
+        child: StatefulBuilder(
+          builder: (ctx, setModalState) => UiDialog(
+            title: 'Reset Forgotten Encryption Passkey',
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const UiCallout(
+                  title: 'Previous encrypted history cannot be recovered',
+                  message:
+                      'Resetting generates a fresh encryption key for Messages and AI Copilot. Earlier encrypted messages and AI history sealed under your old passkey will become unreadable.',
+                  intent: UiIntent.warning,
+                  icon: Icons.warning_amber_rounded,
+                ),
+                SizedBox(height: context.sp(context.ui.spacing.md)),
+                UiPasswordField(
+                  controller: newCtrl,
+                  label: 'New Recovery Passkey (min 16 chars)',
+                  hintText: 'At least 16 characters',
+                  showStrength: true,
+                  onChanged: (_) {
+                    if (dialogError != null) {
+                      setModalState(() => dialogError = null);
+                    }
+                  },
+                ),
+                SizedBox(height: context.sp(context.ui.spacing.sm)),
+                UiPasswordField(
+                  controller: confirmCtrl,
+                  label: 'Confirm New Recovery Passkey',
+                  hintText: 'Re-enter new passkey…',
+                  showStrength: false,
+                  onChanged: (_) {
+                    if (dialogError != null) {
+                      setModalState(() => dialogError = null);
+                    }
+                  },
+                ),
+                SizedBox(height: context.sp(context.ui.spacing.sm)),
+                UiCheckbox(
+                  value: confirmedLoss,
+                  label:
+                      'I understand earlier encrypted messages and AI history cannot be recovered.',
+                  semanticLabel:
+                      'Confirm understanding that earlier encrypted history cannot be recovered',
+                  intent: UiIntent.warning,
+                  onChanged: resetting
+                      ? null
+                      : (v) => setModalState(() {
+                          confirmedLoss = v;
+                          dialogError = null;
+                        }),
+                ),
+                if (dialogError != null) ...[
+                  SizedBox(height: context.sp(context.ui.spacing.sm)),
+                  UiCallout(
+                    title: 'Reset Failed',
+                    message: dialogError!,
+                    intent: UiIntent.danger,
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              UiButton(
+                label: 'Cancel',
+                variant: UiVariant.outline,
+                onPressed: resetting
+                    ? null
+                    : () => Navigator.of(ctx).pop(false),
+              ),
+              UiButton(
+                label: 'Reset Passkey',
+                intent: UiIntent.danger,
+                loading: resetting,
+                onPressed: resetting
+                    ? null
+                    : () async {
+                        if (newCtrl.text.trim().length < 16) {
+                          setModalState(
+                            () => dialogError =
+                                'Choose a new recovery passkey of at least 16 characters.',
+                          );
+                          return;
+                        }
+                        if (newCtrl.text != confirmCtrl.text) {
+                          setModalState(
+                            () => dialogError = 'New passkeys do not match.',
+                          );
+                          return;
+                        }
+                        if (!confirmedLoss) {
+                          setModalState(
+                            () => dialogError =
+                                'Please confirm that earlier encrypted history cannot be recovered.',
+                          );
+                          return;
+                        }
+                        setModalState(() {
+                          resetting = true;
+                          dialogError = null;
+                        });
+                        try {
+                          await PrivateMessageService.instance.resetIdentity(
+                            newCtrl.text,
+                          );
+                          if (ctx.mounted) Navigator.of(ctx).pop(true);
+                        } catch (e) {
+                          if (!ctx.mounted) return;
+                          setModalState(() {
+                            resetting = false;
+                            dialogError = e is StateError
+                                ? e.message
+                                : e.toString().replaceFirst('Bad state: ', '');
+                          });
+                        }
+                      },
+              ),
+            ],
+          ),
+        ),
+      );
+      if (didReset == true && mounted) {
+        await _refreshE2eeStatus();
+        if (!mounted) return;
+        UiToast.show(
+          context,
+          title: 'Encryption Passkey Reset',
+          message:
+              'A new encryption key is active for Messages and AI Copilot on this device.',
+          intent: UiIntent.success,
+        );
+      }
+    } finally {
+      newCtrl.dispose();
+      confirmCtrl.dispose();
+    }
   }
 
   Future<void> _refreshActiveSessions() async {

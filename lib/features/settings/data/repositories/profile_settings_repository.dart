@@ -910,7 +910,7 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
     if (kIsWeb) {
       return '${Uri.base.origin}/settings_security';
     }
-    return AppConstants.nativeConnectedAccountCallbackUrl;
+    return AppConstants.nativeConnectedAccountReturnCallbackUrl;
   }
 
   @override

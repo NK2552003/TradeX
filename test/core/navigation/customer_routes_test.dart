@@ -56,6 +56,14 @@ void main() {
         ).stage,
         AuthStage.login,
       );
+      expect(
+        CustomerRoute.parse(Uri.parse('/callback?code=pkce_test_code')).valid,
+        isTrue,
+      );
+      expect(
+        CustomerRoute.parse(Uri.parse('/callback?code=pkce_test_code')).stage,
+        AuthStage.login,
+      );
       expect(CustomerRoute.parse(Uri.parse('/not-a-real-page')).valid, isFalse);
     },
   );

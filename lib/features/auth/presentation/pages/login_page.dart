@@ -17,6 +17,7 @@ class LoginPage extends StatefulWidget {
     this.initialRole = UserRole.customer,
     this.authRepository,
     this.notice,
+    this.errorNotice,
     required this.onLoginSuccess,
     required this.onNavigateToSignup,
     required this.onNavigateToForgotPassword,
@@ -29,6 +30,9 @@ class LoginPage extends StatefulWidget {
 
   /// Optional context banner (e.g. "Sign in to view this post").
   final String? notice;
+
+  /// Optional error banner (e.g. failed or cancelled Google OAuth callback).
+  final String? errorNotice;
   final void Function(UserRole role, String email) onLoginSuccess;
   final void Function(UserRole role) onNavigateToSignup;
   final VoidCallback onNavigateToForgotPassword;
@@ -217,7 +221,15 @@ class _LoginPageState extends State<LoginPage> {
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (widget.notice != null) ...[
+                              if (widget.errorNotice != null &&
+                                  widget.errorNotice!.trim().isNotEmpty) ...[
+                                UiCallout(
+                                  title: 'Google Sign-In Issue',
+                                  message: widget.errorNotice!,
+                                  intent: UiIntent.danger,
+                                ),
+                                SizedBox(height: context.sp(theme.spacing.md)),
+                              ] else if (widget.notice != null) ...[
                                 UiCallout(
                                   title: 'Sign in required',
                                   message: widget.notice,

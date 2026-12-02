@@ -135,7 +135,23 @@
     }
   };
 
+  const isAuthCallbackRoute = () => {
+    try {
+      if (typeof location === 'undefined') return false;
+      const url = new URL(location.href);
+      const pathLower = String(url.pathname || '').toLowerCase();
+      if (pathLower === '/auth' || pathLower.startsWith('/auth/')) return true;
+      const combined = (url.search || '') + '&' + (url.hash || '');
+      return /[?&#](id_token|code|access_token|refresh_token|error|app_return)=/i.test(
+        combined,
+      );
+    } catch (_) {
+      return false;
+    }
+  };
+
   const openInstalledApp = () => {
+    if (isAuthCallbackRoute()) return false;
     const target = installedAppLink();
     if (!nativeInstalled || !target) return false;
     try {

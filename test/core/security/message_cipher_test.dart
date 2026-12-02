@@ -240,4 +240,79 @@ void main() {
       expect(malformed, isNull);
     },
   );
+
+  test(
+    'decrypts historical pre-rebrand envelopes and recovers self-authored signing domain drift',
+    () async {
+      final alice = await cipher.newIdentity();
+      final bob = await cipher.newIdentity();
+      final alicePublic = await alice.extractPublicKey();
+      final bobPublic = await bob.extractPublicKey();
+      final aliceLegacySigning = await cipher.signingPublicKey(
+        alice,
+        signingDomain: MessageCipher.legacySigningDomain,
+      );
+
+      // Historical message sealed with legacy pre-rebrand HKDF domains.
+      final legacyCiphertext = await cipher.encrypt(
+        'historical encrypted message from nov 2026',
+        context: 'chat/t-legacy/m-1',
+        sender: 'alice',
+        identity: alice,
+        recipients: {'alice': alicePublic, 'bob': bobPublic},
+        signingDomain: MessageCipher.legacySigningDomain,
+        e2eeDomain: MessageCipher.legacyE2eeDomain,
+      );
+      expect(
+        await cipher.decrypt(
+          legacyCiphertext,
+          context: 'chat/t-legacy/m-1',
+          recipient: 'bob',
+          sender: 'alice',
+          identity: bob,
+          senderKey: alicePublic,
+          signingKey: aliceLegacySigning,
+        ),
+        'historical encrypted message from nov 2026',
+      );
+
+      // Self-authored AI workspace written with current signingDomain while
+      // account's published signing_key uses legacySigningDomain.
+      final transitionWorkspaceCiphertext = await cipher.encrypt(
+        '{"threads":[{"id":"t1"}]}',
+        context: 'workspace/alice',
+        sender: 'alice',
+        identity: alice,
+        recipients: {'alice': alicePublic},
+        signingDomain: MessageCipher.signingDomain,
+        e2eeDomain: MessageCipher.e2eeDomain,
+      );
+      expect(
+        await PrivateMessageService().decryptWithKeys(
+          transitionWorkspaceCiphertext,
+          context: 'workspace/alice',
+          user: 'alice',
+          sender: 'alice',
+          identity: alice,
+          senderPublicKey: alicePublic,
+          senderSigningKey: aliceLegacySigning,
+        ),
+        '{"threads":[{"id":"t1"}]}',
+      );
+
+      // Peer signature verification must remain strictly enforced.
+      await expectLater(
+        PrivateMessageService().decryptWithKeys(
+          transitionWorkspaceCiphertext,
+          context: 'workspace/alice',
+          user: 'bob',
+          sender: 'alice',
+          identity: bob,
+          senderPublicKey: alicePublic,
+          senderSigningKey: aliceLegacySigning,
+        ),
+        throwsA(isA<FormatException>()),
+      );
+    },
+  );
 }

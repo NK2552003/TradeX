@@ -5,6 +5,7 @@ abstract class GoogleDirectOAuthBrowserAdapter {
   void removeSessionValue(String key);
   void navigateTo(String url);
   void scrubUrlFragment(String replacementPath);
+  String? takeInitialCallbackHref();
 }
 
 class _StubGoogleDirectOAuthBrowserAdapter
@@ -25,6 +26,9 @@ class _StubGoogleDirectOAuthBrowserAdapter
 
   @override
   void scrubUrlFragment(String replacementPath) {}
+
+  @override
+  String? takeInitialCallbackHref() => null;
 }
 
 GoogleDirectOAuthBrowserAdapter createGoogleDirectOAuthBrowserAdapter() =>

@@ -243,8 +243,9 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
   bool get _isAuthor {
     final current = widget.currentUser;
     final author = _currentPost.author;
-    if (author.id == current.id ||
-        author.handle.toLowerCase() == current.handle.toLowerCase()) {
+    final authorId = author.id.trim();
+    final currentId = current.id.trim();
+    if (authorId.isNotEmpty && authorId == currentId) {
       return true;
     }
     final cleanCurrent = current.handle
@@ -385,17 +386,6 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
                             size: UiSize.xs,
                           ),
                         ],
-                        if (_isAuthor) ...[
-                          SizedBox(width: context.sp(theme.spacing.xs)),
-                          UiButton(
-                            label: isMobile ? 'Edit' : 'Edit Post',
-                            icon: Icons.edit_outlined,
-                            size: UiSize.xs,
-                            variant: UiVariant.soft,
-                            intent: UiIntent.primary,
-                            onPressed: _handleEditPost,
-                          ),
-                        ],
                       ],
                     ),
                   ),
@@ -414,6 +404,16 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
                         widget.repository.recordShare(post.id);
                       }
                     },
+                  ),
+                if (_isAuthor)
+                  UiIconButton(
+                    key: const ValueKey<String>(
+                      'community-post-detail-edit-button',
+                    ),
+                    icon: Icons.edit_outlined,
+                    size: UiSize.xs,
+                    tooltip: 'Edit post',
+                    onPressed: _handleEditPost,
                   ),
                 UiIconButton(
                   icon: Icons.auto_awesome_rounded,
@@ -499,16 +499,6 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
             ),
             SizedBox(width: context.sp(theme.spacing.xs)),
           ],
-          if (_isAuthor) ...[
-            UiButton(
-              label: 'Edit Post',
-              icon: Icons.edit_outlined,
-              size: UiSize.xs,
-              variant: UiVariant.soft,
-              intent: UiIntent.primary,
-              onPressed: _handleEditPost,
-            ),
-          ],
           const Spacer(),
           UiIconButton(
             icon: Icons.link_rounded,
@@ -523,6 +513,14 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
               );
             },
           ),
+          if (_isAuthor)
+            UiIconButton(
+              key: const ValueKey<String>('community-post-detail-edit-button'),
+              icon: Icons.edit_outlined,
+              size: UiSize.xs,
+              tooltip: 'Edit post',
+              onPressed: _handleEditPost,
+            ),
           UiIconButton(
             icon: Icons.auto_awesome_rounded,
             size: UiSize.xs,

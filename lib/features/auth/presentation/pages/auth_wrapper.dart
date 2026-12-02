@@ -257,7 +257,9 @@ class _AuthWrapperState extends State<AuthWrapper> {
     });
     if (stage == AuthStage.authenticated) {
       widget.onRoleChanged?.call(_sessionState.role);
-      widget.onStageChanged?.call(AuthStage.authenticated);
+      if (!_requiresOAuthLegalOnboarding) {
+        widget.onStageChanged?.call(AuthStage.authenticated);
+      }
     }
   }
 
@@ -382,12 +384,21 @@ class _AuthWrapperState extends State<AuthWrapper> {
             );
         if (!mounted || gen != _restoreGeneration) return;
         if (directOAuthResult.handled) {
-          if (!directOAuthResult.authenticated &&
-              directOAuthResult.errorMessage != null &&
+          if (directOAuthResult.authenticated) {
+            await SupabaseConfig.persistActiveSession();
+            if (!mounted || gen != _restoreGeneration) return;
+          } else if (directOAuthResult.errorMessage != null &&
               directOAuthResult.errorMessage!.isNotEmpty) {
             _oauthErrorNotice = directOAuthResult.errorMessage;
           }
         } else {
+          final pendingDirectError = GoogleDirectOAuthService.instance
+              .consumePendingError();
+          if (pendingDirectError != null &&
+              pendingDirectError.isNotEmpty &&
+              SupabaseConfig.client?.auth.currentSession == null) {
+            _oauthErrorNotice = pendingDirectError;
+          }
           final fragmentParams = uri.fragment.contains('=')
               ? Uri.splitQueryString(uri.fragment)
               : const <String, String>{};
@@ -421,6 +432,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
               (!hasActiveSession || isSecurityAccountLinking)) {
             try {
               await SupabaseConfig.client?.auth.getSessionFromUrl(uri);
+              await SupabaseConfig.persistActiveSession();
             } catch (e) {
               debugPrint('[AuthWrapper] getSessionFromUrl error: $e');
               if (hasActiveSession &&
@@ -837,7 +849,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
 
             case AuthStage.login:
               return LoginPage(
-                notice: _oauthErrorNotice ?? widget.loginNotice,
+                notice: widget.loginNotice,
+                errorNotice: _oauthErrorNotice,
                 initialRole: _sessionState.role,
                 authRepository: _authRepository,
                 onLoginSuccess: (role, email) async {
@@ -1061,6 +1074,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
                   onCompleted: () {
                     if (!mounted) return;
                     setState(() => _requiresOAuthLegalOnboarding = false);
+                    widget.onRoleChanged?.call(_sessionState.role);
+                    widget.onStageChanged?.call(AuthStage.authenticated);
                   },
                   onSignOut: _handleLogout,
                 );

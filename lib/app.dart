@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -257,6 +256,7 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
                 }
                 final bool shouldResolveEntry =
                     state.uri.path.startsWith('/auth/') ||
+                    state.uri.path == '/callback' ||
                     state.uri.path == '/' ||
                     state.uri.queryParameters.containsKey('code') ||
                     state.uri.queryParameters.containsKey('error');
@@ -590,7 +590,6 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
   @override
   void initState() {
     super.initState();
-    usePathUrlStrategy();
     _hadThemeModeCookie = CrossSubdomainState.getFlag('ax_theme_mode') != null;
     _hadDensityCookie = CrossSubdomainState.getFlag('ax_theme_density') != null;
     _hadRangeCookie = CrossSubdomainState.getFlag('ax_chart_range') != null;
