@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/config/customer_limitations.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
@@ -131,7 +132,8 @@ class UnifiedCommentsRepositoryImpl implements UnifiedCommentsRepository {
           ''')
           .eq('entity_type', entityType)
           .eq('entity_id', entityId)
-          .order('created_at', ascending: true);
+          .order('created_at', ascending: true)
+          .limit(200);
 
       final rawList = res as List<dynamic>;
       final topLevel = <CommunityComment>[];
@@ -224,22 +226,70 @@ class UnifiedCommentsRepositoryImpl implements UnifiedCommentsRepository {
   Stream<List<CommunityComment>> watchComments({
     required String entityType,
     required String entityId,
-  }) async* {
-    yield await fetchComments(entityType: entityType, entityId: entityId);
+  }) {
+    final controller = StreamController<List<CommunityComment>>();
+    RealtimeChannel? channel;
+    Timer? debounce;
 
-    if (SupabaseConfig.isConfigured) {
-      final client = SupabaseConfig.client;
-      if (client != null) {
-        final stream = client
-            .from('unified_comments')
-            .stream(primaryKey: ['id'])
-            .eq('entity_id', entityId);
-
-        await for (final _ in stream) {
-          yield await fetchComments(entityType: entityType, entityId: entityId);
-        }
+    Future<void> emitLatest() async {
+      if (controller.isClosed) return;
+      final list = await fetchComments(
+        entityType: entityType,
+        entityId: entityId,
+      );
+      if (!controller.isClosed) {
+        controller.add(list);
       }
     }
+
+    controller.onListen = () {
+      unawaited(emitLatest());
+      if (!SupabaseConfig.isConfigured) return;
+      final client = SupabaseConfig.client;
+      if (client == null) return;
+      channel =
+          client
+              .channel(
+                'public:unified_comments:$entityType:$entityId:${identityHashCode(controller)}',
+              )
+              .onPostgresChanges(
+                event: PostgresChangeEvent.all,
+                schema: 'public',
+                table: 'unified_comments',
+                filter: PostgresChangeFilter(
+                  type: PostgresChangeFilterType.eq,
+                  column: 'entity_id',
+                  value: entityId,
+                ),
+                callback: (PostgresChangePayload payload) {
+                  final rowType =
+                      payload.newRecord['entity_type']?.toString() ??
+                      payload.oldRecord['entity_type']?.toString();
+                  if (rowType != null && rowType != entityType) return;
+                  debounce?.cancel();
+                  debounce = Timer(
+                    const Duration(milliseconds: 350),
+                    () => unawaited(emitLatest()),
+                  );
+                },
+              )
+            ..subscribe();
+    };
+
+    controller.onCancel = () async {
+      debounce?.cancel();
+      debounce = null;
+      final activeChannel = channel;
+      channel = null;
+      if (activeChannel != null && SupabaseConfig.isConfigured) {
+        try {
+          await SupabaseConfig.client?.removeChannel(activeChannel);
+        } catch (_) {}
+      }
+      await controller.close();
+    };
+
+    return controller.stream;
   }
 
   @override

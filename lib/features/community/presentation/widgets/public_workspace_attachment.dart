@@ -23,15 +23,13 @@ class PublicWorkspaceAttachment extends StatefulWidget {
       _PublicWorkspaceAttachmentState();
 }
 
-class _PublicWorkspaceAttachmentState extends State<PublicWorkspaceAttachment>
-    with WidgetsBindingObserver {
+class _PublicWorkspaceAttachmentState extends State<PublicWorkspaceAttachment> {
   late Future<AppWritingPostAttachment?> _future;
   StreamSubscription<dynamic>? _sourceSubscription;
   String? _sourceSignature;
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _reload();
     _watchSource();
   }
@@ -113,14 +111,8 @@ class _PublicWorkspaceAttachmentState extends State<PublicWorkspaceAttachment>
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) setState(_reload);
-  }
-
-  @override
   void dispose() {
     _sourceSubscription?.cancel();
-    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 

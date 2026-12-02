@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/billing/billing_availability.dart';
 import 'package:alphajournal/core/billing/razorpay_web_checkout.dart';
 import 'package:alphajournal/core/billing/revenuecat_billing.dart';
 import 'package:alphajournal/core/config/app_constants.dart';
@@ -64,6 +65,16 @@ class _SubscriptionPricingPageState extends State<SubscriptionPricingPage> {
   }
 
   Future<void> _select(PricingPlanModel plan) async {
+    if (plan.tier != AppTier.free &&
+        BillingAvailability.isWebCheckoutDisabled) {
+      UiToast.show(
+        context,
+        title: BillingAvailability.disabledNoticeTitle,
+        message: BillingAvailability.disabledNoticeMessage,
+        intent: UiIntent.warning,
+      );
+      return;
+    }
     if (!_isSignedIn) {
       if (widget.onRequireAuth != null) {
         widget.onRequireAuth!(plan, _annual);
@@ -178,6 +189,17 @@ class _SubscriptionPricingPageState extends State<SubscriptionPricingPage> {
                   modalResult.errorMessage ??
                   'Payment could not be completed. Returned to AlphaJournal.',
               intent: UiIntent.danger,
+            );
+            return;
+          }
+          if (modalResult.isDisabled) {
+            UiToast.show(
+              context,
+              title: BillingAvailability.disabledNoticeTitle,
+              message:
+                  modalResult.errorMessage ??
+                  BillingAvailability.disabledNoticeMessage,
+              intent: UiIntent.warning,
             );
             return;
           }

@@ -12,8 +12,20 @@ class AffiliateWorkspaceRepository {
   static final AffiliateWorkspaceRepository instance =
       AffiliateWorkspaceRepository(demoOverride: true);
   static const _storageKey = 'alphajournal_affiliate_workspace_v2_inr';
+  static const Duration _cacheTtl = Duration(minutes: 2);
   static Future<void>? _activeWrite;
   final bool? demoOverride;
+  AffiliateWorkspace? _cachedWorkspace;
+  String? _cachedUserId;
+  DateTime? _cachedAt;
+  Future<AffiliateWorkspace>? _inFlightLoad;
+  String? _inFlightUserId;
+
+  void invalidateCache() {
+    _cachedWorkspace = null;
+    _cachedUserId = null;
+    _cachedAt = null;
+  }
 
   SupabaseClient? get _db {
     if (!SupabaseConfig.isConfigured) return null;
@@ -27,6 +39,7 @@ class AffiliateWorkspaceRepository {
   bool get _allowDemo => demoOverride ?? CustomerDataPolicy.allowDemo;
 
   Future<T> _serialize<T>(Future<T> Function() action) {
+    invalidateCache();
     final prev = _activeWrite;
     final next = prev == null
         ? Future<T>.sync(action)
@@ -47,6 +60,40 @@ class AffiliateWorkspaceRepository {
   static bool _loggedRpcMissing = false;
 
   Future<AffiliateWorkspace> load() async {
+    final db = _db;
+    if (db != null) {
+      final userId = db.auth.currentUser?.id;
+      final cacheUserKey = userId ?? '';
+      final now = DateTime.now();
+      if (_cachedWorkspace != null &&
+          _cachedUserId == cacheUserKey &&
+          _cachedAt != null &&
+          now.difference(_cachedAt!) < _cacheTtl) {
+        return _cachedWorkspace!;
+      }
+      if (_inFlightLoad != null && _inFlightUserId == cacheUserKey) {
+        return await _inFlightLoad!;
+      }
+      _inFlightUserId = cacheUserKey;
+      final future = _loadUncached();
+      _inFlightLoad = future;
+      try {
+        final result = await future;
+        _cachedWorkspace = result;
+        _cachedUserId = cacheUserKey;
+        _cachedAt = DateTime.now();
+        return result;
+      } finally {
+        if (identical(_inFlightLoad, future)) {
+          _inFlightLoad = null;
+          _inFlightUserId = null;
+        }
+      }
+    }
+    return _loadUncached();
+  }
+
+  Future<AffiliateWorkspace> _loadUncached() async {
     final db = _db;
     if (db != null) {
       String? userId = db.auth.currentUser?.id;

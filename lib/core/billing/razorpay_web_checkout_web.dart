@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:js_interop';
 
 import 'package:flutter/foundation.dart';
+import 'package:alphajournal/core/billing/billing_availability.dart';
 
 @JS('globalThis.alphajournalRazorpay')
 external JSObject? get _razorpayBridge;
@@ -20,7 +21,7 @@ class RazorpayCheckoutModalResult {
     this.errorCode,
   });
 
-  /// 'success' | 'failed' | 'cancelled' | 'unavailable' | 'error'
+  /// 'success' | 'failed' | 'cancelled' | 'unavailable' | 'disabled' | 'error'
   final String status;
   final String? paymentId;
   final String? subscriptionId;
@@ -32,12 +33,16 @@ class RazorpayCheckoutModalResult {
   bool get isFailed => status == 'failed' || status == 'error';
   bool get isCancelled => status == 'cancelled';
   bool get isUnavailable => status == 'unavailable';
+  bool get isDisabled => status == 'disabled';
 }
 
 class RazorpayWebCheckout {
   RazorpayWebCheckout._();
 
-  static bool get isSupported => kIsWeb && _razorpayBridge != null;
+  static bool get isSupported =>
+      kIsWeb &&
+      _razorpayBridge != null &&
+      !BillingAvailability.isWebCheckoutDisabled;
 
   static Future<RazorpayCheckoutModalResult> open({
     required String keyId,
@@ -54,6 +59,13 @@ class RazorpayWebCheckout {
     String? borderColor,
     String? imageUrl,
   }) async {
+    if (BillingAvailability.isCheckoutDisabledForKey(keyId)) {
+      return const RazorpayCheckoutModalResult(
+        status: 'disabled',
+        errorCode: 'TEST_KEY_DISABLED',
+        errorMessage: BillingAvailability.disabledErrorMessage,
+      );
+    }
     if (!isSupported || keyId.trim().isEmpty) {
       return const RazorpayCheckoutModalResult(
         status: 'unavailable',

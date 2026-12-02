@@ -82,6 +82,8 @@ class WorkspacePostService {
       StreamController<List<AppPostLinkInfo>>.broadcast();
 
   RealtimeChannel? _realtimeChannel;
+  Timer? _realtimeDebounceTimer;
+  Future<void>? _inFlightFetch;
 
   Stream<List<AppPostLinkInfo>> watchLinks() => _controller.stream;
 
@@ -101,51 +103,82 @@ class WorkspacePostService {
     _subscribeRealtime();
   }
 
-  Future<void> fetchFromSupabase() async {
+  Future<void> fetchFromSupabase() {
+    if (_inFlightFetch != null) return _inFlightFetch!;
+    final future = _fetchFromSupabaseImpl();
+    _inFlightFetch = future;
+    return future.whenComplete(() {
+      if (identical(_inFlightFetch, future)) {
+        _inFlightFetch = null;
+      }
+    });
+  }
+
+  Future<void> _fetchFromSupabaseImpl() async {
     if (!SupabaseConfig.isConfigured) return;
     final client = SupabaseConfig.client;
     if (client == null) return;
+    final uid = _resolveUserId();
+    if (uid.isEmpty) return;
 
     try {
       final edges = await client
           .from('universal_link_edges')
-          .select('''
-            id,
-            source_kind,
-            source_id,
-            target_kind,
-            target_id,
-            label,
-            metadata
-          ''')
-          .or('source_kind.eq.communityPost,target_kind.eq.communityPost');
+          .select(
+            'id, source_kind, source_id, target_kind, target_id, label, metadata',
+          )
+          .eq('user_id', uid)
+          .or('source_kind.eq.communityPost,target_kind.eq.communityPost')
+          .limit(100);
 
-      final List<AppPostLinkInfo> loaded = [];
+      final parsedEdges =
+          <({String postId, AppLinkKind recordKind, String recordId})>[];
+      final uniquePostIds = <String>{};
 
       for (final row in edges as List<dynamic>) {
         final map = row as Map<String, dynamic>;
-        final srcKind = map['source_kind'] as String;
+        final srcKind = map['source_kind'] as String? ?? '';
         final isSrcPost = srcKind == 'communityPost';
         final postId =
-            (isSrcPost ? map['source_id'] : map['target_id']) as String;
+            (isSrcPost ? map['source_id'] : map['target_id'])?.toString() ?? '';
         final recordKindStr =
-            (isSrcPost ? map['target_kind'] : map['source_kind']) as String;
+            (isSrcPost ? map['target_kind'] : map['source_kind'])?.toString() ??
+            '';
         final recordId =
-            (isSrcPost ? map['target_id'] : map['source_id']) as String;
+            (isSrcPost ? map['target_id'] : map['source_id'])?.toString() ?? '';
+        if (postId.isEmpty || recordId.isEmpty) continue;
 
         final AppLinkKind recordKind = AppLinkKind.values.firstWhere(
           (k) => k.name.toLowerCase() == recordKindStr.toLowerCase(),
           orElse: () => AppLinkKind.note,
         );
+        parsedEdges.add((
+          postId: postId,
+          recordKind: recordKind,
+          recordId: recordId,
+        ));
+        uniquePostIds.add(postId);
+      }
 
-        final postRow = await client
+      // Batch-fetch all referenced community_posts in a single query instead of N+1
+      final postsById = <String, Map<String, dynamic>>{};
+      if (uniquePostIds.isNotEmpty) {
+        final postRows = await client
             .from('community_posts')
             .select(
-              'title, body, likes_count, comments_count, reposts_count, created_at, profiles!community_posts_author_id_fkey(display_name, handle)',
+              'id, title, body, likes_count, comments_count, reposts_count, created_at, profiles!community_posts_author_id_fkey(display_name, handle)',
             )
-            .eq('id', postId)
-            .maybeSingle();
+            .inFilter('id', uniquePostIds.toList());
+        for (final raw in (postRows as List<dynamic>).whereType<Map>()) {
+          final map = Map<String, dynamic>.from(raw);
+          final id = map['id']?.toString() ?? '';
+          if (id.isNotEmpty) postsById[id] = map;
+        }
+      }
 
+      final List<AppPostLinkInfo> loaded = [];
+      for (final edge in parsedEdges) {
+        final postRow = postsById[edge.postId];
         final prof = postRow?['profiles'] as Map<String, dynamic>? ?? {};
         final postTitle =
             postRow?['title'] as String? ??
@@ -163,12 +196,12 @@ class WorkspacePostService {
 
         loaded.add(
           AppPostLinkInfo(
-            postId: postId,
+            postId: edge.postId,
             postTitle: postTitle,
             authorName: authorName,
             authorHandle: authorHandle,
-            recordKind: recordKind,
-            recordId: recordId,
+            recordKind: edge.recordKind,
+            recordId: edge.recordId,
             publishedAt: pubAt,
             likesCount: likes,
             commentsCount: comments,
@@ -196,14 +229,31 @@ class WorkspacePostService {
     if (!SupabaseConfig.isConfigured) return;
     final client = SupabaseConfig.client;
     if (client == null) return;
+    final uid = _resolveUserId();
+    if (uid.isEmpty) return;
 
     try {
-      _realtimeChannel = client.channel('public:workspace_links')
+      if (_realtimeChannel != null) {
+        unawaited(client.removeChannel(_realtimeChannel!));
+        _realtimeChannel = null;
+      }
+      _realtimeChannel = client.channel('public:workspace_links:$uid')
         ..onPostgresChanges(
           event: PostgresChangeEvent.all,
           schema: 'public',
           table: 'universal_link_edges',
-          callback: (_) => unawaited(fetchFromSupabase()),
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'user_id',
+            value: uid,
+          ),
+          callback: (_) {
+            _realtimeDebounceTimer?.cancel();
+            _realtimeDebounceTimer = Timer(
+              const Duration(milliseconds: 600),
+              () => unawaited(fetchFromSupabase()),
+            );
+          },
         )
         ..subscribe();
     } catch (e) {
@@ -418,10 +468,13 @@ class WorkspacePostService {
   }
 
   void dispose() {
+    _realtimeDebounceTimer?.cancel();
+    _realtimeDebounceTimer = null;
     if (_realtimeChannel != null && SupabaseConfig.isConfigured) {
       try {
         SupabaseConfig.client?.removeChannel(_realtimeChannel!);
       } catch (_) {}
+      _realtimeChannel = null;
     }
     _controller.close();
   }

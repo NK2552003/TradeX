@@ -51,6 +51,10 @@ class _AiCopilotSettingsPageState extends State<AiCopilotSettingsPage> {
   bool _reconnecting = false;
   bool _syncingWorkspace = false;
   late bool _wasCopilotConnected = _copilot.connected;
+  Timer? _saveDebounce;
+  AiSettingsModel? _pendingSave;
+  String? _pendingToastTitle;
+  String? _pendingToastMessage;
 
   @override
   void initState() {
@@ -62,6 +66,21 @@ class _AiCopilotSettingsPageState extends State<AiCopilotSettingsPage> {
 
   @override
   void dispose() {
+    if (_saveDebounce != null) {
+      _saveDebounce!.cancel();
+      _saveDebounce = null;
+      final pending = _pendingSave;
+      _pendingSave = null;
+      if (pending != null) {
+        unawaited(
+          _repo.updateSettings(
+            pending,
+            copilotController: _copilot,
+            syncCopilotWorkspace: true,
+          ),
+        );
+      }
+    }
     _copilot.removeListener(_onExternalChanged);
     _repo.removeListener(_onExternalChanged);
     super.dispose();
@@ -122,6 +141,43 @@ class _AiCopilotSettingsPageState extends State<AiCopilotSettingsPage> {
     String? toastMessage,
   }) async {
     setState(() => _settings = next);
+    if (SupabaseConfig.isConfigured) {
+      _pendingSave = next;
+      _pendingToastTitle = toastTitle;
+      _pendingToastMessage = toastMessage;
+      _saveDebounce?.cancel();
+      _saveDebounce = Timer(const Duration(milliseconds: 400), () {
+        _saveDebounce = null;
+        final toSave = _pendingSave;
+        final title = _pendingToastTitle;
+        final message = _pendingToastMessage;
+        _pendingSave = null;
+        _pendingToastTitle = null;
+        _pendingToastMessage = null;
+        if (toSave != null) {
+          unawaited(
+            _commitSettings(
+              toSave,
+              toastTitle: title,
+              toastMessage: message,
+            ),
+          );
+        }
+      });
+      return;
+    }
+    await _commitSettings(
+      next,
+      toastTitle: toastTitle,
+      toastMessage: toastMessage,
+    );
+  }
+
+  Future<void> _commitSettings(
+    AiSettingsModel next, {
+    String? toastTitle,
+    String? toastMessage,
+  }) async {
     await _repo.updateSettings(
       next,
       copilotController: _copilot,

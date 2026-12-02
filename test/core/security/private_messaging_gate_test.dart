@@ -185,5 +185,64 @@ void main() {
         expect(find.text('UNLOCKED_HOME'), findsOneWidget);
       },
     );
+
+    testWidgets('wrong passphrase never unlocks and displays error callout', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrapGate(
+          PrivateMessagingGate(
+            checkStatus: () async => (unlocked: false, hasIdentity: true),
+            unlockWithPassphrase: (_) async {
+              throw StateError(
+                'Incorrect password or recovery passphrase. Please check and try again.',
+              );
+            },
+            builder: (_) => const Text('UNLOCKED_HOME'),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.enterText(find.byType(TextField).first, 'wrong-secret-key');
+      await tester.ensureVisible(find.text('Unlock history'));
+      await tester.tap(find.text('Unlock history'));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('UNLOCKED_HOME'), findsNothing);
+      expect(find.text('Unable to continue'), findsOneWidget);
+      expect(
+        find.text(
+          'Incorrect password or recovery passphrase. Please check and try again.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('clicking Back (exit) invokes onExit and never unlocks', (
+      tester,
+    ) async {
+      var exitCalls = 0;
+      await tester.pumpWidget(
+        _wrapGate(
+          PrivateMessagingGate(
+            checkStatus: () async => (unlocked: false, hasIdentity: true),
+            unlockWithPassphrase: (_) async {},
+            onExit: () => exitCalls++,
+            onLogout: () {},
+            builder: (_) => const Text('UNLOCKED_HOME'),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.ensureVisible(find.text('Back'));
+      await tester.tap(find.text('Back'));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(exitCalls, 1);
+      expect(find.text('UNLOCKED_HOME'), findsNothing);
+      expect(find.text('Unlock private messages'), findsOneWidget);
+    });
   });
 }

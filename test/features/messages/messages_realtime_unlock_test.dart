@@ -141,5 +141,48 @@ void main() {
         expect(repo.threadById(threadId)?.unread, 0);
       },
     );
+
+    test(
+      'retains ciphertext after FormatException and decrypts messages + preview on retry',
+      () async {
+        await PrivateMessageService.clearLocalUnlockCache();
+        final repo = MessagesRepository();
+        final threadId = repo.startConversation(peer);
+        final ciphertext = '${MessageCipher.prefix}format_skew_payload';
+
+        var shouldFail = true;
+        repo.decryptOverride = (body, context, sender) async {
+          if (shouldFail) {
+            throw const FormatException('Message signature is invalid');
+          }
+          return jsonEncode({'body': 'Recovered after unlock'});
+        };
+
+        await repo.ingestRealtimeMessageRow({
+          'id': 'msg_skew_1',
+          'thread_id': threadId,
+          'sender_id': peer.id,
+          'body': ciphertext,
+          'created_at': '2026-11-15T10:10:00Z',
+        }, currentUserIdOverride: 'me_user_1');
+
+        expect(
+          repo.messagesFor(threadId).single.body,
+          'Encrypted message unavailable on this device.',
+        );
+
+        shouldFail = false;
+        await repo.redecryptLockedMessages();
+
+        expect(
+          repo.messagesFor(threadId).single.body,
+          'Recovered after unlock',
+        );
+        expect(
+          repo.threadById(threadId)?.lastMessagePreview,
+          'Recovered after unlock',
+        );
+      },
+    );
   });
 }

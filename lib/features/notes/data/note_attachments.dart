@@ -36,6 +36,7 @@ class NoteAttachments {
   /// Resolved references, so scrolling a note with ten screenshots in it does
   /// not re-issue ten signed-URL requests on every rebuild.
   static final Map<String, ({String url, DateTime expires})> _resolved = {};
+  static final Map<String, Future<String>> _inFlight = {};
   static String _cacheKey(String ref, AttachmentUrlResolver? resolver) =>
       '${SupabaseConfig.client?.auth.currentUser?.id ?? 'signedout'}:${identityHashCode(resolver ?? NotesRepositoryScope.repository)}:$ref';
   static String? _cached(String key) {
@@ -55,17 +56,47 @@ class NoteAttachments {
     _resolved[key] = (url: url, expires: DateTime.now().add(cacheTtl));
   }
 
+  static Future<String> _resolveDeduped(
+    String key,
+    String ref,
+    AttachmentUrlResolver? using,
+  ) {
+    final existing = _inFlight[key];
+    if (existing != null) return existing;
+    final resolver =
+        using ?? NotesRepositoryScope.repository.resolveAttachmentUrl;
+    late final Future<String> future;
+    future = () async {
+      try {
+        final url = await resolver(ref);
+        if (url.isNotEmpty) _remember(key, url);
+        return url;
+      } finally {
+        if (identical(_inFlight[key], future)) {
+          _inFlight.remove(key);
+        }
+      }
+    }();
+    _inFlight[key] = future;
+    return future;
+  }
+
   /// Clears all cached signed URLs. Called on logout or account switch.
-  static void clearCache() => _resolved.clear();
+  static void clearCache() {
+    _resolved.clear();
+    _inFlight.clear();
+  }
 
   /// Invalidates cache entries referencing [ref].
   static void invalidate(String ref) {
     _resolved.removeWhere((k, _) => k.contains(ref));
+    _inFlight.removeWhere((k, _) => k.contains(ref));
   }
 
   /// Invalidates all cached attachments for a given note.
   static void invalidateForNote(String noteId) {
     _resolved.removeWhere((k, _) => k.contains(noteId));
+    _inFlight.removeWhere((k, _) => k.contains(noteId));
   }
 
   /// Deletes an attachment from private storage and purges cache.
@@ -216,9 +247,7 @@ class NoteAttachments {
     if (cached != null) return _framed(_bytes(context, cached));
 
     return FutureBuilder<String>(
-      future: (using ?? NotesRepositoryScope.repository.resolveAttachmentUrl)(
-        ref,
-      ),
+      future: _resolveDeduped(key, ref, using),
       builder: (BuildContext ctx, AsyncSnapshot<String> snap) {
         if (snap.connectionState != ConnectionState.done) {
           return _framed(UiSkeleton(height: ctx.sz(180)));
@@ -227,7 +256,6 @@ class NoteAttachments {
         if (snap.hasError || url == null || url.isEmpty) {
           return _broken(ctx, 'This attachment is no longer available');
         }
-        _remember(key, url);
         return _framed(_bytes(ctx, url));
       },
     );

@@ -66,7 +66,7 @@ test('Razorpay Edge Functions and client config enforce multi-tier monthly/yearl
   assert.match(razorpayWebBridgeSource, /globalThis\.alphajournalRazorpay/);
   assert.match(razorpayWebBridgeSource, /payment\.failed/);
   assert.match(razorpayWebBridgeSource, /ondismiss/);
-  assert.match(razorpayWebBridgeSource, /← Return to AlphaJournal/);
+  assert.match(razorpayWebBridgeSource, /Return to AlphaJournal/);
 
   // 5. Webhook reconciles intent.tier ('premium' or 'enterprise') rather than hardcoding enterprise
   assert.match(webhookEdgeSource, /resolvedIntentTier/);
@@ -77,6 +77,13 @@ test('Razorpay Edge Functions and client config enforce multi-tier monthly/yearl
   assert.doesNotMatch(prepareClientConfigSource, /RAZORPAY_SECRET_KEY/);
   assert.doesNotMatch(prepareClientConfigSource, /RAZORPAY_KEY_SECRET/);
   assert.doesNotMatch(prepareClientConfigSource, /RAZORPAY_WEBHOOK_SECRET/);
+
+  // 7. Test Razorpay keys are blocked server-side and in JS bridge on alphajournal.in web
+  assert.match(checkoutEdgeSource, /isTestRazorpayKey/);
+  assert.match(checkoutEdgeSource, /isProductionWebRequest/);
+  assert.match(checkoutEdgeSource, /test_keys_disabled_on_production/);
+  assert.match(razorpayWebBridgeSource, /isProductionWebHost/);
+  assert.match(razorpayWebBridgeSource, /TEST_KEY_DISABLED/);
 });
 
 test('SQL migration defines multi-tier checkout intents, invoices RLS, reconciliation precedence, and purchasable Basic & Pro plans', () => {

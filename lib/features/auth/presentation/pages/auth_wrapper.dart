@@ -9,12 +9,14 @@ import 'package:alphajournal/core/config/cross_subdomain_storage.dart';
 import 'package:alphajournal/core/config/customer_data_policy.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/core/config/startup_ready.dart';
+import 'package:alphajournal/core/data/app_session.dart';
 import 'package:alphajournal/core/data/session_trader.dart';
 import 'package:alphajournal/core/linking/link_graph.dart';
 import 'package:alphajournal/core/navigation/customer_routes.dart';
 import 'package:alphajournal/core/privacy/legal_consent_repository.dart';
 import 'package:alphajournal/core/security/private_message_service.dart';
 import 'package:alphajournal/core/widgets/app_scaffold.dart';
+import 'package:alphajournal/features/settings/data/repositories/profile_settings_repository.dart';
 import 'package:alphajournal/features/affiliate_program/presentation/pages/affiliate_application_page.dart';
 import 'package:alphajournal/features/auth/data/repositories/auth_repository.dart';
 import 'package:alphajournal/features/auth/data/repositories/supabase_auth_otp_repository.dart';
@@ -440,7 +442,11 @@ class _AuthWrapperState extends State<AuthWrapper> {
             await LegalConsentRepositoryImpl.instance
                 .flushPendingOAuthConsentIfAny(userId: signedInId);
             if (!mounted || gen != _restoreGeneration) return;
-            unawaited(PrivateMessageService.instance.warmFromCache());
+            unawaited(
+              PrivateMessageService.instance
+                  .checkStatus()
+                  .catchError((Object _) => (unlocked: false, hasIdentity: false)),
+            );
 
             // Prefer the profile already paired with this exact Supabase user.
             // A deployment should not block a returning user on a fresh profile
@@ -674,6 +680,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
       affiliateProfile: null,
     );
     AuthBackendService.instance.setCurrentProfile(null, affiliateProfile: null);
+    ProfileSettingsRepositoryImpl.instance.clearCachedProfile();
+    AppSession.instance.hasAuthoritativeTier = false;
     CrossSubdomainState.removeFlag('ax_silent_nav');
     final nextRole =
         preservedRole ??
@@ -692,7 +700,13 @@ class _AuthWrapperState extends State<AuthWrapper> {
 
   Future<void> _handleLogout() async {
     _restoreGeneration++;
+    final String? previousUserId = _sessionState.userId.isNotEmpty
+        ? _sessionState.userId
+        : (SupabaseConfig.isConfigured
+              ? SupabaseConfig.client?.auth.currentUser?.id
+              : null);
     SupabaseAuthBackendService.instance.clearPendingSignupEncryption();
+    await PrivateMessageService.clearLocalUnlockCache(userId: previousUserId);
     try {
       await _authRepository.signOut();
     } catch (e) {

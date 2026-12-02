@@ -82,6 +82,7 @@ class CopilotScreenState extends State<CopilotScreen> {
   void initState() {
     super.initState();
     _controller.addListener(_accountChanged);
+    _controller.attachView();
     if (widget.openRequest != null) {
       _controller.selectThread(widget.openRequest!.id);
     }
@@ -144,6 +145,7 @@ class CopilotScreenState extends State<CopilotScreen> {
 
   @override
   void dispose() {
+    _controller.detachView();
     _controller.removeListener(_accountChanged);
     _voice.dispose();
     if (widget.repository == null) _controller.dispose();

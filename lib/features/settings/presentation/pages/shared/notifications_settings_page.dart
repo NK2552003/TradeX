@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_sidebar_widgets.dart';
 import 'package:alphajournal/features/settings/data/repositories/notification_prefs_repository.dart';
 import 'package:alphajournal/features/settings/models/notification_prefs_model.dart';
@@ -23,6 +25,9 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
   NotificationPrefsModel _prefs = NotificationPrefsModel.defaultPrefs();
   bool _loading = true;
   bool _pushBannerDismissed = false;
+  Timer? _saveDebounce;
+  NotificationPrefsModel? _pendingPrefs;
+  NotificationPrefsModel? _rollbackPrefs;
 
   final List<String> _digestOptions = const <String>['off', 'daily', 'weekly'];
 
@@ -38,6 +43,21 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
     super.initState();
     _repo = widget.repository ?? NotificationPrefsRepositoryImpl();
     _loadPreferences();
+  }
+
+  @override
+  void dispose() {
+    if (_saveDebounce != null) {
+      _saveDebounce!.cancel();
+      _saveDebounce = null;
+      final pending = _pendingPrefs;
+      _pendingPrefs = null;
+      _rollbackPrefs = null;
+      if (pending != null) {
+        unawaited(_repo.updatePreferences(pending).catchError((_) => pending));
+      }
+    }
+    super.dispose();
   }
 
   Future<void> _loadPreferences() async {
@@ -116,8 +136,31 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
   }
 
   Future<void> _updatePrefsOptimistic(NotificationPrefsModel newPrefs) async {
-    final oldPrefs = _prefs;
+    final oldPrefs = _rollbackPrefs ?? _prefs;
     setState(() => _prefs = newPrefs);
+    if (SupabaseConfig.isConfigured) {
+      _rollbackPrefs ??= oldPrefs;
+      _pendingPrefs = newPrefs;
+      _saveDebounce?.cancel();
+      _saveDebounce = Timer(const Duration(milliseconds: 400), () {
+        _saveDebounce = null;
+        final toCommit = _pendingPrefs;
+        final rollback = _rollbackPrefs ?? oldPrefs;
+        _pendingPrefs = null;
+        _rollbackPrefs = null;
+        if (toCommit != null) {
+          unawaited(_commitPrefs(toCommit, rollback));
+        }
+      });
+      return;
+    }
+    await _commitPrefs(newPrefs, oldPrefs);
+  }
+
+  Future<void> _commitPrefs(
+    NotificationPrefsModel newPrefs,
+    NotificationPrefsModel oldPrefs,
+  ) async {
     try {
       await _repo.updatePreferences(newPrefs);
     } catch (e) {

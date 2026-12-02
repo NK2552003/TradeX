@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/billing/billing_availability.dart';
 import 'package:alphajournal/core/billing/revenuecat_billing.dart';
 import 'package:alphajournal/core/config/app_constants.dart';
 import 'package:alphajournal/core/config/customer_limitations.dart';
@@ -531,6 +532,15 @@ class _BillingSettingsPageState extends State<BillingSettingsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
+              if (BillingAvailability.isWebCheckoutDisabled) ...<Widget>[
+                const UiCallout(
+                  title: BillingAvailability.disabledNoticeTitle,
+                  message: BillingAvailability.disabledNoticeMessage,
+                  intent: UiIntent.warning,
+                  icon: Icons.pause_circle_outline_rounded,
+                ),
+                SizedBox(height: context.sp(theme.spacing.md)),
+              ],
               UiCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,

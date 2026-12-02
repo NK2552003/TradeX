@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -19,6 +20,8 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
       'alphajournal_appearance_extras_v1';
 
   final AppThemeController _fallbackController = AppThemeController();
+  Timer? _remoteSaveDebounce;
+  Map<String, dynamic>? _pendingRemotePayload;
   String _numberFormat = 'Indian (1,00,000)';
   String _timeFormat = '12-hour';
   bool _showTickerStrip = true;
@@ -34,6 +37,20 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
   void initState() {
     super.initState();
     _loadExtras();
+  }
+
+  Future<void> _flushRemoteExtras(Map<String, dynamic> payload) async {
+    try {
+      final client = SupabaseConfig.client;
+      final uid = client?.auth.currentUser?.id;
+      if (SupabaseConfig.isConfigured && client != null && uid != null) {
+        await client.from('user_app_preferences').upsert({
+          'user_id': uid,
+          'appearance_extras': payload,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadExtras() async {
@@ -204,10 +221,15 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
       final client = SupabaseConfig.client;
       final uid = client?.auth.currentUser?.id;
       if (SupabaseConfig.isConfigured && client != null && uid != null) {
-        await client.from('user_app_preferences').upsert({
-          'user_id': uid,
-          'appearance_extras': payload,
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        _pendingRemotePayload = payload;
+        _remoteSaveDebounce?.cancel();
+        _remoteSaveDebounce = Timer(const Duration(milliseconds: 500), () {
+          _remoteSaveDebounce = null;
+          final toFlush = _pendingRemotePayload;
+          _pendingRemotePayload = null;
+          if (toFlush != null) {
+            unawaited(_flushRemoteExtras(toFlush));
+          }
         });
       }
     } catch (_) {}
@@ -310,6 +332,15 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
 
   @override
   void dispose() {
+    if (_remoteSaveDebounce != null) {
+      _remoteSaveDebounce!.cancel();
+      _remoteSaveDebounce = null;
+      final payload = _pendingRemotePayload;
+      _pendingRemotePayload = null;
+      if (payload != null) {
+        unawaited(_flushRemoteExtras(payload));
+      }
+    }
     _fallbackController.dispose();
     super.dispose();
   }

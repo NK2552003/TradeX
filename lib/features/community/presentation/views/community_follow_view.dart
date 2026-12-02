@@ -470,7 +470,7 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
     final EdgeInsets mediaPad = MediaQuery.paddingOf(context);
     final double bottomInset =
         mediaPad.bottom +
-        context.sp(isMobile ? theme.spacing.sm : theme.spacing.md);
+        context.sp(isMobile ? theme.spacing.md : theme.spacing.lg);
     final bool shrinkToContent = traders.length <= 6;
 
     final Widget innerList = MediaQuery.removePadding(
@@ -479,7 +479,7 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
       removeBottom: true,
       child: ListView.separated(
         shrinkWrap: shrinkToContent,
-        padding: EdgeInsets.zero,
+        padding: EdgeInsets.only(bottom: bottomInset),
         physics: const AlwaysScrollableScrollPhysics(),
         itemCount: traders.length + (sectionTitle != null ? 1 : 0),
         separatorBuilder: (_, int idx) {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier, debugPrint, kIsWeb;
@@ -20,6 +21,25 @@ class PrivateMessageService {
 
   String? _cachedUserId;
   List<int>? _cachedSeed;
+  bool _verifiedForCurrentUser = false;
+  DateTime? _statusVerifiedAt;
+  Future<({bool unlocked, bool hasIdentity})>? _inFlightStatusCheck;
+  static const Duration _statusCacheTtl = Duration(minutes: 5);
+  static const Duration _participantsCacheTtl = Duration(minutes: 2);
+  final Map<String, ({SimplePublicKey publicKey, SimplePublicKey signingKey})>
+  _peerKeyCache =
+      <String, ({SimplePublicKey publicKey, SimplePublicKey signingKey})>{};
+  final Map<
+    String,
+    Future<({SimplePublicKey publicKey, SimplePublicKey signingKey})>
+  >
+  _peerKeyInFlight =
+      <
+        String,
+        Future<({SimplePublicKey publicKey, SimplePublicKey signingKey})>
+      >{};
+  final Map<String, ({List<String> users, DateTime expiresAt})>
+  _participantsCache = <String, ({List<String> users, DateTime expiresAt})>{};
 
   SupabaseClient get client => SupabaseConfig.client!;
   String get owner =>
@@ -39,16 +59,43 @@ class PrivateMessageService {
     return legacy;
   }
 
-  /// Returns `true` immediately when the active user's 32-byte E2EE seed is
-  /// already loaded in memory, avoiding intermediate loading flashes on screen
-  /// transitions.
+  /// Returns `true` immediately only when the active user's 32-byte E2EE seed
+  /// is loaded in memory AND verified against `message_identities.public_key`.
   bool get isLocallyUnlockedFast {
     if (!SupabaseConfig.isConfigured) return false;
     final userId = SupabaseConfig.client?.auth.currentUser?.id;
-    return userId != null &&
+    return _verifiedForCurrentUser &&
+        userId != null &&
         userId == _cachedUserId &&
         _cachedSeed != null &&
         _cachedSeed!.length == 32;
+  }
+
+  Future<bool> _matchesIdentityRow(
+    List<int> seed,
+    Map<String, dynamic> row,
+  ) async {
+    if (seed.length != 32) return false;
+    final expectedPublic = row['public_key']?.toString() ?? '';
+    final expectedSigning = row['signing_key']?.toString() ?? '';
+    if (expectedPublic.isEmpty) return false;
+
+    final identity = await cipher.identityFromSeedBytes(seed);
+    final public = await identity.extractPublicKey();
+    if (base64Encode(public.bytes) != expectedPublic) {
+      return false;
+    }
+    if (expectedSigning.isNotEmpty) {
+      final rawSigning = await cipher.signingPublicKey(identity);
+      if (base64Encode(rawSigning.bytes) != expectedSigning) {
+        final clamped = await X25519().newKeyPairFromSeed(seed);
+        final clampedSigning = await cipher.signingPublicKey(clamped);
+        if (base64Encode(clampedSigning.bytes) != expectedSigning) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
 
   /// Seals a 32-byte seed into a compact base64 AES-256-GCM envelope bound to
@@ -100,6 +147,7 @@ class PrivateMessageService {
   Future<void> _persistUnlockedSeed(String user, List<int> seed) async {
     _cachedUserId = user;
     _cachedSeed = List<int>.unmodifiable(seed);
+    _verifiedForCurrentUser = true;
     await storage.write(key: _key(user), value: base64Encode(seed));
     if (kIsWeb) {
       try {
@@ -129,14 +177,18 @@ class PrivateMessageService {
     unlockRevision.value++;
   }
 
-  /// Attempts to populate memory and local origin storage from either local
+  /// Attempts to populate candidate seed bytes in memory from either local
   /// [FlutterSecureStorage] or the shared `.alphajournal.in` handoff cookies.
+  ///
+  /// Does NOT mark the session as unlocked or increment [unlockRevision] until
+  /// [checkStatus] verifies the seed against `message_identities.public_key`.
   Future<bool> warmFromCache() async {
     if (!SupabaseConfig.isConfigured) return false;
     final user = SupabaseConfig.client?.auth.currentUser?.id;
     if (user == null) {
       _cachedUserId = null;
       _cachedSeed = null;
+      _verifiedForCurrentUser = false;
       return false;
     }
     if (_cachedUserId == user &&
@@ -144,6 +196,9 @@ class PrivateMessageService {
         _cachedSeed!.length == 32) {
       return true;
     }
+    _cachedUserId = null;
+    _cachedSeed = null;
+    _verifiedForCurrentUser = false;
     try {
       final stored = await _readStoredSeed(user);
       if (stored != null && stored.isNotEmpty) {
@@ -151,12 +206,12 @@ class PrivateMessageService {
         if (decoded.length == 32) {
           _cachedUserId = user;
           _cachedSeed = List<int>.unmodifiable(decoded);
-          unlockRevision.value++;
           return true;
         }
       }
     } catch (_) {
       await storage.delete(key: _key(user));
+      await storage.delete(key: _legacyKey(user));
     }
 
     if (kIsWeb) {
@@ -176,7 +231,6 @@ class PrivateMessageService {
             _cachedUserId = user;
             _cachedSeed = List<int>.unmodifiable(seed);
             await storage.write(key: _key(user), value: base64Encode(seed));
-            unlockRevision.value++;
             return true;
           }
         } catch (_) {}
@@ -187,15 +241,22 @@ class PrivateMessageService {
 
   /// Clears in-memory and shared cross-subdomain E2EE unlock state on logout.
   static Future<void> clearLocalUnlockCache({String? userId}) async {
-    instance._cachedUserId = null;
-    instance._cachedSeed = null;
-    CrossSubdomainState.removeFlag(_handoffDataCookie);
-    CrossSubdomainState.removeFlag(_handoffKeyCookie);
     final targetUser =
-        userId ??
+        (userId != null && userId.isNotEmpty ? userId : null) ??
+        instance._cachedUserId ??
         (SupabaseConfig.isConfigured
             ? SupabaseConfig.client?.auth.currentUser?.id
             : null);
+    instance._cachedUserId = null;
+    instance._cachedSeed = null;
+    instance._verifiedForCurrentUser = false;
+    instance._statusVerifiedAt = null;
+    instance._inFlightStatusCheck = null;
+    instance._peerKeyCache.clear();
+    instance._peerKeyInFlight.clear();
+    instance._participantsCache.clear();
+    CrossSubdomainState.removeFlag(_handoffDataCookie);
+    CrossSubdomainState.removeFlag(_handoffKeyCookie);
     if (targetUser != null && targetUser.isNotEmpty) {
       try {
         await instance.storage.delete(key: instance._key(targetUser));
@@ -229,9 +290,59 @@ class PrivateMessageService {
     return cipher.identityFromSeedBytes(decoded);
   }
 
+  Future<SimpleKeyPair> _verifiedIdentity(String user) async {
+    if (_verifiedForCurrentUser &&
+        _cachedUserId == user &&
+        _cachedSeed != null &&
+        _cachedSeed!.length == 32) {
+      return cipher.identityFromSeedBytes(_cachedSeed!);
+    }
+    final status = await checkStatus();
+    if (!status.unlocked ||
+        !_verifiedForCurrentUser ||
+        _cachedUserId != user ||
+        _cachedSeed == null ||
+        _cachedSeed!.length != 32) {
+      throw StateError(
+        'Unlock encrypted messaging with your account password or recovery passphrase.',
+      );
+    }
+    return cipher.identityFromSeedBytes(_cachedSeed!);
+  }
+
   /// Checks identity existence and local key unlock state in a single query.
-  Future<({bool unlocked, bool hasIdentity})> checkStatus() async {
+  Future<({bool unlocked, bool hasIdentity})> checkStatus({
+    bool forceRefresh = false,
+  }) async {
     final user = owner;
+    if (!forceRefresh &&
+        _verifiedForCurrentUser &&
+        _cachedUserId == user &&
+        _cachedSeed != null &&
+        _cachedSeed!.length == 32 &&
+        _statusVerifiedAt != null &&
+        DateTime.now().difference(_statusVerifiedAt!) < _statusCacheTtl) {
+      return (unlocked: true, hasIdentity: true);
+    }
+    if (!forceRefresh && _inFlightStatusCheck != null) {
+      return _inFlightStatusCheck!;
+    }
+    final future = _checkStatusImpl(user);
+    _inFlightStatusCheck = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightStatusCheck, future)) {
+        _inFlightStatusCheck = null;
+      }
+    }
+  }
+
+  Future<({bool unlocked, bool hasIdentity})> _checkStatusImpl(
+    String user,
+  ) async {
+    final bool wasVerified =
+        _verifiedForCurrentUser && _cachedUserId == user && _cachedSeed != null;
     final warmed = await warmFromCache();
     final row = await client
         .from('message_identities')
@@ -241,35 +352,66 @@ class PrivateMessageService {
     if (row == null) {
       _cachedUserId = null;
       _cachedSeed = null;
+      _verifiedForCurrentUser = false;
+      _statusVerifiedAt = null;
+      await storage.delete(key: _key(user));
+      await storage.delete(key: _legacyKey(user));
+      CrossSubdomainState.removeFlag(_handoffDataCookie);
+      CrossSubdomainState.removeFlag(_handoffKeyCookie);
+      if (wasVerified) unlockRevision.value++;
       return (unlocked: false, hasIdentity: false);
     }
     if (!warmed) {
       final stored = await _readStoredSeed(user);
       if (stored == null) {
+        _verifiedForCurrentUser = false;
+        _statusVerifiedAt = null;
+        if (wasVerified) unlockRevision.value++;
         return (unlocked: false, hasIdentity: true);
       }
     }
     try {
-      final public = await (await _identity(user)).extractPublicKey();
-      if (base64Encode(public.bytes) != row['public_key']) {
+      final identity = await _identity(user);
+      final seedBytes = await identity.extractPrivateKeyBytes();
+      final matches = await _matchesIdentityRow(
+        seedBytes,
+        Map<String, dynamic>.from(row),
+      );
+      if (!matches) {
         // Clear mismatched local cache so the user can re-unlock cleanly.
         _cachedUserId = null;
         _cachedSeed = null;
+        _verifiedForCurrentUser = false;
+        _statusVerifiedAt = null;
         await storage.delete(key: _key(user));
+        await storage.delete(key: _legacyKey(user));
         CrossSubdomainState.removeFlag(_handoffDataCookie);
         CrossSubdomainState.removeFlag(_handoffKeyCookie);
+        if (wasVerified) unlockRevision.value++;
         return (unlocked: false, hasIdentity: true);
       }
+      _cachedUserId = user;
+      _cachedSeed = List<int>.unmodifiable(seedBytes);
+      _verifiedForCurrentUser = true;
+      _statusVerifiedAt = DateTime.now();
       if (kIsWeb &&
           CrossSubdomainState.getFlag(_handoffDataCookie) == null &&
           _cachedSeed != null) {
         await _persistUnlockedSeed(user, _cachedSeed!);
+      } else if (!wasVerified) {
+        unlockRevision.value++;
       }
       return (unlocked: true, hasIdentity: true);
     } on FormatException {
       _cachedUserId = null;
       _cachedSeed = null;
+      _verifiedForCurrentUser = false;
+      _statusVerifiedAt = null;
       await storage.delete(key: _key(user));
+      await storage.delete(key: _legacyKey(user));
+      CrossSubdomainState.removeFlag(_handoffDataCookie);
+      CrossSubdomainState.removeFlag(_handoffKeyCookie);
+      if (wasVerified) unlockRevision.value++;
       return (unlocked: false, hasIdentity: true);
     }
   }
@@ -283,9 +425,14 @@ class PrivateMessageService {
     bool allowAccountPassword = false,
   }) async {
     final user = owner;
+    if (passphrase.isEmpty) {
+      throw StateError(
+        'Enter your account password or recovery passphrase to unlock.',
+      );
+    }
     final row = await client
         .from('message_identities')
-        .select()
+        .select('public_key,signing_key,salt,backup')
         .eq('user_id', user)
         .maybeSingle();
     if (row == null && !allowAccountPassword && passphrase.trim().length < 16) {
@@ -313,6 +460,19 @@ class PrivateMessageService {
         );
     List<int> seed;
     if (row == null) {
+      final existingPublic = await client
+          .from('message_public_keys')
+          .select('user_id')
+          .eq('user_id', user)
+          .maybeSingle();
+      if (existingPublic != null) {
+        _cachedUserId = null;
+        _cachedSeed = null;
+        _verifiedForCurrentUser = false;
+        throw StateError(
+          'Your encryption identity could not be read. Refresh status or contact support.',
+        );
+      }
       final pair = await cipher.newIdentity();
       seed = await pair.extractPrivateKeyBytes();
       final public = await pair.extractPublicKey();
@@ -333,14 +493,20 @@ class PrivateMessageService {
           recoveryKey,
           'recovery/$user',
         );
-        final pair = await X25519().newKeyPairFromSeed(seed);
-        if (base64Encode((await pair.extractPublicKey()).bytes) !=
-            row['public_key']) {
+        final matches = await _matchesIdentityRow(
+          seed,
+          Map<String, dynamic>.from(row),
+        );
+        if (!matches) {
           throw const FormatException('Identity mismatch');
         }
       } catch (_) {
+        // Never retain or trust any stale cached key after a wrong passphrase.
+        _cachedUserId = null;
+        _cachedSeed = null;
+        _verifiedForCurrentUser = false;
         throw StateError(
-          'Unable to unlock. Check your password or recovery passphrase.',
+          'Incorrect password or recovery passphrase. Please check and try again.',
         );
       }
     }
@@ -377,7 +543,7 @@ class PrivateMessageService {
       );
     }
     final user = owner;
-    final identity = await _identity(user);
+    final identity = await _verifiedIdentity(user);
     final seed = await identity.extractPrivateKeyBytes();
     final saltBytes = await (await AesGcm.with256bits().newSecretKey())
         .extractBytes();
@@ -394,39 +560,135 @@ class PrivateMessageService {
     await _persistUnlockedSeed(user, seed);
   }
 
-  Future<SimplePublicKey> publicKey(String user) async {
-    final row = await client
-        .from('message_public_keys')
-        .select('public_key,signing_key')
-        .eq('user_id', user)
-        .maybeSingle();
-    if (row == null) {
-      throw StateError(
-        'A recipient must set up encrypted messaging before you can send.',
-      );
+  /// Batch-fetches and caches immutable peer public keys in a single query to
+  /// eliminate N+1 `message_public_keys` round-trips across message threads.
+  Future<void> preloadPeerKeys(Iterable<String> users) async {
+    if (!SupabaseConfig.isConfigured) return;
+    final String currentOwner;
+    try {
+      currentOwner = owner;
+    } catch (_) {
+      return;
     }
-    final key = '${row['public_key']}:${row['signing_key']}';
-    final pinName = '${_key(owner)}.peer.$user';
-    final pinned = await storage.read(key: pinName);
+    final missing = <String>[];
+    for (final raw in users) {
+      final user = raw.trim();
+      if (user.isEmpty) continue;
+      final cacheKey = '$currentOwner:$user';
+      if (!_peerKeyCache.containsKey(cacheKey) &&
+          !_peerKeyInFlight.containsKey(cacheKey) &&
+          !missing.contains(user)) {
+        missing.add(user);
+      }
+    }
+    if (missing.isEmpty) return;
+
+    try {
+      final rows = await client
+          .from('message_public_keys')
+          .select('user_id,public_key,signing_key')
+          .inFilter('user_id', missing);
+      for (final raw in (rows as List<dynamic>).whereType<Map>()) {
+        final row = Map<String, dynamic>.from(raw);
+        final userId = row['user_id']?.toString() ?? '';
+        final pubRaw = row['public_key']?.toString() ?? '';
+        final sigRaw = row['signing_key']?.toString() ?? '';
+        if (userId.isEmpty || pubRaw.isEmpty || sigRaw.isEmpty) continue;
+        final resolved = await _verifyAndPinPeerRow(
+          currentOwner: currentOwner,
+          user: userId,
+          pubRaw: pubRaw,
+          sigRaw: sigRaw,
+        );
+        _peerKeyCache['$currentOwner:$userId'] = resolved;
+      }
+    } catch (_) {
+      // Leave uncached so individual _peerKeys calls can surface exact errors.
+    }
+  }
+
+  Future<({SimplePublicKey publicKey, SimplePublicKey signingKey})>
+  _verifyAndPinPeerRow({
+    required String currentOwner,
+    required String user,
+    required String pubRaw,
+    required String sigRaw,
+  }) async {
+    final key = '$pubRaw:$sigRaw';
+    final pinName = '${_key(currentOwner)}.peer.$user';
+    String? pinned;
+    try {
+      pinned = await storage.read(key: pinName);
+    } catch (_) {
+      pinned = null;
+    }
     if (pinned != null && pinned != key) {
       throw StateError('Recipient encryption key changed. Sending is blocked.');
     }
-    if (pinned == null) await storage.write(key: pinName, value: key);
-    return SimplePublicKey(
-      base64Decode(row['public_key'] as String),
-      type: KeyPairType.x25519,
+    if (pinned == null) {
+      try {
+        await storage.write(key: pinName, value: key);
+      } catch (_) {}
+    }
+    return (
+      publicKey: SimplePublicKey(
+        base64Decode(pubRaw),
+        type: KeyPairType.x25519,
+      ),
+      signingKey: SimplePublicKey(
+        base64Decode(sigRaw),
+        type: KeyPairType.ed25519,
+      ),
     );
   }
 
-  Future<SimplePublicKey> signingPublicKey(String user) async {
-    // publicKey pins both the DH and signing identity before this lookup.
-    await publicKey(user);
-    final pinned = await storage.read(key: '${_key(owner)}.peer.$user');
-    return SimplePublicKey(
-      base64Decode(pinned!.split(':')[1]),
-      type: KeyPairType.ed25519,
-    );
+  Future<({SimplePublicKey publicKey, SimplePublicKey signingKey})> _peerKeys(
+    String user,
+  ) async {
+    final currentOwner = owner;
+    final cacheKey = '$currentOwner:$user';
+    final cached = _peerKeyCache[cacheKey];
+    if (cached != null) return cached;
+
+    final inFlight = _peerKeyInFlight[cacheKey];
+    if (inFlight != null) return inFlight;
+
+    final future = () async {
+      final row = await client
+          .from('message_public_keys')
+          .select('public_key,signing_key')
+          .eq('user_id', user)
+          .maybeSingle();
+      if (row == null) {
+        throw StateError(
+          'A recipient must set up encrypted messaging before you can send.',
+        );
+      }
+      final resolved = await _verifyAndPinPeerRow(
+        currentOwner: currentOwner,
+        user: user,
+        pubRaw: row['public_key'] as String,
+        sigRaw: row['signing_key'] as String,
+      );
+      _peerKeyCache[cacheKey] = resolved;
+      return resolved;
+    }();
+
+    _peerKeyInFlight[cacheKey] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_peerKeyInFlight[cacheKey], future)) {
+        _peerKeyInFlight.remove(cacheKey);
+      }
+    }
   }
+
+  Future<SimplePublicKey> publicKey(String user) async =>
+      (await _peerKeys(user)).publicKey;
+
+  Future<SimplePublicKey> signingPublicKey(String user) async =>
+      (await _peerKeys(user)).signingKey;
 
   Future<String> encrypt(
     String value,
@@ -434,11 +696,13 @@ class PrivateMessageService {
     Iterable<String> users,
   ) async {
     final user = owner;
+    final targetIds = <String>{...users, user};
+    await preloadPeerKeys(targetIds);
     final recipients = <String, SimplePublicKey>{};
-    for (final id in {...users, user}) {
+    for (final id in targetIds) {
       recipients[id] = await publicKey(id);
     }
-    var identity = await _identity(user);
+    var identity = await _verifiedIdentity(user);
     final localPublic = await identity.extractPublicKey();
     if (!_bytesEqual(localPublic.bytes, recipients[user]!.bytes)) {
       await clearLocalUnlockCache(userId: user);
@@ -473,9 +737,10 @@ class PrivateMessageService {
     // Historic plaintext remains readable; only new writes are encrypted.
     if (!value.startsWith(MessageCipher.prefix)) return value;
     final user = owner;
-    final identity = await _identity(user);
-    final senderPublicKey = await publicKey(sender);
-    final senderSigningKey = await signingPublicKey(sender);
+    final identity = await _verifiedIdentity(user);
+    final peer = await _peerKeys(sender);
+    final senderPublicKey = peer.publicKey;
+    final senderSigningKey = peer.signingKey;
     try {
       final plain = await decryptWithKeys(
         value,
@@ -564,15 +829,31 @@ class PrivateMessageService {
     return true;
   }
 
-  Future<List<String>> participants(String thread) async {
+  Future<List<String>> participants(
+    String thread, {
+    bool forceRefresh = false,
+  }) async {
+    final currentOwner = owner;
+    final cacheKey = '$currentOwner:$thread';
+    final cached = _participantsCache[cacheKey];
+    if (!forceRefresh &&
+        cached != null &&
+        DateTime.now().isBefore(cached.expiresAt)) {
+      return cached.users;
+    }
     final rows = await client
         .from('chat_participants')
         .select('user_id')
-        .eq('thread_id', thread);
+        .eq('thread_id', thread)
+        .limit(100);
     final users = rows.map((r) => r['user_id'] as String).toList();
-    if (!users.contains(owner) || users.length < 2) {
+    if (!users.contains(currentOwner) || users.length < 2) {
       throw StateError('Conversation membership is incomplete.');
     }
+    _participantsCache[cacheKey] = (
+      users: List<String>.unmodifiable(users),
+      expiresAt: DateTime.now().add(_participantsCacheTtl),
+    );
     return users;
   }
 

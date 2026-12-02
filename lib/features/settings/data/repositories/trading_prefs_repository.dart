@@ -33,6 +33,13 @@ class TradingPrefsRepositoryImpl implements TradingPrefsRepository {
       '';
 
   TradingPrefsModel _prefs = TradingPrefsModel.defaultPrefs();
+  DateTime? _prefsSyncedAt;
+  String? _prefsSyncedUserId;
+  Future<TradingPrefsModel>? _inFlightPrefs;
+  DateTime? _checklistSyncedAt;
+  String? _checklistSyncedUserId;
+  Future<List<AppChecklistItem>>? _inFlightChecklist;
+  static const Duration _cacheTtl = Duration(minutes: 10);
 
   List<AppChecklistItem> _checklist = <AppChecklistItem>[
     const AppChecklistItem(
@@ -101,36 +108,60 @@ class TradingPrefsRepositoryImpl implements TradingPrefsRepository {
     await _hydrateLocalPrefs();
 
     if (SupabaseConfig.isConfigured) {
-      try {
-        final client = SupabaseConfig.client!;
-        final targetUserId = _targetUserId;
-
-        final res = await client
-            .from('trader_preferences')
-            .select(
-              'user_id, default_position_size_pct, default_r_multiple, '
-              'default_watchlist_symbols, watchlist_refresh_interval_seconds',
-            )
-            .eq('user_id', targetUserId)
-            .maybeSingle();
-
-        if (res != null) {
-          _prefs = TradingPrefsModel.fromJson(res);
-        }
-
-        final appPref = await client
-            .from('user_app_preferences')
-            .select('trading_extras')
-            .eq('user_id', targetUserId)
-            .maybeSingle();
-        final extras = appPref?['trading_extras'];
-        if (extras is Map && extras.isNotEmpty) {
-          _prefs = _prefs.mergeExtrasJson(Map<String, dynamic>.from(extras));
-        }
-        await _persistLocalPrefs(_prefs);
+      final targetUserId = _targetUserId;
+      if (targetUserId.isEmpty) return _prefs;
+      if (_prefsSyncedUserId == targetUserId &&
+          _prefsSyncedAt != null &&
+          DateTime.now().difference(_prefsSyncedAt!) < _cacheTtl) {
         return _prefs;
-      } catch (e) {
-        debugPrint('[TradingPrefsRepository] getPreferences error: $e');
+      }
+      if (_inFlightPrefs != null) return _inFlightPrefs!;
+
+      final future = () async {
+        try {
+          final client = SupabaseConfig.client!;
+          final results = await Future.wait<dynamic>(<Future<dynamic>>[
+            client
+                .from('trader_preferences')
+                .select(
+                  'user_id, default_position_size_pct, default_r_multiple, '
+                  'default_watchlist_symbols, watchlist_refresh_interval_seconds',
+                )
+                .eq('user_id', targetUserId)
+                .maybeSingle(),
+            client
+                .from('user_app_preferences')
+                .select('trading_extras')
+                .eq('user_id', targetUserId)
+                .maybeSingle(),
+          ]);
+
+          final res = results[0] as Map<String, dynamic>?;
+          if (res != null) {
+            _prefs = TradingPrefsModel.fromJson(res);
+          }
+
+          final appPref = results[1] as Map<String, dynamic>?;
+          final extras = appPref?['trading_extras'];
+          if (extras is Map && extras.isNotEmpty) {
+            _prefs = _prefs.mergeExtrasJson(Map<String, dynamic>.from(extras));
+          }
+          _prefsSyncedUserId = targetUserId;
+          _prefsSyncedAt = DateTime.now();
+          await _persistLocalPrefs(_prefs);
+          return _prefs;
+        } catch (e) {
+          debugPrint('[TradingPrefsRepository] getPreferences error: $e');
+          return _prefs;
+        }
+      }();
+      _inFlightPrefs = future;
+      try {
+        return await future;
+      } finally {
+        if (identical(_inFlightPrefs, future)) {
+          _inFlightPrefs = null;
+        }
       }
     }
     return _prefs;
@@ -165,6 +196,8 @@ class TradingPrefsRepositoryImpl implements TradingPrefsRepository {
           'trading_extras': prefs.toExtrasJson(),
           'updated_at': DateTime.now().toUtc().toIso8601String(),
         });
+        _prefsSyncedUserId = targetUserId;
+        _prefsSyncedAt = DateTime.now();
       } catch (e) {
         debugPrint('[TradingPrefsRepository] updatePreferences error: $e');
       }
@@ -175,32 +208,50 @@ class TradingPrefsRepositoryImpl implements TradingPrefsRepository {
   @override
   Future<List<AppChecklistItem>> getChecklist() async {
     if (SupabaseConfig.isConfigured) {
-      try {
-        final client = SupabaseConfig.client!;
-        final targetUserId = _targetUserId;
+      final targetUserId = _targetUserId;
+      if (targetUserId.isEmpty) return List<AppChecklistItem>.from(_checklist);
+      if (_checklistSyncedUserId == targetUserId &&
+          _checklistSyncedAt != null &&
+          DateTime.now().difference(_checklistSyncedAt!) < _cacheTtl) {
+        return List<AppChecklistItem>.from(_checklist);
+      }
+      if (_inFlightChecklist != null) return _inFlightChecklist!;
 
-        final res = await client
-            .from('trader_checklists')
-            .select('id, user_id, label, description, done, sort_order')
-            .eq('user_id', targetUserId)
-            .order('sort_order', ascending: true)
-            .limit(100);
+      final future = () async {
+        try {
+          final client = SupabaseConfig.client!;
+          final res = await client
+              .from('trader_checklists')
+              .select('id, user_id, label, description, done, sort_order')
+              .eq('user_id', targetUserId)
+              .order('sort_order', ascending: true)
+              .limit(100);
 
-        if ((res as List).isNotEmpty) {
-          _checklist = (res as List).map((item) {
-            final map = item as Map<String, dynamic>;
-            return AppChecklistItem(
-              id: map['id'] as String,
-              label: map['label'] as String? ?? '',
-              description: map['description'] as String?,
-              done: map['done'] as bool? ?? false,
-              icon: Icons.check_box_outlined,
-            );
-          }).toList();
-          return List<AppChecklistItem>.from(_checklist);
+          if (res.isNotEmpty) {
+            _checklist = res.map((map) {
+              return AppChecklistItem(
+                id: map['id'] as String,
+                label: map['label'] as String? ?? '',
+                description: map['description'] as String?,
+                done: map['done'] as bool? ?? false,
+                icon: Icons.check_box_outlined,
+              );
+            }).toList();
+          }
+          _checklistSyncedUserId = targetUserId;
+          _checklistSyncedAt = DateTime.now();
+        } catch (e) {
+          debugPrint('[TradingPrefsRepository] getChecklist error: $e');
         }
-      } catch (e) {
-        debugPrint('[TradingPrefsRepository] getChecklist error: $e');
+        return List<AppChecklistItem>.from(_checklist);
+      }();
+      _inFlightChecklist = future;
+      try {
+        return await future;
+      } finally {
+        if (identical(_inFlightChecklist, future)) {
+          _inFlightChecklist = null;
+        }
       }
     }
     return List<AppChecklistItem>.from(_checklist);
@@ -212,23 +263,39 @@ class TradingPrefsRepositoryImpl implements TradingPrefsRepository {
   ) async {
     _checklist = List<AppChecklistItem>.from(items);
 
-    if (SupabaseConfig.isConfigured) {
+    if (SupabaseConfig.isConfigured && items.isNotEmpty) {
       try {
         final client = SupabaseConfig.client!;
         final targetUserId = _targetUserId;
 
+        final existingRows = <Map<String, dynamic>>[];
+        final newRows = <Map<String, dynamic>>[];
         for (int i = 0; i < items.length; i++) {
           final item = items[i];
-          await client.from('trader_checklists').upsert({
-            if (!item.id.startsWith('chk_') && !item.id.startsWith('bbb'))
-              'id': item.id,
+          final hasRemoteId =
+              !item.id.startsWith('chk_') && !item.id.startsWith('bbb');
+          final row = <String, dynamic>{
+            if (hasRemoteId) 'id': item.id,
             'user_id': targetUserId,
             'label': item.label,
             'description': item.description,
             'done': item.done,
             'sort_order': i,
-          });
+          };
+          if (hasRemoteId) {
+            existingRows.add(row);
+          } else {
+            newRows.add(row);
+          }
         }
+        if (existingRows.isNotEmpty) {
+          await client.from('trader_checklists').upsert(existingRows);
+        }
+        if (newRows.isNotEmpty) {
+          await client.from('trader_checklists').insert(newRows);
+        }
+        _checklistSyncedUserId = targetUserId;
+        _checklistSyncedAt = DateTime.now();
       } catch (e) {
         debugPrint('[TradingPrefsRepository] updateChecklist error: $e');
       }
@@ -264,7 +331,7 @@ class TradingPrefsRepositoryImpl implements TradingPrefsRepository {
               'done': false,
               'sort_order': _checklist.length - 1,
             })
-            .select()
+            .select('id, label, description, done')
             .single();
 
         final createdItem = AppChecklistItem(

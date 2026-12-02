@@ -438,44 +438,111 @@ class DatabasePublicSiteRepository implements PublicSiteRepository {
   final SupabaseClient client;
   final PublicSiteRepository _fallback;
   final Duration requestTimeout;
+
+  static const Duration _cacheTtl = Duration(minutes: 15);
+  PublicSiteContent? _cachedLanding;
+  DateTime? _landingCachedAt;
+  Future<PublicSiteContent>? _landingInFlight;
+  Map<String, dynamic>? _cachedPricing;
+  DateTime? _pricingCachedAt;
+  Future<Map<String, dynamic>>? _pricingInFlight;
+
   @override
   Future<PublicSiteContent> landing() async {
+    final now = DateTime.now();
+    if (_cachedLanding != null &&
+        _landingCachedAt != null &&
+        now.difference(_landingCachedAt!) < _cacheTtl) {
+      return _cachedLanding!;
+    }
+    if (_landingInFlight != null) return await _landingInFlight!;
+    final future = () async {
+      try {
+        final row = await client
+            .from('public_site_pages')
+            .select('content')
+            .eq('id', 'landing')
+            .eq('published', true)
+            .maybeSingle()
+            .timeout(requestTimeout);
+        final content = row?['content'];
+        if (content is! Map || content.isEmpty) {
+          return await _fallback.landing();
+        }
+        final parsed = PublicSiteContent.fromJson(
+          Map<String, dynamic>.from(content),
+        );
+        _cachedLanding = parsed;
+        _landingCachedAt = DateTime.now();
+        return parsed;
+      } catch (_) {
+        return await _fallback.landing();
+      }
+    }();
+    _landingInFlight = future;
     try {
-      final row = await client
-          .from('public_site_pages')
-          .select('content')
-          .eq('id', 'landing')
-          .eq('published', true)
-          .maybeSingle()
-          .timeout(requestTimeout);
-      final content = row?['content'];
-      if (content is! Map || content.isEmpty) return await _fallback.landing();
-      return PublicSiteContent.fromJson(Map<String, dynamic>.from(content));
-    } catch (_) {
-      return await _fallback.landing();
+      return await future;
+    } finally {
+      if (identical(_landingInFlight, future)) {
+        _landingInFlight = null;
+      }
     }
   }
 
   @override
   Future<Map<String, dynamic>> pricing() async {
-    final row = await client
-        .from('pricing_catalogues')
-        .select('catalogue')
-        .eq('id', 'default')
-        .eq('published', true)
-        .maybeSingle()
-        .timeout(requestTimeout);
-    final content = row?['catalogue'];
-    if (content is! Map || (content['plans'] as List? ?? []).isEmpty) {
-      throw StateError('No published pricing catalogue is available.');
+    final now = DateTime.now();
+    if (_cachedPricing != null &&
+        _pricingCachedAt != null &&
+        now.difference(_pricingCachedAt!) < _cacheTtl) {
+      return Map<String, dynamic>.from(_cachedPricing!);
     }
-    return Map<String, dynamic>.from(content);
+    if (_pricingInFlight != null) {
+      return Map<String, dynamic>.from(await _pricingInFlight!);
+    }
+    final future = () async {
+      final row = await client
+          .from('pricing_catalogues')
+          .select('catalogue')
+          .eq('id', 'default')
+          .eq('published', true)
+          .maybeSingle()
+          .timeout(requestTimeout);
+      final content = row?['catalogue'];
+      if (content is! Map || (content['plans'] as List? ?? []).isEmpty) {
+        throw StateError('No published pricing catalogue is available.');
+      }
+      final copy = Map<String, dynamic>.from(content);
+      _cachedPricing = copy;
+      _pricingCachedAt = DateTime.now();
+      return copy;
+    }();
+    _pricingInFlight = future;
+    try {
+      return Map<String, dynamic>.from(await future);
+    } finally {
+      if (identical(_pricingInFlight, future)) {
+        _pricingInFlight = null;
+      }
+    }
   }
 }
 
-PublicSiteRepository publicSiteRepository() => SupabaseConfig.isConfigured
-    ? DatabasePublicSiteRepository(SupabaseConfig.client!)
-    : _UnconfiguredPublicSiteRepository();
+DatabasePublicSiteRepository? _sharedDatabasePublicSiteRepository;
+
+PublicSiteRepository publicSiteRepository() {
+  if (!SupabaseConfig.isConfigured) {
+    return _UnconfiguredPublicSiteRepository();
+  }
+  final client = SupabaseConfig.client!;
+  final existing = _sharedDatabasePublicSiteRepository;
+  if (existing != null && identical(existing.client, client)) {
+    return existing;
+  }
+  final created = DatabasePublicSiteRepository(client);
+  _sharedDatabasePublicSiteRepository = created;
+  return created;
+}
 
 class _UnconfiguredPublicSiteRepository extends MockPublicSiteRepository {
   @override

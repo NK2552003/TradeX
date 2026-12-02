@@ -109,6 +109,7 @@ class NotesRepositoryImpl implements NotesRepository {
   RealtimeChannel? _realtimeChannel;
   bool _persistScheduled = false;
   final Set<String> _loadedCommentNoteIds = <String>{};
+  final Set<String> _recordedViewNoteIds = <String>{};
 
   RealtimeChannel? get realtimeChannel => _realtimeChannel;
 
@@ -318,7 +319,7 @@ class NotesRepositoryImpl implements NotesRepository {
           } else {
             _notes.insert(0, note);
           }
-          _recordTickerLinks(note);
+          _recordTickerLinks(note, syncRemote: false);
         }
         _publish();
       } else {
@@ -424,7 +425,7 @@ class NotesRepositoryImpl implements NotesRepository {
             final note = _mapRowToNote(newRecord);
             _notes.removeWhere((n) => n.id == note.id);
             _notes.insert(0, note);
-            _recordTickerLinks(note);
+            _recordTickerLinks(note, syncRemote: false);
             _publish();
           }
         }
@@ -440,7 +441,7 @@ class NotesRepositoryImpl implements NotesRepository {
             } else {
               _notes.insert(0, note);
             }
-            _recordTickerLinks(note);
+            _recordTickerLinks(note, syncRemote: false);
             _publish();
           } else {
             _notes.removeWhere((n) => n.id == note.id);
@@ -460,6 +461,7 @@ class NotesRepositoryImpl implements NotesRepository {
             EntityTickerLinksRepository.instance.removeLinks(
               entityType: 'note',
               entityId: deletedId,
+              syncRemote: false,
             ),
           );
           _publish();
@@ -486,7 +488,8 @@ class NotesRepositoryImpl implements NotesRepository {
         final likesRes = await client
             .from('trader_note_likes')
             .select('note_id')
-            .eq('user_id', targetUserId);
+            .eq('user_id', targetUserId)
+            .limit(500);
         _likedNoteIds
           ..clear()
           ..addAll(
@@ -576,11 +579,11 @@ class NotesRepositoryImpl implements NotesRepository {
 
   void _syncAllTickerLinks() {
     for (final AppNote n in _notes) {
-      _recordTickerLinks(n);
+      _recordTickerLinks(n, syncRemote: false);
     }
   }
 
-  void _recordTickerLinks(AppNote note) {
+  void _recordTickerLinks(AppNote note, {bool syncRemote = true}) {
     final Set<String> tickers = <String>{
       ...note.linkedTickers,
       ...EntityTickerLinksRepository.extractTickers(note.content),
@@ -591,6 +594,7 @@ class NotesRepositoryImpl implements NotesRepository {
         entityId: note.id,
         tickers: tickers,
         contextSource: note.linkedTickers.isNotEmpty ? 'manual' : 'inline',
+        syncRemote: syncRemote,
       );
     }
   }
@@ -669,28 +673,6 @@ class NotesRepositoryImpl implements NotesRepository {
     _publish();
   }
 
-  Future<void> _refreshLikedState(String noteId) async {
-    if (!SupabaseConfig.isConfigured) return;
-    final String userId = _resolveUserId();
-    if (!_isUuid(userId)) return;
-    try {
-      final dynamic result = await SupabaseConfig.client!
-          .from('trader_note_likes')
-          .select('note_id')
-          .eq('note_id', noteId)
-          .eq('user_id', userId)
-          .limit(1);
-      final bool isLiked = result is List && result.isNotEmpty;
-      if (isLiked) {
-        _likedNoteIds.add(noteId);
-      } else {
-        _likedNoteIds.remove(noteId);
-      }
-    } catch (error) {
-      debugPrint('[NotesRepository] note like refresh error: $error');
-    }
-  }
-
   Future<AppNote?> _fetchRemoteNote(String id) async {
     if (!SupabaseConfig.isConfigured || !_isUuid(id)) return null;
     try {
@@ -766,16 +748,21 @@ class NotesRepositoryImpl implements NotesRepository {
                 value: id,
               ),
               callback: (PostgresChangePayload payload) {
-                unawaited(() async {
-                  final Map<String, dynamic> row = payload.newRecord;
-                  if (row.isEmpty) return;
-                  await _refreshLikedState(id);
-                  final AppNote note =
-                      await _fetchRemoteNote(id) ?? _mapRowToNote(row);
-                  if (!RecordAccess.canRead(note.userId, note.isPublic)) return;
-                  _replaceCachedNote(note);
-                  if (!controller.isClosed) controller.add(note);
-                }());
+                final Map<String, dynamic> row = payload.newRecord;
+                if (row.isEmpty) return;
+                final AppNote mapped = _mapRowToNote(row);
+                final AppNote? existing = _notes
+                    .where((AppNote n) => n.id == id)
+                    .firstOrNull;
+                final AppNote note = existing != null
+                    ? mapped.copyWith(
+                        strategyName: mapped.strategyName ?? existing.strategyName,
+                        comments: existing.comments,
+                      )
+                    : mapped;
+                if (!RecordAccess.canRead(note.userId, note.isPublic)) return;
+                _replaceCachedNote(note);
+                if (!controller.isClosed) controller.add(note);
               },
             )
           ..subscribe();
@@ -855,7 +842,7 @@ class NotesRepositoryImpl implements NotesRepository {
           } else {
             _notes.insert(0, note);
           }
-          _recordTickerLinks(note);
+          _recordTickerLinks(note, syncRemote: false);
           _publish();
         }
         return note;
@@ -969,9 +956,9 @@ class NotesRepositoryImpl implements NotesRepository {
     final removedRefs = NoteAttachments.extractRefs(
       owned.content,
     ).difference(NoteAttachments.extractRefs(saved.content));
-    for (final ref in removedRefs) {
+    if (removedRefs.isNotEmpty) {
       try {
-        await deleteAttachment(ref);
+        await _deleteAttachmentsBatch(removedRefs);
       } catch (e) {
         debugPrint('[NotesRepository] update attachment cleanup warning: $e');
       }
@@ -1005,9 +992,10 @@ class NotesRepositoryImpl implements NotesRepository {
         rethrow;
       }
     } else {
-      for (final ref in NoteAttachments.extractRefs(owned.content)) {
+      final refs = NoteAttachments.extractRefs(owned.content);
+      if (refs.isNotEmpty) {
         try {
-          await deleteAttachment(ref);
+          await _deleteAttachmentsBatch(refs);
         } catch (_) {}
       }
     }
@@ -1043,6 +1031,10 @@ class NotesRepositoryImpl implements NotesRepository {
     if (SupabaseConfig.isConfigured) {
       final actor = SupabaseConfig.client?.auth.currentUser?.id;
       if (actor == null) return current;
+      final viewKey = '$actor:$id';
+      if (!_recordedViewNoteIds.add(viewKey)) {
+        return current;
+      }
       try {
         await SupabaseConfig.client!
             .from('trader_note_views')
@@ -1057,6 +1049,7 @@ class NotesRepositoryImpl implements NotesRepository {
             );
         return await getById(id) ?? current;
       } catch (error) {
+        _recordedViewNoteIds.remove(viewKey);
         debugPrint('[NotesRepository] view could not be recorded: $error');
         return current;
       }
@@ -1318,41 +1311,51 @@ class NotesRepositoryImpl implements NotesRepository {
 
   @override
   Future<void> deleteAttachment(String storagePath) async {
+    await _deleteAttachmentsBatch(<String>[storagePath]);
+  }
+
+  Future<void> _deleteAttachmentsBatch(Iterable<String> storagePaths) async {
     RecordAccess.requireService();
     final currentUserId = _resolveUserId();
     if (currentUserId.isEmpty) {
       throw StateError('Unauthorized: user must be authenticated.');
     }
 
-    String cleanPath = storagePath.trim();
-    if (cleanPath.startsWith('note-attachments/')) {
-      cleanPath = cleanPath.substring('note-attachments/'.length);
-    }
-    while (cleanPath.startsWith('/')) {
-      cleanPath = cleanPath.substring(1);
-    }
-    if (cleanPath.contains('?')) {
-      cleanPath = cleanPath.split('?').first;
-    }
-
-    final segments = cleanPath.split('/');
-    if (segments.isNotEmpty && _isUuid(segments.first)) {
-      if (segments.first != currentUserId) {
-        throw StateError(
-          'Unauthorized: cannot delete attachments belonging to another user.',
-        );
+    final List<String> cleanPaths = <String>[];
+    for (final storagePath in storagePaths) {
+      String cleanPath = storagePath.trim();
+      if (cleanPath.startsWith('note-attachments/')) {
+        cleanPath = cleanPath.substring('note-attachments/'.length);
       }
+      while (cleanPath.startsWith('/')) {
+        cleanPath = cleanPath.substring(1);
+      }
+      if (cleanPath.contains('?')) {
+        cleanPath = cleanPath.split('?').first;
+      }
+      if (cleanPath.isEmpty) continue;
+
+      final segments = cleanPath.split('/');
+      if (segments.isNotEmpty && _isUuid(segments.first)) {
+        if (segments.first != currentUserId) {
+          throw StateError(
+            'Unauthorized: cannot delete attachments belonging to another user.',
+          );
+        }
+      }
+      NoteAttachments.invalidate(cleanPath);
+      cleanPaths.add(cleanPath);
     }
 
-    NoteAttachments.invalidate(cleanPath);
+    if (cleanPaths.isEmpty) return;
 
     if (SupabaseConfig.isConfigured) {
       final client = SupabaseConfig.client!;
-      await client.storage.from('note-attachments').remove([cleanPath]);
+      await client.storage.from('note-attachments').remove(cleanPaths);
       await client
           .from('trader_note_attachments')
           .delete()
-          .eq('storage_path', cleanPath)
+          .inFilter('storage_path', cleanPaths)
           .eq('user_id', currentUserId)
           .catchError((_) => null);
     }

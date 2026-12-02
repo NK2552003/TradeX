@@ -366,7 +366,7 @@ class JournalRepositoryImpl implements JournalRepository {
           } else {
             _entries.insert(0, t);
           }
-          _recordTickerLinks(t);
+          _recordTickerLinks(t, syncRemote: false);
         }
         unawaited(_saveLocalCache());
         _publish();
@@ -476,7 +476,7 @@ class JournalRepositoryImpl implements JournalRepository {
             final trade = _mapRowToTrade(newRecord);
             _entries.removeWhere((t) => t.id == trade.id);
             _entries.insert(0, trade);
-            _recordTickerLinks(trade);
+            _recordTickerLinks(trade, syncRemote: false);
             _publish();
           }
         }
@@ -492,7 +492,7 @@ class JournalRepositoryImpl implements JournalRepository {
             } else {
               _entries.insert(0, trade);
             }
-            _recordTickerLinks(trade);
+            _recordTickerLinks(trade, syncRemote: false);
             _publish();
           } else {
             _entries.removeWhere((t) => t.id == trade.id);
@@ -508,6 +508,7 @@ class JournalRepositoryImpl implements JournalRepository {
             EntityTickerLinksRepository.instance.removeLinks(
               entityType: 'journal',
               entityId: deletedId,
+              syncRemote: false,
             ),
           );
           _publish();
@@ -559,11 +560,11 @@ class JournalRepositoryImpl implements JournalRepository {
 
   void _syncAllTickerLinks() {
     for (final AppTrade t in _entries) {
-      _recordTickerLinks(t);
+      _recordTickerLinks(t, syncRemote: false);
     }
   }
 
-  void _recordTickerLinks(AppTrade trade) {
+  void _recordTickerLinks(AppTrade trade, {bool syncRemote = true}) {
     final Set<String> tickers = <String>{
       if (trade.ticker.isNotEmpty) trade.ticker,
       ...EntityTickerLinksRepository.extractTickers(trade.content),
@@ -574,6 +575,7 @@ class JournalRepositoryImpl implements JournalRepository {
         entityId: trade.id,
         tickers: tickers,
         contextSource: 'trade_instrument',
+        syncRemote: syncRemote,
       );
     }
   }
@@ -857,7 +859,7 @@ class JournalRepositoryImpl implements JournalRepository {
             } else {
               _entries[at] = trade;
             }
-            _recordTickerLinks(trade);
+            _recordTickerLinks(trade, syncRemote: false);
             _publish();
           }
           return trade;
@@ -970,9 +972,9 @@ class JournalRepositoryImpl implements JournalRepository {
     final removedRefs = NoteAttachments.extractRefs(
       owned.content,
     ).difference(NoteAttachments.extractRefs(saved.content));
-    for (final ref in removedRefs) {
+    if (removedRefs.isNotEmpty) {
       try {
-        await deleteAttachment(ref);
+        await _deleteAttachmentsBatch(removedRefs);
       } catch (e) {
         debugPrint('[JournalRepository] update attachment cleanup warning: $e');
       }
@@ -1084,9 +1086,10 @@ class JournalRepositoryImpl implements JournalRepository {
         rethrow;
       }
     } else {
-      for (final ref in NoteAttachments.extractRefs(owned.content)) {
+      final refs = NoteAttachments.extractRefs(owned.content);
+      if (refs.isNotEmpty) {
         try {
-          await deleteAttachment(ref);
+          await _deleteAttachmentsBatch(refs);
         } catch (_) {}
       }
     }
@@ -1452,44 +1455,54 @@ class JournalRepositoryImpl implements JournalRepository {
 
   @override
   Future<void> deleteAttachment(String storagePath) async {
+    await _deleteAttachmentsBatch(<String>[storagePath]);
+  }
+
+  Future<void> _deleteAttachmentsBatch(Iterable<String> storagePaths) async {
     RecordAccess.requireService();
     final currentUserId = _resolveUserId();
     if (currentUserId.isEmpty) {
       throw StateError('Unauthorized: user must be authenticated.');
     }
 
-    String cleanPath = storagePath.trim();
-    if (cleanPath.startsWith('journal-attachments/')) {
-      cleanPath = cleanPath.substring('journal-attachments/'.length);
-    }
-    while (cleanPath.startsWith('/')) {
-      cleanPath = cleanPath.substring(1);
-    }
-    if (cleanPath.contains('?')) {
-      cleanPath = cleanPath.split('?').first;
+    final List<String> cleanPaths = <String>[];
+    for (final storagePath in storagePaths) {
+      String cleanPath = storagePath.trim();
+      if (cleanPath.startsWith('journal-attachments/')) {
+        cleanPath = cleanPath.substring('journal-attachments/'.length);
+      }
+      while (cleanPath.startsWith('/')) {
+        cleanPath = cleanPath.substring(1);
+      }
+      if (cleanPath.contains('?')) {
+        cleanPath = cleanPath.split('?').first;
+      }
+      if (cleanPath.isEmpty) continue;
+
+      final segments = cleanPath.split('/');
+      if (segments.length >= 2 && segments.first != currentUserId) {
+        throw StateError(
+          'Unauthorized: cannot delete another user\'s attachment.',
+        );
+      }
+      NoteAttachments.invalidate(cleanPath);
+      cleanPaths.add(cleanPath);
     }
 
-    final segments = cleanPath.split('/');
-    if (segments.length >= 2 && segments.first != currentUserId) {
-      throw StateError(
-        'Unauthorized: cannot delete another user\'s attachment.',
-      );
-    }
-
-    NoteAttachments.invalidate(cleanPath);
+    if (cleanPaths.isEmpty) return;
 
     if (SupabaseConfig.isConfigured) {
       try {
         final client = SupabaseConfig.client!;
-        // Purge tracking record from database
+        // Purge tracking records from database in a single query
         await client
             .from('journal_entry_attachments')
             .delete()
-            .eq('storage_path', cleanPath)
+            .inFilter('storage_path', cleanPaths)
             .eq('user_id', currentUserId);
 
-        // Remove object from private storage bucket
-        await client.storage.from('journal-attachments').remove([cleanPath]);
+        // Remove objects from private storage bucket in a single call
+        await client.storage.from('journal-attachments').remove(cleanPaths);
       } catch (e) {
         debugPrint('[JournalRepository] deleteAttachment error: $e');
         rethrow;

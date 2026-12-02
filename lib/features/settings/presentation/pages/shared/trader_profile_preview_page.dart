@@ -2918,6 +2918,38 @@ class _TwitterFeedPreview extends StatelessWidget {
 // 2. Public Journal & Trade Logs Preview
 // ---------------------------------------------------------------------------
 
+class _MemoizedStreamBuilder<T> extends StatefulWidget {
+  const _MemoizedStreamBuilder({
+    required this.streamKey,
+    required this.createStream,
+    required this.builder,
+  });
+
+  final Object streamKey;
+  final Stream<T> Function() createStream;
+  final AsyncWidgetBuilder<T> builder;
+
+  @override
+  State<_MemoizedStreamBuilder<T>> createState() =>
+      _MemoizedStreamBuilderState<T>();
+}
+
+class _MemoizedStreamBuilderState<T> extends State<_MemoizedStreamBuilder<T>> {
+  late Stream<T> _stream = widget.createStream();
+
+  @override
+  void didUpdateWidget(covariant _MemoizedStreamBuilder<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.streamKey != widget.streamKey) {
+      _stream = widget.createStream();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      StreamBuilder<T>(stream: _stream, builder: widget.builder);
+}
+
 class _PublicJournalPreview extends StatelessWidget {
   const _PublicJournalPreview({
     required this.selectedFilter,
@@ -2964,8 +2996,9 @@ class _PublicJournalPreview extends StatelessWidget {
       );
     }
 
-    return StreamBuilder<List<AppTrade>>(
-      stream: isCurrentUser
+    return _MemoizedStreamBuilder<List<AppTrade>>(
+      streamKey: ('journal', isCurrentUser, JournalRepositoryScope.repository),
+      createStream: () => isCurrentUser
           ? JournalRepositoryScope.repository.watchAll()
           : JournalRepositoryScope.repository.watchPublic(),
       builder: (BuildContext context, AsyncSnapshot<List<AppTrade>> snapshot) {
@@ -3464,8 +3497,9 @@ class _NotesPlaybooksPreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.ui;
 
-    return StreamBuilder<List<AppNote>>(
-      stream: isCurrentUser
+    return _MemoizedStreamBuilder<List<AppNote>>(
+      streamKey: ('notes', isCurrentUser, NotesRepositoryScope.repository),
+      createStream: () => isCurrentUser
           ? NotesRepositoryScope.repository.watchAll()
           : NotesRepositoryScope.repository.watchPublic(),
       builder: (BuildContext context, AsyncSnapshot<List<AppNote>> snapshot) {
@@ -3690,8 +3724,13 @@ class _StrategiesPreview extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = context.ui;
 
-    return StreamBuilder<List<AppStrategy>>(
-      stream: isCurrentUser
+    return _MemoizedStreamBuilder<List<AppStrategy>>(
+      streamKey: (
+        'strategies',
+        isCurrentUser,
+        StrategiesRepositoryScope.repository,
+      ),
+      createStream: () => isCurrentUser
           ? StrategiesRepositoryScope.repository.watchAll()
           : StrategiesRepositoryScope.repository.watchPublic(),
       builder: (BuildContext context, AsyncSnapshot<List<AppStrategy>> snapshot) {

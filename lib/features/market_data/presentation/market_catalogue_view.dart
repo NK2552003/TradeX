@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 // ignore: unnecessary_import
@@ -208,6 +209,7 @@ class _MarketCatalogueViewState extends State<MarketCatalogueView> {
   int _page = 0;
   String _sort = 'rank';
   Future<MarketPageResult<MarketInstrument>>? _pageFuture;
+  Timer? _searchDebounce;
 
   bool get _isLazyDatabase => widget.repository?.usesDatabase ?? false;
 
@@ -222,12 +224,27 @@ class _MarketCatalogueViewState extends State<MarketCatalogueView> {
   @override
   void didUpdateWidget(covariant MarketCatalogueView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_isLazyDatabase &&
-        (oldWidget.searchQuery != widget.searchQuery ||
-            oldWidget.repository != widget.repository)) {
+    if (!_isLazyDatabase) return;
+    if (oldWidget.repository != widget.repository) {
+      _searchDebounce?.cancel();
       _page = 0;
       _loadPage();
+    } else if (oldWidget.searchQuery != widget.searchQuery) {
+      _searchDebounce?.cancel();
+      _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+        if (!mounted) return;
+        setState(() {
+          _page = 0;
+          _loadPage();
+        });
+      });
     }
+  }
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    super.dispose();
   }
 
   void _loadPage() {

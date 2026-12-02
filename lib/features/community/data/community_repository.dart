@@ -1493,13 +1493,29 @@ class CommunityRepository extends ChangeNotifier {
         userCommentLikes.addAll(await _loadLocalCommentReactions(targetUserId));
       }
       if (fetchedIds.isNotEmpty) {
+        final int reactionPreviewLimit = (fetchedIds.length * 10).clamp(
+          50,
+          500,
+        );
         try {
-          final allReactions = await client
-              .from('community_comment_likes')
-              .select('comment_id, user_id, reaction')
-              .inFilter('comment_id', fetchedIds);
+          final List<List<dynamic>> likeResults =
+              await Future.wait<List<dynamic>>(<Future<List<dynamic>>>[
+                client
+                    .from('community_comment_likes')
+                    .select('comment_id, user_id, reaction')
+                    .inFilter('comment_id', fetchedIds)
+                    .limit(reactionPreviewLimit)
+                    .then<List<dynamic>>((v) => v as List<dynamic>),
+                if (targetUserId.isNotEmpty)
+                  client
+                      .from('community_comment_likes')
+                      .select('comment_id, reaction')
+                      .eq('user_id', targetUserId)
+                      .inFilter('comment_id', fetchedIds)
+                      .then<List<dynamic>>((v) => v as List<dynamic>),
+              ]);
           if (targetUserId.isNotEmpty) userCommentLikes.clear();
-          for (final r in allReactions as List) {
+          for (final r in likeResults[0]) {
             final cid = r['comment_id']?.toString();
             final uid = r['user_id']?.toString();
             final rx = r['reaction']?.toString().trim() ?? '👍';
@@ -1509,6 +1525,16 @@ class CommunityRepository extends ChangeNotifier {
             }
             if (targetUserId.isNotEmpty && uid == targetUserId) {
               userCommentLikes[cid] = rx.isNotEmpty ? rx : '👍';
+            }
+          }
+          if (likeResults.length > 1) {
+            for (final r in likeResults[1]) {
+              final cid = r['comment_id']?.toString();
+              final rx = r['reaction']?.toString().trim() ?? '👍';
+              if (cid == null || cid.isEmpty) continue;
+              final eff = rx.isNotEmpty ? rx : '👍';
+              userCommentLikes[cid] = eff;
+              (commentReactions[cid] ??= <String>{}).add(eff);
             }
           }
         } catch (_) {}
@@ -1992,17 +2018,50 @@ class CommunityRepository extends ChangeNotifier {
 
     if (pagePostIds.isNotEmpty) {
       try {
+        final int reactionPreviewLimit = (pagePostIds.length * 10).clamp(
+          50,
+          500,
+        );
         List likesRes = const [];
+        List ownLikesRes = const [];
         try {
-          likesRes = await client
-              .from('community_likes')
-              .select('post_id, user_id, reaction')
-              .inFilter('post_id', pagePostIds);
+          final List<List<dynamic>> likeResults =
+              await Future.wait<List<dynamic>>(<Future<List<dynamic>>>[
+                client
+                    .from('community_likes')
+                    .select('post_id, user_id, reaction')
+                    .inFilter('post_id', pagePostIds)
+                    .limit(reactionPreviewLimit)
+                    .then<List<dynamic>>((v) => v as List<dynamic>),
+                if (targetUserId.isNotEmpty)
+                  client
+                      .from('community_likes')
+                      .select('post_id, reaction')
+                      .eq('user_id', targetUserId)
+                      .inFilter('post_id', pagePostIds)
+                      .then<List<dynamic>>((v) => v as List<dynamic>),
+              ]);
+          likesRes = likeResults[0];
+          if (likeResults.length > 1) ownLikesRes = likeResults[1];
         } catch (_) {
-          likesRes = await client
-              .from('community_likes')
-              .select('post_id, user_id')
-              .inFilter('post_id', pagePostIds);
+          final List<List<dynamic>> likeResults =
+              await Future.wait<List<dynamic>>(<Future<List<dynamic>>>[
+                client
+                    .from('community_likes')
+                    .select('post_id, user_id')
+                    .inFilter('post_id', pagePostIds)
+                    .limit(reactionPreviewLimit)
+                    .then<List<dynamic>>((v) => v as List<dynamic>),
+                if (targetUserId.isNotEmpty)
+                  client
+                      .from('community_likes')
+                      .select('post_id')
+                      .eq('user_id', targetUserId)
+                      .inFilter('post_id', pagePostIds)
+                      .then<List<dynamic>>((v) => v as List<dynamic>),
+              ]);
+          likesRes = likeResults[0];
+          if (likeResults.length > 1) ownLikesRes = likeResults[1];
         }
         for (final item in likesRes) {
           final id = item['post_id']?.toString();
@@ -2016,6 +2075,15 @@ class CommunityRepository extends ChangeNotifier {
             likedPostIds.add(id);
             userPostReactions[id] = rx.isNotEmpty ? rx : '👍';
           }
+        }
+        for (final item in ownLikesRes) {
+          final id = item['post_id']?.toString();
+          final rx = item['reaction']?.toString().trim() ?? '👍';
+          if (id == null || id.isEmpty) continue;
+          final eff = rx.isNotEmpty ? rx : '👍';
+          likedPostIds.add(id);
+          userPostReactions[id] = eff;
+          (allPostReactions[id] ??= <String>{}).add(eff);
         }
       } catch (e) {
         debugPrint('[CommunityRepository] Error fetching scoped likes: $e');
@@ -2339,15 +2407,31 @@ class CommunityRepository extends ChangeNotifier {
         }
 
         if (commentIds.isNotEmpty) {
+          final int reactionPreviewLimit = (commentIds.length * 10).clamp(
+            50,
+            500,
+          );
           try {
-            final allReactions = await client
-                .from('community_comment_likes')
-                .select('comment_id, user_id, reaction')
-                .inFilter('comment_id', commentIds);
+            final List<List<dynamic>> likeResults =
+                await Future.wait<List<dynamic>>(<Future<List<dynamic>>>[
+                  client
+                      .from('community_comment_likes')
+                      .select('comment_id, user_id, reaction')
+                      .inFilter('comment_id', commentIds)
+                      .limit(reactionPreviewLimit)
+                      .then<List<dynamic>>((v) => v as List<dynamic>),
+                  if (targetUserId.isNotEmpty)
+                    client
+                        .from('community_comment_likes')
+                        .select('comment_id, reaction')
+                        .eq('user_id', targetUserId)
+                        .inFilter('comment_id', commentIds)
+                        .then<List<dynamic>>((v) => v as List<dynamic>),
+                ]);
             if (targetUserId.isNotEmpty) {
               userCommentLikes.clear();
             }
-            for (final r in allReactions as List) {
+            for (final r in likeResults[0]) {
               final cid = r['comment_id']?.toString();
               final uid = r['user_id']?.toString();
               final rx = r['reaction']?.toString().trim() ?? '👍';
@@ -2359,13 +2443,35 @@ class CommunityRepository extends ChangeNotifier {
                 userCommentLikes[cid] = rx.isNotEmpty ? rx : '👍';
               }
             }
+            if (likeResults.length > 1) {
+              for (final r in likeResults[1]) {
+                final cid = r['comment_id']?.toString();
+                final rx = r['reaction']?.toString().trim() ?? '👍';
+                if (cid == null || cid.isEmpty) continue;
+                final eff = rx.isNotEmpty ? rx : '👍';
+                userCommentLikes[cid] = eff;
+                (commentReactions[cid] ??= <String>{}).add(eff);
+              }
+            }
           } catch (_) {
             try {
-              final allReactions = await client
-                  .from('unified_comment_likes')
-                  .select('comment_id, user_id, reaction')
-                  .inFilter('comment_id', commentIds);
-              for (final r in allReactions as List) {
+              final List<List<dynamic>> likeResults =
+                  await Future.wait<List<dynamic>>(<Future<List<dynamic>>>[
+                    client
+                        .from('unified_comment_likes')
+                        .select('comment_id, user_id, reaction')
+                        .inFilter('comment_id', commentIds)
+                        .limit(reactionPreviewLimit)
+                        .then<List<dynamic>>((v) => v as List<dynamic>),
+                    if (targetUserId.isNotEmpty)
+                      client
+                          .from('unified_comment_likes')
+                          .select('comment_id, reaction')
+                          .eq('user_id', targetUserId)
+                          .inFilter('comment_id', commentIds)
+                          .then<List<dynamic>>((v) => v as List<dynamic>),
+                  ]);
+              for (final r in likeResults[0]) {
                 final cid = r['comment_id']?.toString();
                 final uid = r['user_id']?.toString();
                 final rx = r['reaction']?.toString().trim() ?? '👍';
@@ -2375,6 +2481,16 @@ class CommunityRepository extends ChangeNotifier {
                 }
                 if (targetUserId.isNotEmpty && uid == targetUserId) {
                   userCommentLikes[cid] = rx.isNotEmpty ? rx : '👍';
+                }
+              }
+              if (likeResults.length > 1) {
+                for (final r in likeResults[1]) {
+                  final cid = r['comment_id']?.toString();
+                  final rx = r['reaction']?.toString().trim() ?? '👍';
+                  if (cid == null || cid.isEmpty) continue;
+                  final eff = rx.isNotEmpty ? rx : '👍';
+                  userCommentLikes[cid] = eff;
+                  (commentReactions[cid] ??= <String>{}).add(eff);
                 }
               }
             } catch (_) {}
@@ -3145,6 +3261,7 @@ class CommunityRepository extends ChangeNotifier {
             period: '1M',
           );
           _leaderboardByPeriod.clear();
+          _leaderboardSyncedAt.clear();
           _leaderboardByPeriod['1M'] = _leaderboard;
         }
       } catch (e) {
@@ -3678,6 +3795,10 @@ class CommunityRepository extends ChangeNotifier {
       <MapEntry<CommunityAuthor, double>>[];
   final Map<String, List<MapEntry<CommunityAuthor, double>>>
   _leaderboardByPeriod = <String, List<MapEntry<CommunityAuthor, double>>>{};
+  final Map<String, DateTime> _leaderboardSyncedAt = <String, DateTime>{};
+  static const Duration _leaderboardCacheTtl = Duration(minutes: 5);
+  static const String _notificationSelectColumns =
+      'id, actor_id, type, category, title, body, data, read, read_at, created_at';
   final Set<String> _privateStatsAuthorIds = <String>{};
   List<CommunityNewsItem> _news = <CommunityNewsItem>[];
   List<CommunityTrendItem> _trending = <CommunityTrendItem>[];
@@ -3957,6 +4078,7 @@ class CommunityRepository extends ChangeNotifier {
 
   Future<List<MapEntry<CommunityAuthor, double>>> fetchLeaderboard({
     String period = '1M',
+    bool force = false,
   }) async {
     final norm = period.toUpperCase();
     if (!SupabaseConfig.isConfigured) {
@@ -3969,6 +4091,15 @@ class CommunityRepository extends ChangeNotifier {
     if (client == null) return leaderboardForPeriod(norm);
 
     final now = DateTime.now().toUtc();
+    final cachedLeaderboard = _leaderboardByPeriod[norm];
+    final syncedAt = _leaderboardSyncedAt[norm];
+    if (!force &&
+        cachedLeaderboard != null &&
+        cachedLeaderboard.isNotEmpty &&
+        syncedAt != null &&
+        now.difference(syncedAt) < _leaderboardCacheTtl) {
+      return cachedLeaderboard;
+    }
     final cutoff = _leaderboardCutoff(norm, now);
     final currentUid = currentAuthor.id;
 
@@ -4023,7 +4154,6 @@ class CommunityRepository extends ChangeNotifier {
           .whereType<Map<String, dynamic>>()
           .toList();
       final publicProfileMaps = <Map<String, dynamic>>[];
-      final publicIds = <String>[];
       for (final pmap in rawProfiles) {
         final pId = pmap['id']?.toString() ?? '';
         if (pId.isEmpty) continue;
@@ -4034,36 +4164,18 @@ class CommunityRepository extends ChangeNotifier {
         }
         _privateStatsAuthorIds.remove(pId);
         publicProfileMaps.add(pmap);
-        publicIds.add(pId);
       }
 
-      final followCounts = await _fetchAuthorFollowCounts(client, publicIds);
-      if (_disposed) return leaderboardForPeriod(norm);
-      if (followCounts.succeeded) {
-        for (final entry in followCounts.followers.entries) {
-          _authorFollowersCount[entry.key] = entry.key == currentUid
-              ? math.max(entry.value, _followerAuthorIds.length)
-              : entry.value;
-        }
-        for (final entry in followCounts.following.entries) {
-          _authorFollowingCount[entry.key] = entry.key == currentUid
-              ? math.max(entry.value, _followedAuthorIds.length)
-              : entry.value;
-        }
-      }
-
+      // Use trigger-maintained followers_count / following_count directly from
+      // profiles instead of paginating the entire community_follows graph.
       final authors = <CommunityAuthor>[
         for (final pmap in publicProfileMaps)
           _buildAuthorFromProfile(
             pmap,
             targetUserId: currentUid,
-            graphFollowersByAuthor: followCounts.succeeded
-                ? _authorFollowersCount
-                : const <String, int>{},
-            graphFollowingByAuthor: followCounts.succeeded
-                ? _authorFollowingCount
-                : const <String, int>{},
-            hasFullFollowCounts: followCounts.succeeded,
+            graphFollowersByAuthor: const <String, int>{},
+            graphFollowingByAuthor: const <String, int>{},
+            hasFullFollowCounts: false,
           ),
       ];
 
@@ -4098,11 +4210,9 @@ class CommunityRepository extends ChangeNotifier {
         recentPostCountByAuthor: recentPosts,
       );
       _leaderboardByPeriod[norm] = ranked;
+      _leaderboardSyncedAt[norm] = now;
       if (norm == '1M' || _leaderboard.isEmpty) {
         _leaderboard = ranked;
-      }
-      if (followCounts.succeeded) {
-        _applyAuthorCountsToCollections();
       }
       if (!_disposed) notifyListeners();
       return ranked;
@@ -4237,12 +4347,14 @@ class CommunityRepository extends ChangeNotifier {
   }
 
   void updateCurrentAuthor(CommunityAuthor author) {
-    final bool idChanged = _currentAuthorOverride?.id != author.id;
+    final String previousId = _currentAuthorOverride?.id ?? _resolveUserId();
+    final bool idChanged = previousId != author.id;
     final bool tierChanged =
         _currentAuthorOverride?.tier != author.tier ||
         _currentAuthorOverride?.subscriptionTier != author.subscriptionTier;
     if (idChanged ||
         tierChanged ||
+        _currentAuthorOverride == null ||
         _currentAuthorOverride?.handle != author.handle ||
         _currentAuthorOverride?.displayName != author.displayName) {
       _currentAuthorOverride = author;
@@ -4406,7 +4518,7 @@ class CommunityRepository extends ChangeNotifier {
         final likesRes = await client
             .from('community_likes')
             .select(
-              'post_id, created_at, community_posts(*, profiles!community_posts_author_id_fkey(id, handle, display_name, avatar_url))',
+              'post_id, created_at, community_posts(id, is_public, body, profiles!community_posts_author_id_fkey(id, handle))',
             )
             .eq('user_id', cleanUserId)
             .order('created_at', ascending: false)
@@ -4504,7 +4616,7 @@ class CommunityRepository extends ChangeNotifier {
         final repostsRes = await client
             .from('community_reposts')
             .select(
-              'post_id, created_at, community_posts(*, profiles!community_posts_author_id_fkey(id, handle, display_name, avatar_url))',
+              'post_id, created_at, community_posts(id, is_public, body, profiles!community_posts_author_id_fkey(id, handle))',
             )
             .eq('user_id', cleanUserId)
             .order('created_at', ascending: false)
@@ -6659,9 +6771,7 @@ class CommunityRepository extends ChangeNotifier {
       final client = SupabaseConfig.client!;
       final res = await client
           .from('community_posts')
-          .select(
-            '*, profiles!community_posts_author_id_fkey(id, handle, display_name, avatar_url, bio, role, experience_level, trading_style, verified, win_rate, followers_count, following_count, posts_count, subscription_tier), community_post_trade_setups(*), community_post_attachments(*), community_polls(*, community_poll_options(*))',
-          )
+          .select(_postSelectColumns)
           .eq('id', postId)
           .maybeSingle();
       if (res != null) {
@@ -7264,7 +7374,7 @@ class CommunityRepository extends ChangeNotifier {
       final client = SupabaseConfig.client!;
       final res = await client
           .from('notifications')
-          .select()
+          .select(_notificationSelectColumns)
           .eq('user_id', targetUserId)
           .gt('created_at', newestAt.toIso8601String())
           .order('created_at', ascending: false)
@@ -7409,7 +7519,7 @@ class CommunityRepository extends ChangeNotifier {
 
       final res = await client
           .from('notifications')
-          .select()
+          .select(_notificationSelectColumns)
           .eq('user_id', targetUserId)
           .order('created_at', ascending: false)
           .limit(50);
@@ -7435,6 +7545,7 @@ class CommunityRepository extends ChangeNotifier {
     try {
       final client = SupabaseConfig.client!;
       final targetUserId = _resolveUserId();
+      if (!_isUuid(targetUserId)) return;
 
       _notificationsChannel = client
           .channel('public:notifications:$targetUserId')
@@ -7605,10 +7716,14 @@ class CommunityRepository extends ChangeNotifier {
     required List<CommunityPost> posts,
     List<CommunityAuthor>? suggestedTraders,
     DateTime? watermark,
+    bool? hasMorePosts,
   }) {
     _forYouPosts = List<CommunityPost>.from(posts);
     if (suggestedTraders != null) {
       _suggestedTraders = List<CommunityAuthor>.from(suggestedTraders);
+    }
+    if (hasMorePosts != null) {
+      _hasMorePosts = hasMorePosts;
     }
     _feedWatermarkCreatedAt =
         watermark ?? _computeNewestPostCreatedAt(_forYouPosts);
@@ -7879,7 +7994,8 @@ class CommunityRepository extends ChangeNotifier {
           .from('community_live_room_participants')
           .select('*, profiles:user_id(id, handle, display_name, avatar_url)')
           .eq('room_id', roomId)
-          .order('joined_at', ascending: true);
+          .order('joined_at', ascending: true)
+          .limit(100);
 
       return (res as List)
           .map((e) => LiveRoomParticipant.fromMap(e as Map<String, dynamic>))
@@ -7939,10 +8055,13 @@ class CommunityRepository extends ChangeNotifier {
           .from('community_live_room_messages')
           .select('*, profiles:sender_id(id, handle, display_name, avatar_url)')
           .eq('room_id', roomId)
-          .order('created_at', ascending: true);
+          .order('created_at', ascending: false)
+          .limit(150);
 
       return (res as List)
           .map((e) => LiveRoomMessage.fromMap(e as Map<String, dynamic>))
+          .toList()
+          .reversed
           .toList();
     } catch (e) {
       debugPrint('[CommunityRepository] fetchRoomMessages error: $e');
@@ -7996,29 +8115,40 @@ class CommunityRepository extends ChangeNotifier {
       final client = SupabaseConfig.client!;
       final userId = _resolveUserId();
 
-      final Set<String> upvotedQuestionIds = <String>{};
-      try {
-        final upvotesRes = await client
-            .from('community_live_room_question_upvotes')
-            .select('question_id')
-            .eq('user_id', userId);
-        for (final item in upvotesRes as List) {
-          final qId = item['question_id']?.toString();
-          if (qId != null) upvotedQuestionIds.add(qId);
-        }
-      } catch (e) {
-        debugPrint('[CommunityRepository] fetch question upvotes error: $e');
-      }
-
       final res = await client
           .from('community_live_room_questions')
           .select('*, profiles:author_id(id, handle, display_name, avatar_url)')
           .eq('room_id', roomId)
           .order('upvotes_count', ascending: false)
-          .order('created_at', ascending: false);
+          .order('created_at', ascending: false)
+          .limit(100);
 
-      return (res as List).map((e) {
-        final map = e as Map<String, dynamic>;
+      final questionRows = (res as List)
+          .whereType<Map<String, dynamic>>()
+          .toList(growable: false);
+      final questionIds = questionRows
+          .map((m) => m['id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toList(growable: false);
+
+      final Set<String> upvotedQuestionIds = <String>{};
+      if (questionIds.isNotEmpty && _isUuid(userId)) {
+        try {
+          final upvotesRes = await client
+              .from('community_live_room_question_upvotes')
+              .select('question_id')
+              .eq('user_id', userId)
+              .inFilter('question_id', questionIds);
+          for (final item in upvotesRes as List) {
+            final qId = item['question_id']?.toString();
+            if (qId != null) upvotedQuestionIds.add(qId);
+          }
+        } catch (e) {
+          debugPrint('[CommunityRepository] fetch question upvotes error: $e');
+        }
+      }
+
+      return questionRows.map((map) {
         final qId = map['id']?.toString() ?? '';
         return LiveRoomQuestion.fromMap(
           map,

@@ -13,14 +13,16 @@ import 'copilot_api.dart';
 import 'supabase_copilot_api.dart';
 
 class CopilotController extends ChangeNotifier {
-  static const Duration _basePollInterval = Duration(seconds: 60);
+  static const Duration _basePollInterval = Duration(minutes: 3);
   static const int _maxPollFailures = 3;
 
   CopilotController({
     CopilotApi? api,
     CopilotWorkspace? initialState,
     bool autoLoad = true,
+    bool eagerLoad = true,
   }) : _autoLoad = autoLoad,
+       _eagerLoad = eagerLoad,
        api = api ?? createCopilotApi(),
        workspace =
            initialState ?? CopilotWorkspace.fromJson(initialWorkspace()) {
@@ -35,10 +37,14 @@ class CopilotController extends ChangeNotifier {
     AppSession.instance.aiQueriesLimit.addListener(_onUsageChanged);
     if (autoLoad) {
       AppVisibility.instance.addListener(_onVisibilityChanged);
-      unawaited(reload());
+      if (eagerLoad) {
+        unawaited(reload());
+      }
     }
   }
   final bool _autoLoad;
+  final bool _eagerLoad;
+  int _activeViewCount = 0;
   final CopilotApi api;
   CopilotWorkspace workspace;
   bool loading = false;
@@ -118,8 +124,35 @@ class CopilotController extends ChangeNotifier {
   bool get hasPendingReview =>
       activeThread?.approvals.any((a) => a['status'] == 'pending') ?? false;
 
+  void attachView() {
+    if (_disposed) return;
+    _activeViewCount++;
+    if (_activeViewCount == 1 && _autoLoad) {
+      if (!connected && !loading) {
+        unawaited(reload(quiet: false));
+      } else {
+        _schedulePoll();
+      }
+    }
+  }
+
+  void detachView() {
+    if (_activeViewCount > 0) _activeViewCount--;
+    if (_activeViewCount == 0 && !_eagerLoad) {
+      _poll?.cancel();
+      _poll = null;
+    }
+  }
+
+  bool get _shouldPoll => _autoLoad && (_eagerLoad || _activeViewCount > 0);
+
   void _onEncryptionUnlocked() {
-    if (_disposed || !SupabaseConfig.isConfigured) return;
+    if (_disposed ||
+        !_shouldPoll ||
+        !SupabaseConfig.isConfigured ||
+        !PrivateMessageService.instance.isLocallyUnlockedFast) {
+      return;
+    }
     if (!connected || (error != null && !generating)) {
       _pollFailures = 0;
       unawaited(reload(quiet: false));
@@ -149,7 +182,11 @@ class CopilotController extends ChangeNotifier {
     AppSession.instance.aiQueriesUsed.value = 0;
     AppSession.instance.aiQueriesLimit.value = null;
     error = null;
-    unawaited(reload());
+    if (_shouldPoll) {
+      unawaited(reload());
+    } else {
+      _notify();
+    }
   }
 
   void _notify() {
@@ -168,7 +205,7 @@ class CopilotController extends ChangeNotifier {
   }
 
   void _onVisibilityChanged(bool isVisible) {
-    if (_disposed || !_autoLoad) return;
+    if (_disposed || !_shouldPoll) return;
     if (!isVisible) {
       _poll?.cancel();
       _poll = null;
@@ -185,15 +222,15 @@ class CopilotController extends ChangeNotifier {
   void _schedulePoll() {
     _poll?.cancel();
     _poll = null;
-    if (_disposed || !_autoLoad || !AppVisibility.instance.isVisible) return;
+    if (_disposed || !_shouldPoll || !AppVisibility.instance.isVisible) return;
     if (!connected || _pollFailures >= _maxPollFailures) return;
     final multiplier = _pollFailures == 0 ? 1 : (1 << _pollFailures);
     final delaySeconds = (_basePollInterval.inSeconds * multiplier).clamp(
-      60,
-      300,
+      180,
+      600,
     );
     _poll = Timer(Duration(seconds: delaySeconds), () {
-      if (_disposed || !AppVisibility.instance.isVisible) return;
+      if (_disposed || !_shouldPoll || !AppVisibility.instance.isVisible) return;
       if (!loading && !generating && connected) {
         unawaited(reload(quiet: true));
       } else {
@@ -210,8 +247,15 @@ class CopilotController extends ChangeNotifier {
       _notify();
     }
     try {
-      final state = await api.getWorkspace();
+      final Json? state = quiet
+          ? await api.getWorkspaceIfChanged()
+          : await api.getWorkspace();
       if (_disposed || epoch != _epoch || sequence != _loadSequence) return;
+      if (state == null) {
+        // Revision unchanged during quiet poll — skip decryption and quota RPC.
+        _pollFailures = 0;
+        return;
+      }
       workspace = CopilotWorkspace.fromJson(state);
       connected = true;
       _pollFailures = 0;

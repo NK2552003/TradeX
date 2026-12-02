@@ -31,7 +31,8 @@ class AccountAccessGate extends StatefulWidget {
 }
 
 class _AccountAccessGateState extends State<AccountAccessGate> {
-  static const Duration _basePollInterval = Duration(seconds: 60);
+  static const Duration _basePollInterval = Duration(minutes: 5);
+  static const Duration _resumeCooldown = Duration(seconds: 60);
   static const int _maxPollFailures = 4;
 
   AccountAccess? _access;
@@ -40,6 +41,7 @@ class _AccountAccessGateState extends State<AccountAccessGate> {
   bool _loading = false;
   int _generation = 0;
   int _consecutiveFailures = 0;
+  DateTime? _lastRefreshAt;
 
   @override
   void initState() {
@@ -71,6 +73,13 @@ class _AccountAccessGateState extends State<AccountAccessGate> {
       _timer = null;
     } else {
       _consecutiveFailures = 0;
+      final last = _lastRefreshAt;
+      if (_access?.isActive == true &&
+          last != null &&
+          DateTime.now().difference(last) < _resumeCooldown) {
+        _scheduleNextPoll();
+        return;
+      }
       _refresh();
     }
   }
@@ -101,6 +110,7 @@ class _AccountAccessGateState extends State<AccountAccessGate> {
       );
       if (!mounted || generation != _generation) return;
       _consecutiveFailures = 0;
+      _lastRefreshAt = DateTime.now();
       widget.onAccess(access);
       setState(() {
         _access = access;
@@ -299,7 +309,12 @@ class _AccountAccessGateState extends State<AccountAccessGate> {
                   leadingIcon: Icons.refresh_rounded,
                   variant: UiVariant.solid,
                   intent: UiIntent.primary,
-                  onPressed: _loading ? null : _refresh,
+                  onPressed: _loading
+                      ? null
+                      : () {
+                          widget.repository.invalidateCache();
+                          _refresh();
+                        },
                 ),
               ),
               if (widget.onLogout != null) ...<Widget>[
@@ -378,7 +393,12 @@ class _AccountAccessGateState extends State<AccountAccessGate> {
                   leadingIcon: Icons.refresh_rounded,
                   variant: UiVariant.solid,
                   intent: UiIntent.primary,
-                  onPressed: _loading ? null : _refresh,
+                  onPressed: _loading
+                      ? null
+                      : () {
+                          widget.repository.invalidateCache();
+                          _refresh();
+                        },
                 ),
               ),
               if (widget.onLogout != null) ...<Widget>[

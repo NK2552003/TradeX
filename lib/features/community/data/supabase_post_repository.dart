@@ -33,6 +33,7 @@ class SupabasePostRepositoryImpl implements SupabasePostRepository {
   factory SupabasePostRepositoryImpl() => instance;
 
   final DemoDataSource _demo = DemoDataSource.instance;
+  final Set<String> _viewedPostIds = <String>{};
 
   static final RegExp _uuidRegex = RegExp(
     r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
@@ -90,10 +91,13 @@ class SupabasePostRepositoryImpl implements SupabasePostRepository {
         final res = await client
             .from('community_posts')
             .select(
-              '*, profiles!community_posts_author_id_fkey(handle, display_name, avatar_url), community_post_attachments(*)',
+              'id, author_id, body, created_at, tickers, likes_count, comments_count, moderation_status, '
+              'profiles!community_posts_author_id_fkey(handle, display_name, avatar_url), '
+              'community_post_attachments(kind, url, ref_id)',
             )
             .or('is_public.eq.true,author_id.eq.$currentUserId')
-            .order('created_at', ascending: false);
+            .order('created_at', ascending: false)
+            .limit(50);
 
         final filtered = (res as List).where((row) {
           final authorId = row['author_id']?.toString();
@@ -361,10 +365,12 @@ class SupabasePostRepositoryImpl implements SupabasePostRepository {
         final res = await client
             .from('community_comments')
             .select(
-              '*, profiles!community_comments_author_id_fkey(handle, display_name, avatar_url)',
+              'id, author_id, body, created_at, likes_count, '
+              'profiles!community_comments_author_id_fkey(handle, display_name, avatar_url)',
             )
             .eq('post_id', postId)
-            .order('created_at', ascending: true);
+            .order('created_at', ascending: true)
+            .limit(200);
 
         final filtered = (res as List)
             .where((row) => !blockedIds.contains(row['author_id']?.toString()))
@@ -435,11 +441,14 @@ class SupabasePostRepositoryImpl implements SupabasePostRepository {
 
   @override
   Future<void> incrementView(String postId) async {
-    if (SupabaseConfig.isConfigured && _isUuid(postId)) {
+    if (SupabaseConfig.isConfigured &&
+        _isUuid(postId) &&
+        _viewedPostIds.add(postId)) {
       try {
         final client = SupabaseConfig.client!;
         await client.rpc('increment_post_views', params: {'p_post_id': postId});
       } catch (e) {
+        _viewedPostIds.remove(postId);
         debugPrint('[SupabasePostRepository] incrementView error: $e');
       }
     }

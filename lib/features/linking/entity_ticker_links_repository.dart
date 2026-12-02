@@ -124,8 +124,10 @@ class EntityTickerLinksRepository {
   final StreamController<List<EntityTickerLink>> _streamController =
       StreamController<List<EntityTickerLink>>.broadcast();
 
-  /// Records ticker links for an entity directly into the repository and
-  /// synchronizes to the backend `entity_ticker_links` table if connected.
+  /// Records ticker links for an entity directly into the repository and, when
+  /// [syncRemote] is true, synchronizes to the backend `entity_ticker_links`
+  /// table. Read-only hydration paths should pass `syncRemote: false` so local
+  /// graph indexing never triggers write storms against Postgres.
   Future<List<EntityTickerLink>> recordLinks({
     required String entityType,
     required String entityId,
@@ -134,6 +136,7 @@ class EntityTickerLinksRepository {
     String contextSource = 'inline',
     double? priceAtLink,
     Map<String, dynamic> metadata = const <String, dynamic>{},
+    bool syncRemote = true,
   }) async {
     final String uid =
         userId ?? SupabaseConfig.client?.auth.currentUser?.id ?? '';
@@ -145,7 +148,11 @@ class EntityTickerLinksRepository {
         .toSet();
 
     if (cleanedTickers.isEmpty) {
-      await removeLinks(entityType: entityType, entityId: entityId);
+      await removeLinks(
+        entityType: entityType,
+        entityId: entityId,
+        syncRemote: syncRemote,
+      );
       return const <EntityTickerLink>[];
     }
 
@@ -203,9 +210,9 @@ class EntityTickerLinksRepository {
 
     _notify();
 
-    // Async push to backend Supabase table if online
+    // Async push to backend Supabase table only on explicit mutations
     final client = SupabaseConfig.client;
-    if (client != null && _uuidRegex.hasMatch(uid)) {
+    if (syncRemote && client != null && _uuidRegex.hasMatch(uid)) {
       try {
         final List<Map<String, dynamic>> payload = updatedLinks
             .map((l) {
@@ -236,6 +243,7 @@ class EntityTickerLinksRepository {
     required String entityType,
     required String entityId,
     String? ticker,
+    bool syncRemote = true,
   }) async {
     final String? sym = ticker?.replaceAll(r'$', '').trim().toUpperCase();
     _links.removeWhere(
@@ -247,7 +255,7 @@ class EntityTickerLinksRepository {
     _notify();
 
     final client = SupabaseConfig.client;
-    if (client != null) {
+    if (syncRemote && client != null) {
       try {
         var query = client
             .from('entity_ticker_links')

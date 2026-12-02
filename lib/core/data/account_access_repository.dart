@@ -56,28 +56,84 @@ class AccountAccessRepository {
   AccountAccessRepository({this._client});
   final SupabaseClient? _client;
 
+  static const Duration _accessCacheTtl = Duration(seconds: 30);
+  static const Duration _activityThrottle = Duration(minutes: 5);
+
+  AccountAccess? _cachedAccess;
+  String? _cachedActor;
+  DateTime? _cachedAt;
+  Future<AccountAccess>? _inFlightLoad;
+  String? _lastRecordedActor;
+  String? _lastRecordedDestination;
+  DateTime? _lastRecordedAt;
+
   SupabaseClient get _connection =>
       _client ??
       SupabaseConfig.client ??
       (throw StateError('Sign in to continue.'));
 
+  void invalidateCache() {
+    _cachedAccess = null;
+    _cachedActor = null;
+    _cachedAt = null;
+  }
+
   Future<AccountAccess> load() async {
     final client = _connection;
     final actor = client.auth.currentUser?.id;
     if (actor == null) throw StateError('Sign in to continue.');
-    final raw = await client.rpc('get_my_admin_access');
-    if (raw is! Map) {
-      throw const FormatException('Invalid account access response.');
+
+    final now = DateTime.now();
+    if (_cachedAccess != null &&
+        _cachedActor == actor &&
+        _cachedAt != null &&
+        now.difference(_cachedAt!) < _accessCacheTtl) {
+      return _cachedAccess!;
     }
-    final access = AccountAccess.fromJson(Map<String, dynamic>.from(raw));
-    if (access.userId != actor || client.auth.currentUser?.id != actor) {
-      throw StateError('Your account changed. Please sign in again.');
+    if (_inFlightLoad != null && _cachedActor == actor) {
+      return _inFlightLoad!;
     }
-    return access;
+
+    _cachedActor = actor;
+    final future = () async {
+      final raw = await client.rpc('get_my_admin_access');
+      if (raw is! Map) {
+        throw const FormatException('Invalid account access response.');
+      }
+      final access = AccountAccess.fromJson(Map<String, dynamic>.from(raw));
+      if (access.userId != actor || client.auth.currentUser?.id != actor) {
+        throw StateError('Your account changed. Please sign in again.');
+      }
+      _cachedAccess = access;
+      _cachedActor = actor;
+      _cachedAt = DateTime.now();
+      return access;
+    }();
+    _inFlightLoad = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightLoad, future)) {
+        _inFlightLoad = null;
+      }
+    }
   }
 
   Future<void> recordDestination(String destination) async {
-    await _connection.rpc(
+    final client = _connection;
+    final actor = client.auth.currentUser?.id;
+    final now = DateTime.now();
+    if (actor != null &&
+        _lastRecordedActor == actor &&
+        _lastRecordedDestination == destination &&
+        _lastRecordedAt != null &&
+        now.difference(_lastRecordedAt!) < _activityThrottle) {
+      return;
+    }
+    _lastRecordedActor = actor;
+    _lastRecordedDestination = destination;
+    _lastRecordedAt = now;
+    await client.rpc(
       'record_account_activity',
       params: {'p_destination': destination},
     );

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 // ignore: unnecessary_import
@@ -28,18 +29,34 @@ class _MarketCoverageViewState extends State<MarketCoverageView> {
   late Future<dynamic> _future = _loadDirectory();
   String _status = 'all';
   int _page = 0;
+  Timer? _searchDebounce;
 
   bool get _isLazyDatabase => widget.repository.usesDatabase;
 
   @override
   void didUpdateWidget(covariant MarketCoverageView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_isLazyDatabase &&
-        (oldWidget.searchQuery != widget.searchQuery ||
-            oldWidget.repository != widget.repository)) {
+    if (!_isLazyDatabase) return;
+    if (oldWidget.repository != widget.repository) {
+      _searchDebounce?.cancel();
       _page = 0;
       _future = _loadDirectory();
+    } else if (oldWidget.searchQuery != widget.searchQuery) {
+      _searchDebounce?.cancel();
+      _searchDebounce = Timer(const Duration(milliseconds: 300), () {
+        if (!mounted) return;
+        setState(() {
+          _page = 0;
+          _future = _loadDirectory();
+        });
+      });
     }
+  }
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    super.dispose();
   }
 
   Future<dynamic> _loadDirectory() async {

@@ -425,7 +425,7 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
     );
     final double bottomInset =
         MediaQuery.paddingOf(context).bottom +
-        context.sp(isMobile ? theme.spacing.sm : theme.spacing.md);
+        context.sp(isMobile ? theme.spacing.md : theme.spacing.lg);
     final bool shrinkToContent = authors.length <= 6;
 
     return LayoutBuilder(
@@ -436,7 +436,7 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
             : double.infinity;
         final Widget list = ListView.separated(
           shrinkWrap: shrinkToContent,
-          padding: EdgeInsets.zero,
+          padding: EdgeInsets.only(bottom: bottomInset),
           physics: const AlwaysScrollableScrollPhysics(),
           itemCount: authors.length,
           separatorBuilder: (_, _) => const UiDivider(spacing: 0),

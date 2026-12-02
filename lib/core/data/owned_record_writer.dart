@@ -14,6 +14,7 @@ class OwnedRecordWriter {
     String id,
     Map<String, dynamic> values, {
     String ownerColumn = 'user_id',
+    String columns = 'id',
   }) async {
     if (actorId.isEmpty) throw StateError('Sign in to change this record.');
     return client
@@ -21,7 +22,7 @@ class OwnedRecordWriter {
         .update(values)
         .eq('id', id)
         .eq(ownerColumn, actorId)
-        .select()
+        .select(columns)
         .single();
   }
 
