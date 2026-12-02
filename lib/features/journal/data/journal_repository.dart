@@ -1,4 +1,5 @@
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/record_access.dart';
 import 'package:alphajournal/core/utils/attachment_compression_service.dart';
 import 'package:alphajournal/core/data/owned_record_writer.dart';
@@ -105,10 +106,17 @@ class JournalRepositoryImpl implements JournalRepository {
   final List<AppTrade> _entries = <AppTrade>[];
   final StreamController<List<AppTrade>> _changes =
       StreamController<List<AppTrade>>.broadcast();
+  static const String _cacheNamespace = 'journal_entries_v2';
+  static const Duration _freshTtl = Duration(minutes: 5);
+  static const Duration _maxStaleAge = Duration(days: 14);
+
   bool _initialized = false;
   String? _cacheActor;
+  DateTime? _lastSyncedAt;
+  DateTime? _watermarkUpdatedAt;
   bool _subscribedToRealtime = false;
   RealtimeChannel? _realtimeChannel;
+  bool _persistScheduled = false;
 
   /// Active Supabase Realtime channel, if subscribed.
   RealtimeChannel? get realtimeChannel => _realtimeChannel;
@@ -137,6 +145,8 @@ class JournalRepositoryImpl implements JournalRepository {
       _entries.clear();
       _favoriteIds.clear();
       _initialized = false;
+      _lastSyncedAt = null;
+      _watermarkUpdatedAt = null;
       _cacheActor = actor;
     }
     if (_initialized) return;
@@ -149,12 +159,25 @@ class JournalRepositoryImpl implements JournalRepository {
       );
     }
 
-    await _loadLocalCache(preferences, actor);
+    final bool hydrated = await _loadLocalCache(preferences, actor);
+    if (hydrated) {
+      _publish();
+    }
 
     if (SupabaseConfig.isConfigured) {
       _initRealtime();
-      await _fetchFromSupabase();
-    } else {
+      final bool isFresh =
+          hydrated &&
+          _lastSyncedAt != null &&
+          DateTime.now().toUtc().difference(_lastSyncedAt!) <= _freshTtl;
+      if (!isFresh) {
+        if (hydrated && _entries.isNotEmpty && _watermarkUpdatedAt != null) {
+          await _syncDeltaFromSupabase();
+        } else {
+          await _fetchFromSupabase();
+        }
+      }
+    } else if (!hydrated) {
       _publish();
     }
   }
@@ -163,13 +186,81 @@ class JournalRepositoryImpl implements JournalRepository {
       ? 'journal_entries_cache:guest'
       : 'journal_entries_cache:$actor';
 
-  Future<void> _loadLocalCache(
+  Map<String, dynamic> _encodeTradeForCache(AppTrade t) => <String, dynamic>{
+    'id': t.id,
+    'user_id': t.userId,
+    'title': t.title,
+    'ticker': t.ticker,
+    'side': t.side == AppSide.short ? 'short' : 'long',
+    'outcome': t.outcome.name,
+    'entry_price': t.entry,
+    if (t.exit != null) 'exit_price': t.exit,
+    'opened_at': t.openedAt.toUtc().toIso8601String(),
+    if (t.closedAt != null) 'closed_at': t.closedAt!.toUtc().toIso8601String(),
+    if (t.updatedAt != null)
+      'updated_at': t.updatedAt!.toUtc().toIso8601String(),
+    if (t.stopLoss != null) 'stop_loss': t.stopLoss,
+    if (t.target != null) 'target': t.target,
+    'size': t.size,
+    'pnl': t.pnl,
+    'pnl_percent': t.pnlPercent,
+    if (t.rMultiple != null) 'r_multiple': t.rMultiple,
+    if (t.strategyId != null) 'strategy_id': t.strategyId,
+    if (t.strategy != null) 'strategy_name': t.strategy,
+    'tags': t.tags,
+    'content': t.content,
+    if (t.notes != null) 'notes': t.notes,
+    if (t.screenshotUrl != null) 'screenshots': <String>[t.screenshotUrl!],
+    'linked_note_ids': t.linkedNoteIds,
+    if (t.psychologyScore != null) 'psychology_score': t.psychologyScore,
+    'is_public': t.isPublic,
+    'word_count': t.wordCount,
+    'checklist_done': t.checklistDone,
+    'checklist_total': t.checklistTotal,
+    'has_images': t.hasImages,
+    'has_code': t.hasCode,
+  };
+
+  DateTime? _computeWatermark() {
+    DateTime? newest;
+    for (final t in _entries) {
+      final ts = (t.updatedAt ?? t.openedAt).toUtc();
+      if (newest == null || ts.isAfter(newest)) newest = ts;
+    }
+    return newest;
+  }
+
+  Future<bool> _loadLocalCache(
     SharedPreferences preferences,
     String actor,
   ) async {
     try {
+      final envelope = await StaleCacheStore.read<List<Map<String, dynamic>>>(
+        _cacheNamespace,
+        actor: actor,
+        decode: (raw) => raw is List
+            ? raw
+                  .whereType<Map>()
+                  .map((m) => Map<String, dynamic>.from(m))
+                  .toList()
+            : const <Map<String, dynamic>>[],
+        maxAge: _maxStaleAge,
+      );
+      if (envelope != null && envelope.data.isNotEmpty) {
+        for (final row in envelope.data) {
+          final trade = _mapRowToTrade(row).withDerivedCounts();
+          if (trade.id.isNotEmpty && !_entries.any((e) => e.id == trade.id)) {
+            _entries.add(trade);
+          }
+        }
+        _lastSyncedAt = envelope.cachedAt;
+        _watermarkUpdatedAt = envelope.watermark ?? _computeWatermark();
+        return _entries.isNotEmpty;
+      }
+
+      // Compatibility fallback for older delimited cache entries.
       final raw = preferences.getStringList(_localCacheKey(actor));
-      if (raw == null || raw.isEmpty) return;
+      if (raw == null || raw.isEmpty) return false;
       for (final item in raw) {
         final parts = item.split('||');
         if (parts.length < 11) continue;
@@ -195,36 +286,84 @@ class JournalRepositoryImpl implements JournalRepository {
         ).withDerivedCounts();
         _entries.add(trade);
       }
-    } catch (_) {}
+      return _entries.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _scheduleSaveLocalCache() {
+    if (_persistScheduled) return;
+    _persistScheduled = true;
+    scheduleMicrotask(() {
+      _persistScheduled = false;
+      unawaited(_saveLocalCache());
+    });
   }
 
   Future<void> _saveLocalCache() async {
     try {
-      final preferences = await SharedPreferences.getInstance();
       final actor = _resolveUserId();
-      final serialized = _entries.take(100).map((t) {
-        final safeTitle = t.title.replaceAll('||', ' ');
-        final safeNotes = (t.notes ?? '').replaceAll('||', ' ');
-        final safeTags = t.tags.join(',');
-        return <String>[
-          t.id,
-          t.userId,
-          t.ticker,
-          t.side == AppSide.short ? 'short' : 'long',
-          t.entry.toString(),
-          t.exit?.toString() ?? '',
-          t.stopLoss?.toString() ?? '',
-          t.target?.toString() ?? '',
-          t.size.toString(),
-          t.pnl.toString(),
-          t.openedAt.toIso8601String(),
-          safeTitle,
-          safeNotes,
-          safeTags,
-        ].join('||');
-      }).toList();
-      await preferences.setStringList(_localCacheKey(actor), serialized);
+      final rows = _entries
+          .take(120)
+          .map(_encodeTradeForCache)
+          .toList(growable: false);
+      _watermarkUpdatedAt = _computeWatermark();
+      await StaleCacheStore.write(
+        _cacheNamespace,
+        actor: actor,
+        data: rows,
+        watermark: _watermarkUpdatedAt,
+      );
     } catch (_) {}
+  }
+
+  Future<void> _syncDeltaFromSupabase() async {
+    if (!SupabaseConfig.isConfigured) return;
+    final watermark = _watermarkUpdatedAt ?? _computeWatermark();
+    if (watermark == null || _entries.isEmpty) {
+      await _fetchFromSupabase();
+      return;
+    }
+    try {
+      final client = SupabaseConfig.client!;
+      final targetUserId = _resolveUserId();
+      if (targetUserId.isEmpty) return;
+
+      final sinceIso = watermark
+          .subtract(const Duration(seconds: 5))
+          .toUtc()
+          .toIso8601String();
+      final res = await client
+          .from('journal_entries')
+          .select(_selectColumns)
+          .eq('user_id', targetUserId)
+          .gt('updated_at', sinceIso)
+          .order('updated_at', ascending: false)
+          .limit(100);
+
+      final delta = (res as List)
+          .map((row) => _mapRowToTrade(row as Map<String, dynamic>))
+          .toList();
+      _lastSyncedAt = DateTime.now().toUtc();
+      if (delta.isNotEmpty) {
+        for (final t in delta) {
+          final at = _entries.indexWhere((e) => e.id == t.id);
+          if (at != -1) {
+            _entries[at] = t;
+          } else {
+            _entries.insert(0, t);
+          }
+          _recordTickerLinks(t);
+        }
+        unawaited(_saveLocalCache());
+        _publish();
+      } else {
+        unawaited(_saveLocalCache());
+      }
+    } catch (e) {
+      debugPrint('[JournalRepository] _syncDeltaFromSupabase error: $e');
+    }
   }
 
   static const String _selectColumns =
@@ -269,6 +408,7 @@ class JournalRepositoryImpl implements JournalRepository {
 
   /// Releases the Realtime channel subscription when disposing this repository.
   void dispose() {
+    _persistScheduled = false;
     if (_realtimeChannel != null && SupabaseConfig.isConfigured) {
       try {
         SupabaseConfig.client?.removeChannel(_realtimeChannel!);
@@ -366,6 +506,7 @@ class JournalRepositoryImpl implements JournalRepository {
         ..clear()
         ..addAll(list)
         ..addAll(localUnsynced);
+      _lastSyncedAt = DateTime.now().toUtc();
       _syncAllTickerLinks();
       unawaited(_saveLocalCache());
       _publish();
@@ -573,6 +714,9 @@ class JournalRepositoryImpl implements JournalRepository {
 
   void _publish() {
     if (!_changes.isClosed) _changes.add(_snapshot());
+    if (_entries.isNotEmpty) {
+      _scheduleSaveLocalCache();
+    }
   }
 
   @override
@@ -604,7 +748,16 @@ class JournalRepositoryImpl implements JournalRepository {
   Future<List<AppTrade>> fetchAll() async {
     await _init();
     if (SupabaseConfig.isConfigured) {
-      await _fetchFromSupabase();
+      final bool isFresh =
+          _lastSyncedAt != null &&
+          DateTime.now().toUtc().difference(_lastSyncedAt!) <= _freshTtl;
+      if (!isFresh) {
+        if (_entries.isNotEmpty && _watermarkUpdatedAt != null) {
+          await _syncDeltaFromSupabase();
+        } else {
+          await _fetchFromSupabase();
+        }
+      }
     }
     return _snapshot();
   }

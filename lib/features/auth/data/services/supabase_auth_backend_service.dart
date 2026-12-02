@@ -1,4 +1,8 @@
+import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/notifications/push_service.dart';
+import 'package:alphajournal/features/market_data/data/asset_market_repository.dart';
+import 'package:alphajournal/core/privacy/legal_consent_record.dart';
+import 'package:alphajournal/core/privacy/legal_consent_repository.dart';
 import 'package:alphajournal/features/affiliate_program/data/affiliate_attribution.dart';
 import 'package:alphajournal/core/config/customer_data_policy.dart';
 import 'package:flutter/foundation.dart';
@@ -120,6 +124,11 @@ class SupabaseAuthBackendService implements AuthRepository {
     required String handle,
     required String email,
     required String password,
+    bool acceptedTerms = false,
+    bool acceptedPrivacyPolicy = false,
+    String? termsVersion,
+    String? privacyPolicyVersion,
+    DateTime? dateOfBirth,
     String? referralCode,
     String? adminKey,
   }) async {
@@ -153,6 +162,32 @@ class SupabaseAuthBackendService implements AuthRepository {
       );
     }
 
+    // DPDP Act, 2023 Section 6: explicit affirmative consent is mandatory.
+    if (!acceptedTerms || !acceptedPrivacyPolicy) {
+      return AuthResult.failure(
+        'You must accept both the Terms of Service and Privacy Policy (DPDP Act, 2023 Notice) before creating an account.',
+        errorCode: 'legal_consent_required',
+      );
+    }
+
+    // DPDP Act, 2023 Section 9 & Indian Contract Act, 1872 Section 11: 18+ only
+    if (dateOfBirth != null && !LegalConsentConstants.isAdult(dateOfBirth)) {
+      return AuthResult.failure(
+        'AlphaJournal is restricted to adults aged 18 or older under the DPDP Act, 2023 and Indian Contract Act, 1872.',
+        errorCode: 'age_requirement_not_met',
+      );
+    }
+
+    final resolvedTermsVersion =
+        (termsVersion?.trim().isNotEmpty ?? false)
+        ? termsVersion!.trim()
+        : LegalConsentConstants.termsVersion;
+    final resolvedPrivacyVersion =
+        (privacyPolicyVersion?.trim().isNotEmpty ?? false)
+        ? privacyPolicyVersion!.trim()
+        : LegalConsentConstants.privacyVersion;
+    final consentTimestamp = DateTime.now().toUtc();
+
     // 3. Enforce 100-user registration capacity limit
     if (!await isSignupOpen()) {
       return AuthResult.failure(
@@ -176,6 +211,11 @@ class SupabaseAuthBackendService implements AuthRepository {
         handle: cleanHandle,
         email: cleanEmail,
         password: password,
+        acceptedTerms: acceptedTerms,
+        acceptedPrivacyPolicy: acceptedPrivacyPolicy,
+        termsVersion: resolvedTermsVersion,
+        privacyPolicyVersion: resolvedPrivacyVersion,
+        dateOfBirth: dateOfBirth,
         referralCode: referralCode,
         adminKey: adminKey,
       );
@@ -188,7 +228,7 @@ class SupabaseAuthBackendService implements AuthRepository {
     final client = SupabaseConfig.client!;
 
     try {
-      // 5. Perform Real Supabase Auth SignUp with User Metadata
+      // 5. Perform Real Supabase Auth SignUp with User Metadata (including DPDP consent proof)
       final authResponse = await client.auth.signUp(
         email: cleanEmail,
         password: password,
@@ -202,6 +242,14 @@ class SupabaseAuthBackendService implements AuthRepository {
           'display_name': cleanHandle.replaceAll('@', ''),
           'referred_by_code': effectiveReferral,
           'utm_campaign': attribution?['campaign'],
+          'terms_accepted_at': consentTimestamp.toIso8601String(),
+          'terms_version': resolvedTermsVersion,
+          'privacy_policy_accepted_at': consentTimestamp.toIso8601String(),
+          'privacy_policy_version': resolvedPrivacyVersion,
+          'legal_consent_framework': LegalConsentConstants.legalFramework,
+          'legal_consent_source': 'signup',
+          if (dateOfBirth != null)
+            'date_of_birth': LegalConsentConstants.formatIsoDate(dateOfBirth),
         },
       );
 
@@ -214,6 +262,16 @@ class SupabaseAuthBackendService implements AuthRepository {
 
       await AffiliateAttribution.clear();
 
+      // Persist legal consent locally & to backend ledger (when session is active)
+      await LegalConsentRepositoryImpl.instance.recordConsent(
+        userId: user.id,
+        termsVersion: resolvedTermsVersion,
+        privacyVersion: resolvedPrivacyVersion,
+        source: 'signup',
+        acceptedAt: consentTimestamp,
+        dateOfBirth: dateOfBirth,
+      );
+
       // 6. Fetch automatically populated user profile from 'profiles' table
       final profileData = await client
           .from('profiles')
@@ -223,7 +281,12 @@ class SupabaseAuthBackendService implements AuthRepository {
 
       UserProfileModel userProfile;
       if (profileData != null) {
-        userProfile = UserProfileModel.fromJson(profileData);
+        userProfile = UserProfileModel.fromJson(profileData).copyWith(
+          termsAcceptedAt: consentTimestamp,
+          termsVersion: resolvedTermsVersion,
+          privacyPolicyAcceptedAt: consentTimestamp,
+          privacyPolicyVersion: resolvedPrivacyVersion,
+        );
       } else {
         userProfile = UserProfileModel(
           id: user.id,
@@ -236,6 +299,10 @@ class SupabaseAuthBackendService implements AuthRepository {
           referralCode:
               'REF-ALPHAJOURNAL-${user.id.substring(0, 4).toUpperCase()}',
           referredByCode: referralCode?.trim(),
+          termsAcceptedAt: consentTimestamp,
+          termsVersion: resolvedTermsVersion,
+          privacyPolicyAcceptedAt: consentTimestamp,
+          privacyPolicyVersion: resolvedPrivacyVersion,
           createdAt: DateTime.now(),
         );
         try {
@@ -291,6 +358,11 @@ class SupabaseAuthBackendService implements AuthRepository {
         handle: cleanHandle,
         email: cleanEmail,
         password: password,
+        acceptedTerms: acceptedTerms,
+        acceptedPrivacyPolicy: acceptedPrivacyPolicy,
+        termsVersion: resolvedTermsVersion,
+        privacyPolicyVersion: resolvedPrivacyVersion,
+        dateOfBirth: dateOfBirth,
         referralCode: referralCode,
         adminKey: adminKey,
       );
@@ -516,6 +588,8 @@ class SupabaseAuthBackendService implements AuthRepository {
           await client.auth.signOut();
         } catch (_) {}
         await AuthSessionStorage.clearSession();
+    await StaleCacheStore.clearAll();
+    await AssetMarketRepository.shared.clearPaidCache();
       }
       _passwordSignInPending = false;
     }
@@ -617,6 +691,8 @@ class SupabaseAuthBackendService implements AuthRepository {
     _currentAffiliateProfile = null;
 
     await AuthSessionStorage.clearSession();
+    await StaleCacheStore.clearAll();
+    await AssetMarketRepository.shared.clearPaidCache();
 
     if (SupabaseConfig.isConfigured) {
       try {

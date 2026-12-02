@@ -10,7 +10,7 @@ class CommunityPostInsightsSheet extends StatelessWidget {
     super.key,
     required this.post,
     CommunityRepository? repository,
-  }) : repository = repository ?? CommunityRepository();
+  }) : repository = CommunityRepositoryScope.resolve(repository);
 
   final CommunityPost post;
   final CommunityRepository repository;

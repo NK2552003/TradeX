@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/features/copilot/data/copilot_controller.dart';
 import 'package:alphajournal/features/settings/models/ai_settings_model.dart';
@@ -166,6 +167,9 @@ class AiSettingsRepositoryImpl extends AiSettingsRepository {
     notifyListeners();
   }
 
+  static const String _aiSyncThrottleKey = 'ai_settings_sync';
+  static const Duration _aiSyncFreshWindow = Duration(minutes: 30);
+
   @override
   Future<AiSettingsModel> getSettings({
     CopilotController? copilotController,
@@ -177,28 +181,42 @@ class AiSettingsRepositoryImpl extends AiSettingsRepository {
     if (SupabaseConfig.isConfigured) {
       final client = SupabaseConfig.client;
       if (client != null && uid != null) {
-        try {
-          final row = await client
-              .from('user_app_preferences')
-              .select('ai_settings')
-              .eq('user_id', uid)
-              .maybeSingle();
-          _lastSyncError = null;
-          _hasCloudPreferences = true;
-          final rawAi = row?['ai_settings'];
-          if (rawAi is Map && rawAi.isNotEmpty) {
-            _hasExplicitCloudRow = true;
-            _cached = AiSettingsModel.fromJson(
-              Map<String, dynamic>.from(rawAi),
+        final bool withinThrottle =
+            await StaleCacheStore.isThrottleWindowActive(
+              _aiSyncThrottleKey,
+              _aiSyncFreshWindow,
+              actor: uid,
             );
-            await _persistLocal(_cached, uid: uid);
-          } else {
-            _hasExplicitCloudRow = false;
+        if (!withinThrottle) {
+          try {
+            final row = await client
+                .from('user_app_preferences')
+                .select('ai_settings')
+                .eq('user_id', uid)
+                .maybeSingle();
+            _lastSyncError = null;
+            _hasCloudPreferences = true;
+            unawaited(
+              StaleCacheStore.markThrottleWindow(
+                _aiSyncThrottleKey,
+                actor: uid,
+              ),
+            );
+            final rawAi = row?['ai_settings'];
+            if (rawAi is Map && rawAi.isNotEmpty) {
+              _hasExplicitCloudRow = true;
+              _cached = AiSettingsModel.fromJson(
+                Map<String, dynamic>.from(rawAi),
+              );
+              await _persistLocal(_cached, uid: uid);
+            } else {
+              _hasExplicitCloudRow = false;
+            }
+          } catch (e) {
+            _hasCloudPreferences = false;
+            _lastSyncError = _describeSyncError(e);
+            debugPrint('[AiSettingsRepository] getSettings warning: $e');
           }
-        } catch (e) {
-          _hasCloudPreferences = false;
-          _lastSyncError = _describeSyncError(e);
-          debugPrint('[AiSettingsRepository] getSettings warning: $e');
         }
       }
     }

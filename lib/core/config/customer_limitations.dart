@@ -1,8 +1,10 @@
+import 'dart:async' show unawaited;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/billing/razorpay_web_checkout.dart';
 import 'package:alphajournal/core/billing/revenuecat_billing.dart';
 import 'package:alphajournal/core/config/app_constants.dart';
@@ -137,9 +139,49 @@ class CustomerTierQuota {
       ..addAll(next);
   }
 
-  static Future<void> refreshPublishedCatalogue() async {
+  static const String _catalogueCacheNamespace = 'pricing_catalogue_v1';
+  static const Duration _catalogueFreshTtl = Duration(hours: 1);
+  static const Duration _catalogueMaxStaleAge = Duration(hours: 24);
+  static DateTime? _catalogueFetchedAt;
+
+  static Future<void> refreshPublishedCatalogue({bool force = false}) async {
+    if (!force && SupabaseConfig.isConfigured) {
+      if (_published.isNotEmpty &&
+          _catalogueFetchedAt != null &&
+          DateTime.now().difference(_catalogueFetchedAt!) <=
+              _catalogueFreshTtl) {
+        return;
+      }
+      final cached = await StaleCacheStore.read<Map<String, dynamic>>(
+        _catalogueCacheNamespace,
+        actor: 'global',
+        decode: (raw) => raw is Map
+            ? Map<String, dynamic>.from(raw)
+            : const <String, dynamic>{},
+        maxAge: _catalogueMaxStaleAge,
+      );
+      if (cached != null && cached.data.isNotEmpty) {
+        try {
+          installPublishedCatalogue(cached.data);
+          _catalogueFetchedAt = cached.cachedAt;
+          if (cached.isFresh(_catalogueFreshTtl)) {
+            return;
+          }
+        } catch (_) {}
+      }
+    }
     final catalogue = await publicSiteRepository().pricing();
     installPublishedCatalogue(catalogue);
+    _catalogueFetchedAt = DateTime.now().toUtc();
+    if (SupabaseConfig.isConfigured) {
+      unawaited(
+        StaleCacheStore.write(
+          _catalogueCacheNamespace,
+          actor: 'global',
+          data: catalogue,
+        ),
+      );
+    }
   }
 
   static CustomerTierQuota forTier(AppTier tier) =>

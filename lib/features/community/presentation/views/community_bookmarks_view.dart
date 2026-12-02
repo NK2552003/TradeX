@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart' hide CommunityPostCard;
 // ignore: unnecessary_import
@@ -37,6 +39,7 @@ class _CommunityBookmarksViewState extends State<CommunityBookmarksView> {
   void initState() {
     super.initState();
     widget.repository.addListener(_onDataChanged);
+    unawaited(widget.repository.ensureBookmarksLoaded());
   }
 
   @override
@@ -49,7 +52,7 @@ class _CommunityBookmarksViewState extends State<CommunityBookmarksView> {
 
   Future<void> _refresh() async {
     try {
-      await widget.repository.fetchFromSupabase();
+      await widget.repository.ensureBookmarksLoaded(force: true);
     } catch (e) {
       if (mounted) {
         UiToast.error(context, title: 'Refresh failed', message: '$e');

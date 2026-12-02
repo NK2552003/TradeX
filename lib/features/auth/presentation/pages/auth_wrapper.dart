@@ -12,6 +12,7 @@ import 'package:alphajournal/core/config/startup_ready.dart';
 import 'package:alphajournal/core/data/session_trader.dart';
 import 'package:alphajournal/core/linking/link_graph.dart';
 import 'package:alphajournal/core/navigation/customer_routes.dart';
+import 'package:alphajournal/core/privacy/legal_consent_repository.dart';
 import 'package:alphajournal/core/security/private_message_service.dart';
 import 'package:alphajournal/core/widgets/app_scaffold.dart';
 import 'package:alphajournal/features/affiliate_program/presentation/pages/affiliate_application_page.dart';
@@ -28,6 +29,7 @@ import 'package:alphajournal/features/auth/models/user_profile_model.dart';
 import 'package:alphajournal/features/auth/presentation/pages/forgot_password_page.dart';
 import 'package:alphajournal/features/auth/presentation/pages/get_started_page.dart';
 import 'package:alphajournal/features/auth/presentation/pages/login_page.dart';
+import 'package:alphajournal/features/auth/presentation/pages/oauth_legal_onboarding_page.dart';
 import 'package:alphajournal/features/auth/presentation/pages/otp_verification_page.dart';
 import 'package:alphajournal/features/auth/presentation/pages/signup_page.dart';
 import 'package:alphajournal/features/auth/presentation/pages/splash_screen.dart';
@@ -92,6 +94,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
   UserProfileModel? _authenticatedProfile;
   AffiliateProfileModel? _authenticatedAffProfile;
   UserRole? _authenticatedRole;
+  bool _requiresOAuthLegalOnboarding = false;
   String _initialAppDestination = 'community';
   String? _oauthErrorNotice;
   int _restoreGeneration = 0;
@@ -434,6 +437,9 @@ class _AuthWrapperState extends State<AuthWrapper> {
             final signedInId = user.id;
             _oauthErrorNotice = null;
             unawaited(RevenueCatBilling.identify(signedInId));
+            await LegalConsentRepositoryImpl.instance
+                .flushPendingOAuthConsentIfAny(userId: signedInId);
+            if (!mounted || gen != _restoreGeneration) return;
             unawaited(PrivateMessageService.instance.warmFromCache());
 
             // Prefer the profile already paired with this exact Supabase user.
@@ -482,6 +488,20 @@ class _AuthWrapperState extends State<AuthWrapper> {
             if (!mounted || gen != _restoreGeneration) return;
 
             final bool isAdminAccount = profile.role == UserRole.userAdmin;
+            final String authProvider =
+                (user.appMetadata['provider'] as String? ?? '').toLowerCase();
+            final bool isGoogleOAuthUser = authProvider == 'google';
+            if (!isAdminAccount && isGoogleOAuthUser) {
+              final consentSummary = await LegalConsentRepositoryImpl.instance
+                  .getConsentSummary(userId: signedInId);
+              if (!mounted || gen != _restoreGeneration) return;
+              _requiresOAuthLegalOnboarding =
+                  !consentSummary.hasVerifiedAdultDob ||
+                  !consentSummary.hasActiveTerms ||
+                  !consentSummary.hasActivePrivacy;
+            } else {
+              _requiresOAuthLegalOnboarding = false;
+            }
             var workspaceRole = await AuthSessionStorage.workspaceRoleFor(
               profile,
               hasAffiliateAccess:
@@ -976,6 +996,21 @@ class _AuthWrapperState extends State<AuthWrapper> {
                         Uri.base.path == '/')
                   ? 'overview'
                   : requestedDest;
+
+              if (_requiresOAuthLegalOnboarding &&
+                  activeProfile != null &&
+                  activeProfile.role != UserRole.userAdmin) {
+                return OAuthLegalOnboardingPage(
+                  userId: activeProfile.id,
+                  email: activeProfile.email,
+                  displayName: activeProfile.displayName,
+                  onCompleted: () {
+                    if (!mounted) return;
+                    setState(() => _requiresOAuthLegalOnboarding = false);
+                  },
+                  onSignOut: _handleLogout,
+                );
+              }
 
               return AppScaffold(
                 key: ValueKey(activeProfile?.id ?? _sessionState.userId),

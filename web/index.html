@@ -327,10 +327,20 @@
             if (!sub || sub === 'www') {
               return { word: 'ALPHAJOURNAL', ariaLabel: 'AlphaJournal', subtitle: 'Intelligent market execution' };
             }
+            const curated = {
+              app: { word: 'WORKSPACE', ariaLabel: 'AlphaJournal Trading Workspace', subtitle: 'AlphaJournal · Trading Desk' },
+              community: { word: 'PULSE', ariaLabel: 'AlphaJournal Trader Pulse', subtitle: 'AlphaJournal · Live Trader Threads' },
+              affiliate: { word: 'PARTNERS', ariaLabel: 'AlphaJournal Partner Portal', subtitle: 'AlphaJournal · Growth & Payouts' },
+              admin: { word: 'CONSOLE', ariaLabel: 'AlphaJournal Control Console', subtitle: 'AlphaJournal · Governance & Ops' },
+              docs: { word: 'DOCS', ariaLabel: 'AlphaJournal Documentation', subtitle: 'AlphaJournal · Guides & Policies' },
+              status: { word: 'STATUS', ariaLabel: 'AlphaJournal System Status', subtitle: 'AlphaJournal · Live Health' },
+            }[sub];
+            if (curated) return curated;
+            const titled = sub.charAt(0).toUpperCase() + sub.slice(1);
             return {
-              word: sub.toUpperCase(),
-              ariaLabel: 'AlphaJournal ' + sub.charAt(0).toUpperCase() + sub.slice(1),
-              subtitle: 'AlphaJournal',
+              word: 'ALPHAJOURNAL',
+              ariaLabel: 'AlphaJournal ' + titled,
+              subtitle: 'AlphaJournal · ' + titled,
             };
           })();
       const TEXT = brand.word;

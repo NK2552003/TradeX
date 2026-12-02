@@ -48,7 +48,7 @@ void main() {
         );
         await mouse.addPointer(location: Offset.zero);
         final inputs = find.byType(UiInput);
-        expect(inputs, findsNWidgets(signup ? 4 : 2));
+        expect(inputs, findsNWidgets(signup ? 5 : 2));
         for (var index = 0; index < inputs.evaluate().length; index++) {
           final input = inputs.at(index);
           await tester.ensureVisible(input);

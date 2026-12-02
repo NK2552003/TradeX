@@ -9,6 +9,8 @@ import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_widgets.dart';
+import 'package:alphajournal/features/market_data/data/asset_market_repository.dart';
+import 'package:alphajournal/features/market_data/models/market_snapshot.dart';
 import 'package:alphajournal/features/settings/presentation/widgets/settings_side_sheet.dart';
 
 /// The central Home Feed view of the community platform, modeled on Twitter/X.
@@ -50,6 +52,10 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
   late final ScrollController _signalsScrollController = ScrollController();
   late final ScrollController _cryptoScrollController = ScrollController();
   late final ScrollController _equitiesScrollController = ScrollController();
+  List<CommunityNewsItem> _pendingNewStories = const <CommunityNewsItem>[];
+  List<CommunityNewsItem> _prependedStories = const <CommunityNewsItem>[];
+  bool _checkingNewStories = false;
+  bool _loadingNewStories = false;
 
   static const int _newsTabIndex = 3;
   static const Set<String> _cryptoTickers = <String>{
@@ -222,7 +228,7 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
 
   Future<void> _refresh() async {
     try {
-      await widget.repository.fetchFromSupabase();
+      await widget.repository.refreshFeedIncremental();
     } catch (e) {
       if (mounted) {
         UiToast.error(context, title: 'Refresh failed', message: '$e');
@@ -238,15 +244,78 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
     }
   }
 
+  Future<void> _checkForNewStories() async {
+    if (_checkingNewStories) return;
+    final allNews = <CommunityNewsItem>[
+      ..._prependedStories,
+      ...widget.repository.news,
+    ];
+    if (allNews.isEmpty) return;
+    DateTime newest = allNews.first.publishedAt;
+    for (final item in allNews) {
+      if (item.publishedAt.isAfter(newest)) newest = item.publishedAt;
+    }
+    _checkingNewStories = true;
+    try {
+      final fresh = await AssetMarketRepository.shared.fetchNewMarketArticles(
+        since: newest,
+        limit: 15,
+      );
+      if (!mounted || fresh.isEmpty) return;
+      final existingTitles = allNews
+          .map((n) => n.headline.trim().toLowerCase())
+          .toSet();
+      final mapped = fresh
+          .where(
+            (MarketArticle a) =>
+                a.title.trim().isNotEmpty &&
+                existingTitles.add(a.title.trim().toLowerCase()),
+          )
+          .map(
+            (MarketArticle a) => CommunityNewsItem(
+              id: a.link.isNotEmpty ? a.link : a.title.hashCode.toString(),
+              headline: a.title,
+              source: a.publisher.isNotEmpty ? a.publisher : 'Market Wire',
+              publishedAt: a.publishedAt ?? DateTime.now(),
+              category: a.contentType.isNotEmpty ? a.contentType : 'Market',
+              summary: a.summary,
+              relatedTickers: a.tickers,
+              sentimentScore: 0.0,
+            ),
+          )
+          .toList(growable: false);
+      if (mapped.isNotEmpty && mounted) {
+        setState(() => _pendingNewStories = mapped);
+      }
+    } finally {
+      _checkingNewStories = false;
+    }
+  }
+
+  void _applyPendingNewStories() {
+    if (_pendingNewStories.isEmpty) return;
+    setState(() {
+      _loadingNewStories = true;
+      _prependedStories = <CommunityNewsItem>[
+        ..._pendingNewStories,
+        ..._prependedStories,
+      ];
+      _pendingNewStories = const <CommunityNewsItem>[];
+      _loadingNewStories = false;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
     final isMobile = context.uiRes.isMobile;
     final int pendingCount = widget.repository.pendingNewPostsCount;
     final bool isLoadingNewPosts = widget.repository.isLoadingNewPosts;
+    final bool isNewsTab = _subTabController.index == _newsTabIndex;
     final bool showNewPostsPill =
-        _subTabController.index != _newsTabIndex &&
-        (pendingCount > 0 || isLoadingNewPosts);
+        !isNewsTab && (pendingCount > 0 || isLoadingNewPosts);
+    final bool showNewStoriesPill =
+        isNewsTab && (_pendingNewStories.isNotEmpty || _loadingNewStories);
     final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
 
     final Widget? newPostsControl = showNewPostsPill
@@ -277,7 +346,19 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
               onTap: () => unawaited(_loadNewPosts()),
             ),
           )
-        : null;
+        : (showNewStoriesPill
+              ? CommunityNewPostsPill(
+                  key: ValueKey<String>(
+                    'new-stories-pill-${_pendingNewStories.length}-$_loadingNewStories',
+                  ),
+                  count: _pendingNewStories.length,
+                  singularLabel: 'story',
+                  pluralLabel: 'stories',
+                  loadingLabel: 'Loading new stories...',
+                  isLoading: _loadingNewStories,
+                  onTap: _applyPendingNewStories,
+                )
+              : null);
 
     return CommunityFloatingTabShell(
       banner: widget.repository.refreshError != null
@@ -352,6 +433,18 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
                 Expanded(
                   child: TabBar(
                     controller: _subTabController,
+                    onTap: (int idx) {
+                      if (idx == _subTabController.index) {
+                        _scrollTabToTop(idx);
+                        if (idx == _newsTabIndex) {
+                          unawaited(_checkForNewStories());
+                        } else {
+                          unawaited(widget.repository.checkForNewPosts());
+                        }
+                      } else if (idx == _newsTabIndex) {
+                        unawaited(_checkForNewStories());
+                      }
+                    },
                     isScrollable: true,
                     tabAlignment: TabAlignment.start,
                     padding: EdgeInsets.zero,
@@ -569,6 +662,7 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
             vertical: context.sp(theme.spacing.xs),
           ),
           child: CommunityComposerTriggerCard(
+            currentUser: widget.currentUser,
             onTap: (ComposerMode mode) => _openComposer(context, mode),
           ),
         ),
@@ -702,14 +796,25 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
   Widget _buildNewsTab({double? topPadding}) {
     final UiTheme theme = context.ui;
     final isMobile = context.uiRes.isMobile;
-    final news = widget.repository.news;
+    final news = <CommunityNewsItem>[
+      ..._prependedStories,
+      ...widget.repository.news,
+    ];
     final double effectiveTop = topPadding ?? context.sp(theme.spacing.sm);
 
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: context.sz(700)),
-        child: UiLazyList(
+        child: RefreshIndicator(
+          edgeOffset: effectiveTop,
+          onRefresh: () async {
+            await _checkForNewStories();
+            if (_pendingNewStories.isNotEmpty) {
+              _applyPendingNewStories();
+            }
+          },
+          child: UiLazyList(
           padding: EdgeInsets.only(
             top: effectiveTop,
             left: context.sp(isMobile ? theme.spacing.sm : theme.spacing.md),
@@ -792,6 +897,7 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
               ),
             );
           },
+        ),
         ),
       ),
     );

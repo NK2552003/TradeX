@@ -133,7 +133,7 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
   CommunityRepository get _resolvedRepository =>
       widget.repository is CommunityRepository
       ? widget.repository as CommunityRepository
-      : CommunityRepository();
+      : CommunityRepositoryScope.resolve();
 
   @override
   void initState() {
@@ -406,7 +406,7 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
   Future<void> _handleEditPost(BuildContext context) async {
     final repo = widget.repository is CommunityRepository
         ? widget.repository as CommunityRepository
-        : CommunityRepository();
+        : CommunityRepositoryScope.resolve();
     await CommunityEditPostDialog.show(
       context,
       post: widget.post,
@@ -488,25 +488,34 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
       );
     }
 
-    // Hybrid Feed Timeline Layout
+    // Threads-style Flat Feed Timeline Layout with continuous avatar rail and
+    // compact reply summary footer. Single-tap opens immediately with zero
+    // double-tap gesture arena delay.
+    final bool hasThreadActivity = post.comments > 0 || _commentsExpanded;
+    final double avatarDim = context.sz(38);
+    final double railWidth = avatarDim;
+    final List<CommunityComment> loadedComments =
+        widget.repository is CommunityRepository
+        ? (widget.repository as CommunityRepository).commentsForPost(post.id)
+        : const <CommunityComment>[];
+
     return InkWell(
       onTap: widget.onTap,
-      hoverColor: isDesktop ? Colors.transparent : null,
+      hoverColor: isDesktop
+          ? theme.colors.surfaceMuted.withValues(alpha: 0.24)
+          : null,
       splashColor: isDesktop
           ? Colors.transparent
           : theme.colors.primary.withValues(alpha: 0.03),
       highlightColor: isDesktop
           ? Colors.transparent
           : theme.colors.surfaceMuted.withValues(alpha: 0.08),
-      overlayColor: isDesktop
-          ? const WidgetStatePropertyAll<Color>(Colors.transparent)
-          : null,
       child: Padding(
         padding: EdgeInsets.symmetric(
           horizontal: context.sp(
             isMobile ? theme.spacing.sm : theme.spacing.md,
           ),
-          vertical: context.sp(theme.spacing.sm),
+          vertical: context.sp(theme.spacing.md),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -516,7 +525,7 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
             if (post.isPinned) ...<Widget>[
               Padding(
                 padding: EdgeInsets.only(
-                  left: context.sp(theme.spacing.xl),
+                  left: railWidth + context.sp(theme.spacing.sm),
                   bottom: context.sp(theme.spacing.xs),
                 ),
                 child: Row(
@@ -528,7 +537,7 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
                     ),
                     SizedBox(width: context.sp(theme.spacing.xs)),
                     Text(
-                      'Pinned Setup',
+                      'Pinned Thread',
                       style: context.uiText.caption.copyWith(
                         color: theme.colors.primary,
                         fontWeight: FontWeight.w700,
@@ -539,42 +548,207 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
               ),
             ],
 
-            // Main Post with Avatar & Content
-            if (widget.showAuthorHeader)
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            // Main Post with Threads-style Avatar Rail & Content
+            if (widget.showAuthorHeader) ...<Widget>[
+              Stack(
                 children: <Widget>[
-                  // Left: Avatar
-                  UiAvatar(
-                    name: post.author.displayName,
-                    imageUrl: post.author.avatarUrl,
-                    size: UiSize.md,
-                    verified: post.author.verified,
-                    verifiedColor: post.author.verifiedColor(theme),
-                    onTap: () {
-                      if (widget.repository is CommunityRepository) {
-                        (widget.repository as CommunityRepository)
-                            .recordProfileVisit(post.id);
-                      }
-                      widget.onAuthorTap?.call(post.author);
-                    },
-                  ),
-                  SizedBox(width: context.sp(theme.spacing.sm)),
-
-                  // Right: Header, Body, Setup, Attachment, Media, Actions
-                  Expanded(
-                    child: _buildPostContent(
-                      context,
-                      theme,
-                      showAvatarInHeader: false,
+                  if (hasThreadActivity)
+                    Positioned(
+                      top: avatarDim + context.sp(theme.spacing.xs),
+                      bottom: 2,
+                      left: (railWidth / 2) - 1,
+                      child: Container(
+                        width: 2,
+                        decoration: BoxDecoration(
+                          color: theme.colors.border.withValues(
+                            alpha: 0.78,
+                          ),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
                     ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      // Left: Avatar Rail
+                      SizedBox(
+                        width: railWidth,
+                        child: Center(
+                          child: UiAvatar(
+                            name: post.author.displayName,
+                            imageUrl: post.author.avatarUrl,
+                            size: UiSize.md,
+                            verified: post.author.verified,
+                            verifiedColor: post.author.verifiedColor(theme),
+                            onTap: () {
+                              if (widget.repository is CommunityRepository) {
+                                (widget.repository as CommunityRepository)
+                                    .recordProfileVisit(post.id);
+                              }
+                              widget.onAuthorTap?.call(post.author);
+                            },
+                          ),
+                        ),
+                      ),
+                      SizedBox(width: context.sp(theme.spacing.sm)),
+
+                      // Right: Header, Body, Setup, Attachment, Media, Actions
+                      Expanded(
+                        child: _buildPostContent(
+                          context,
+                          theme,
+                          showAvatarInHeader: false,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
-              )
-            else
+              ),
+              if (hasThreadActivity)
+                _buildThreadsReplyFooter(
+                  context,
+                  theme,
+                  post: post,
+                  railWidth: railWidth,
+                  loadedComments: loadedComments,
+                ),
+            ] else
               // Full-width post content when author header is in desktop sidebar
               _buildPostContent(context, theme, showAvatarInHeader: false),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildThreadsReplyFooter(
+    BuildContext context,
+    UiTheme theme, {
+    required CommunityPost post,
+    required double railWidth,
+    required List<CommunityComment> loadedComments,
+  }) {
+    final List<CommunityAuthor> replyAuthors = <CommunityAuthor>[];
+    final Set<String> seenIds = <String>{};
+    for (final c in loadedComments) {
+      if (seenIds.add(c.author.id)) {
+        replyAuthors.add(c.author);
+        if (replyAuthors.length >= 2) break;
+      }
+    }
+    final int replyCount = post.comments > 0
+        ? post.comments
+        : loadedComments.length;
+    final String repliesLabel =
+        '$replyCount ${replyCount == 1 ? 'reply' : 'replies'}';
+    final String summaryText = _likes > 0
+        ? '$repliesLabel · $_likes ${_likes == 1 ? 'like' : 'likes'}'
+        : repliesLabel;
+
+    final double miniSize = context.sz(18);
+    final double miniOverlap = context.sz(10);
+
+    return Padding(
+      padding: EdgeInsets.only(top: context.sp(theme.spacing.xs)),
+      child: Semantics(
+        button: true,
+        label: 'View $repliesLabel',
+        child: InkWell(
+          borderRadius: context.radius(theme.radii.sm),
+          onTap: () {
+            if (widget.inlineComments &&
+                widget.repository is CommunityRepository) {
+              final next = !_commentsExpanded;
+              setState(() => _commentsExpanded = next);
+              if (next) {
+                (widget.repository as CommunityRepository)
+                    .ensureCommentsLoaded(post.id);
+              }
+            } else {
+              (widget.onReply ?? widget.onTap)?.call();
+            }
+          },
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              vertical: context.sp(theme.spacing.xxs),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                SizedBox(
+                  width: railWidth,
+                  child: Center(
+                    child: replyAuthors.isNotEmpty
+                        ? SizedBox(
+                            width:
+                                miniSize +
+                                (replyAuthors.length - 1) * miniOverlap,
+                            height: miniSize,
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: <Widget>[
+                                for (int i = 0; i < replyAuthors.length; i++)
+                                  Positioned(
+                                    left: i * miniOverlap,
+                                    child: Container(
+                                      width: miniSize,
+                                      height: miniSize,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        border: Border.all(
+                                          color: theme.colors.surface,
+                                          width: 1.5,
+                                        ),
+                                      ),
+                                      child: ClipOval(
+                                        child: UiAvatar(
+                                          name: replyAuthors[i].displayName,
+                                          imageUrl: replyAuthors[i].avatarUrl,
+                                          size: UiSize.xs,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          )
+                        : Container(
+                            width: context.sz(20),
+                            height: context.sz(20),
+                            decoration: BoxDecoration(
+                              color: theme.colors.surfaceMuted,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: theme.colors.border.withValues(
+                                  alpha: 0.7,
+                                ),
+                                width: theme.borders.hairline,
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.forum_outlined,
+                              size: context.sz(11),
+                              color: theme.colors.foregroundMuted,
+                            ),
+                          ),
+                  ),
+                ),
+                SizedBox(width: context.sp(theme.spacing.sm)),
+                Expanded(
+                  child: Text(
+                    _commentsExpanded ? 'Hide replies' : summaryText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.uiText.caption.copyWith(
+                      color: theme.colors.foregroundMuted,
+                      fontWeight: FontWeight.w500,
+                      fontSize: context.fs(12.5),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -1043,7 +1217,14 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
             onReply:
                 widget.inlineComments &&
                     widget.repository is CommunityRepository
-                ? () => setState(() => _commentsExpanded = !_commentsExpanded)
+                ? () {
+                    final next = !_commentsExpanded;
+                    setState(() => _commentsExpanded = next);
+                    if (next) {
+                      (widget.repository as CommunityRepository)
+                          .ensureCommentsLoaded(post.id);
+                    }
+                  }
                 : widget.onReply ?? widget.onTap,
             onShowReactions: () => CommunityReactionsDialog.show(
               context,

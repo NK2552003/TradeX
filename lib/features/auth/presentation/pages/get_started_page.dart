@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/config/customer_limitations.dart';
@@ -22,12 +23,17 @@ class GetStartedPage extends StatefulWidget {
     required this.onSignIn,
     this.onViewFullPricing,
     this.repository,
+    this.isWeb,
   });
 
   final void Function(UserRole role) onGetStarted;
   final VoidCallback onSignIn;
   final VoidCallback? onViewFullPricing;
   final PublicSiteRepository? repository;
+
+  /// Overrides [kIsWeb] so tests can verify both mobile-web landing layout and
+  /// native mobile onboarding layout.
+  final bool? isWeb;
 
   @override
   State<GetStartedPage> createState() => _GetStartedPageState();
@@ -235,8 +241,10 @@ class _GetStartedPageState extends State<GetStartedPage> {
         final colors = theme.colors;
         final responsive = themedContext.uiRes;
 
-        if (responsive.isMobile ||
-            (responsive.isLandscape && responsive.height < 500)) {
+        final bool isWebPlatform = widget.isWeb ?? kIsWeb;
+        if (!isWebPlatform &&
+            (responsive.isMobile ||
+                (responsive.isLandscape && responsive.height < 500))) {
           return Scaffold(
             backgroundColor: colors.background,
             body: AlphaThreadBackdrop(
@@ -297,6 +305,11 @@ class _GetStartedPageState extends State<GetStartedPage> {
     UiColors colors,
     UiResponsive responsive,
   ) {
+    final double sectionHorizontalPadding = context.sp(
+      responsive.isMobile ? theme.spacing.md : theme.spacing.xl,
+    );
+    final double sectionGap =
+        context.sp(theme.spacing.xxxl) * (responsive.isMobile ? 1.25 : 2.0);
     return Scaffold(
       backgroundColor: colors.background,
       body: SafeArea(
@@ -326,13 +339,17 @@ class _GetStartedPageState extends State<GetStartedPage> {
                       ),
 
                       SizedBox(
-                        height: context.sp(theme.spacing.xxxl),
+                        height: context.sp(
+                          responsive.isMobile
+                              ? theme.spacing.xxl
+                              : theme.spacing.xxxl,
+                        ),
                       ),
 
                       Center(
                         child: Padding(
                           padding: EdgeInsets.symmetric(
-                            horizontal: context.sp(theme.spacing.xl),
+                            horizontal: sectionHorizontalPadding,
                           ),
                           child: ConstrainedBox(
                             constraints: BoxConstraints(
@@ -365,9 +382,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
                           ),
                         ),
 
-                        SizedBox(
-                          height: context.sp(theme.spacing.xxxl) * 2,
-                        ),
+                        SizedBox(height: sectionGap),
 
                         // Full-bleed Apple-style 5-iPhone SVG Gallery with live reusable widgets & QuietDock
                         KeyedSubtree(
@@ -380,14 +395,12 @@ class _GetStartedPageState extends State<GetStartedPage> {
                           ),
                         ),
 
-                        SizedBox(
-                          height: context.sp(theme.spacing.xxxl) * 2,
-                        ),
+                        SizedBox(height: sectionGap),
 
                         Center(
                           child: Padding(
                             padding: EdgeInsets.symmetric(
-                              horizontal: context.sp(theme.spacing.xl),
+                              horizontal: sectionHorizontalPadding,
                             ),
                             child: ConstrainedBox(
                               constraints: BoxConstraints(
@@ -410,9 +423,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
                           ),
                         ),
 
-                        SizedBox(
-                          height: context.sp(theme.spacing.xxxl) * 2,
-                        ),
+                        SizedBox(height: sectionGap),
 
                         // Full-bleed Apple-style Center iPhone SVG + Flanking AI Result Strip
                         UiDeferred(
@@ -423,9 +434,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
                           ),
                         ),
 
-                        SizedBox(
-                          height: context.sp(theme.spacing.xxxl) * 2,
-                        ),
+                        SizedBox(height: sectionGap),
 
                         // Available on Every Device — 5-Device Baseline Showcase
                         KeyedSubtree(
@@ -441,14 +450,12 @@ class _GetStartedPageState extends State<GetStartedPage> {
                           ),
                         ),
 
-                        SizedBox(
-                          height: context.sp(theme.spacing.xxxl) * 2,
-                        ),
+                        SizedBox(height: sectionGap),
 
                         Center(
                           child: Padding(
                             padding: EdgeInsets.symmetric(
-                              horizontal: context.sp(theme.spacing.xl),
+                              horizontal: sectionHorizontalPadding,
                             ),
                             child: ConstrainedBox(
                               constraints: BoxConstraints(
@@ -474,9 +481,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
                                     ),
                                   ),
 
-                                  SizedBox(
-                                    height: context.sp(theme.spacing.xxxl) * 2,
-                                  ),
+                                  SizedBox(height: sectionGap),
 
                                   // Landing Page FAQ Section
                                   KeyedSubtree(
@@ -495,9 +500,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
                                     ),
                                   ),
 
-                                  SizedBox(
-                                    height: context.sp(theme.spacing.xxxl) * 2,
-                                  ),
+                                  SizedBox(height: sectionGap),
                                 ],
                               ),
                             ),
@@ -573,9 +576,17 @@ class _GetStartedPageState extends State<GetStartedPage> {
                   bottom: false,
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(
-                      context.sp(theme.spacing.md),
+                      context.sp(
+                        responsive.isMobile
+                            ? theme.spacing.sm
+                            : theme.spacing.md,
+                      ),
                       context.sp(theme.spacing.sm),
-                      context.sp(theme.spacing.md),
+                      context.sp(
+                        responsive.isMobile
+                            ? theme.spacing.sm
+                            : theme.spacing.md,
+                      ),
                       0,
                     ),
                     child: Center(
@@ -762,6 +773,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
     UiResponsive responsive,
   ) {
     final bool showNavLinks = responsive.width >= 768;
+    final bool isCompactNav = responsive.width < 520;
     final Widget vDivider = Container(
       width: 1,
       height: 16,
@@ -769,12 +781,16 @@ class _GetStartedPageState extends State<GetStartedPage> {
       color: colors.borderStrong.withValues(alpha: 0.45),
     );
 
-    final Widget brandLogo = MouseRegion(
+    Widget buildBrandLogo({required bool compact}) => MouseRegion(
       cursor: SystemMouseCursors.click,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => _scrollToSection('home'),
-        child: const AppLogo(size: 19, markRounded: false),
+        child: AppLogo(
+          size: isCompactNav ? 17 : 19,
+          compact: compact,
+          markRounded: false,
+        ),
       ),
     );
 
@@ -805,69 +821,115 @@ class _GetStartedPageState extends State<GetStartedPage> {
     return ValueListenableBuilder<bool>(
       valueListenable: _showHeaderCtaNotifier,
       builder: (BuildContext context, bool showCta, Widget? _) {
-        return AnimatedPadding(
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOutCubic,
-          padding: EdgeInsets.fromLTRB(16, 5, showCta ? 6 : 8, 5),
-          child: Material(
-            color: Colors.transparent,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: <Widget>[
-                brandLogo,
-                if (showNavLinks) ...<Widget>[
-                  vDivider,
-                  Flexible(child: navLinksScroll),
-                  vDivider,
-                ] else
-                  const SizedBox(width: 14),
-                // Right: Theme Toggle + Concentric Ghost Sign In + Scroll-Expanded Pill CTA
-                _HeaderThemeToggleButton(
-                  isDark: isDark,
-                  onTap: () => _toggleTheme(context),
+        final bool compactLogo = responsive.width < 360 && showCta;
+        final Widget brandLogo = buildBrandLogo(compact: compactLogo);
+        final double navFontSize = isCompactNav ? 12.0 : 13.0;
+        final Widget actions = Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            _HeaderThemeToggleButton(
+              isDark: isDark,
+              onTap: () => _toggleTheme(context),
+            ),
+            const SizedBox(width: 4),
+            UiButton(
+              label: 'Sign in',
+              variant: UiVariant.ghost,
+              intent: UiIntent.neutral,
+              size: UiSize.xs,
+              rounded: true,
+              style: UiButtonStyle(
+                height: 32,
+                radius: 999,
+                padding: EdgeInsets.symmetric(
+                  horizontal: isCompactNav ? 10 : 12,
                 ),
-                const SizedBox(width: 4),
-                UiButton(
-                  label: 'Sign in',
-                  variant: UiVariant.ghost,
-                  intent: UiIntent.neutral,
+                textStyle: context.uiText.caption.copyWith(
+                  fontSize: navFontSize,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              onPressed: widget.onSignIn,
+            ),
+            _DynamicHeaderCtaSlot(
+              visible: showCta,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 4),
+                child: UiButton(
+                  label: 'Get started',
+                  variant: UiVariant.primary,
+                  intent: UiIntent.primary,
                   size: UiSize.xs,
                   rounded: true,
                   style: UiButtonStyle(
                     height: 32,
                     radius: 999,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isCompactNav ? 11 : 14,
+                    ),
                     textStyle: context.uiText.caption.copyWith(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
+                      fontSize: navFontSize,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                  onPressed: widget.onSignIn,
+                  onPressed: () => widget.onGetStarted(UserRole.customer),
                 ),
-                _DynamicHeaderCtaSlot(
-                  visible: showCta,
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 4),
-                    child: UiButton(
-                      label: 'Get started',
-                      variant: UiVariant.primary,
-                      intent: UiIntent.primary,
-                      size: UiSize.xs,
-                      rounded: true,
-                      style: UiButtonStyle(
-                        height: 32,
-                        radius: 999,
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        textStyle: context.uiText.caption.copyWith(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
+              ),
+            ),
+          ],
+        );
+
+        return AnimatedPadding(
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOutCubic,
+          padding: EdgeInsets.fromLTRB(
+            isCompactNav ? 12 : 16,
+            5,
+            showCta ? 6 : 8,
+            5,
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: Row(
+              mainAxisSize: isCompactNav ? MainAxisSize.max : MainAxisSize.min,
+              mainAxisAlignment: isCompactNav
+                  ? MainAxisAlignment.spaceBetween
+                  : MainAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: <Widget>[
+                if (isCompactNav)
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: brandLogo,
+                    ),
+                  )
+                else
+                  brandLogo,
+                if (showNavLinks) ...<Widget>[
+                  vDivider,
+                  Flexible(child: navLinksScroll),
+                  vDivider,
+                ] else if (isCompactNav)
+                  const SizedBox(width: 8)
+                else
+                  const SizedBox(width: 14),
+                // Right: Theme Toggle + Concentric Ghost Sign In + Scroll-Expanded Pill CTA
+                if (isCompactNav)
+                  Flexible(
+                    flex: 2,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: actions,
                       ),
-                      onPressed: () => widget.onGetStarted(UserRole.customer),
                     ),
-                  ),
-                ),
+                  )
+                else
+                  actions,
               ],
             ),
           ),
@@ -943,10 +1005,22 @@ class _GetStartedPageState extends State<GetStartedPage> {
           Center(
             child: Padding(
               padding: EdgeInsets.fromLTRB(
-                context.sp(theme.spacing.xl),
-                context.sz(responsive.isTablet ? 124.0 : 154.0),
-                context.sp(theme.spacing.xl),
-                context.sz(responsive.isTablet ? 76.0 : 108.0),
+                context.sp(
+                  responsive.isMobile ? theme.spacing.md : theme.spacing.xl,
+                ),
+                context.sz(
+                  responsive.isMobile
+                      ? 108.0
+                      : (responsive.isTablet ? 124.0 : 154.0),
+                ),
+                context.sp(
+                  responsive.isMobile ? theme.spacing.md : theme.spacing.xl,
+                ),
+                context.sz(
+                  responsive.isMobile
+                      ? 56.0
+                      : (responsive.isTablet ? 76.0 : 108.0),
+                ),
               ),
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: context.sz(1060)),
@@ -1590,7 +1664,14 @@ class _GetStartedPageState extends State<GetStartedPage> {
           if (compact || responsive.width < 920) ...<Widget>[
             pricingHeadingBlock,
             const SizedBox(height: 18),
-            Align(alignment: Alignment.centerLeft, child: billingCycleToggle),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: billingCycleToggle,
+              ),
+            ),
           ] else
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
@@ -1675,10 +1756,10 @@ class _GetStartedPageState extends State<GetStartedPage> {
             ),
           ),
           const SizedBox(height: 18),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              UiButton(
+          Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: UiButton(
                 label: 'See Whole Details & Feature Matrix',
                 leading: const Icon(Icons.table_chart_outlined, size: 16),
                 trailing: const Icon(Icons.arrow_forward_rounded, size: 15),
@@ -1698,7 +1779,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
                   }
                 },
               ),
-            ],
+            ),
           ),
         ],
       ),
@@ -2097,7 +2178,11 @@ class _GetStartedPageState extends State<GetStartedPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
             children: <Widget>[
               Text(
                 plan.name,
@@ -2107,7 +2192,6 @@ class _GetStartedPageState extends State<GetStartedPage> {
                   color: colors.foreground,
                 ),
               ),
-              const Spacer(),
               if (badgeText != null)
                 UiBadge(
                   label: badgeText,
@@ -2961,34 +3045,38 @@ class _HeroSelectionFrameState extends State<_HeroSelectionFrame> {
                 ),
                 child: SizedBox(
                   height: lineHeight,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: <Widget>[
-                      Text(
-                        displayed,
-                        maxLines: 1,
-                        softWrap: false,
-                        overflow: TextOverflow.visible,
-                        style: widget.textStyle,
-                      ),
-                      if (!reducedMotion)
-                        AnimatedOpacity(
-                          opacity: (isActivelyAnimating || _caretVisible)
-                              ? 1.0
-                              : 0.0,
-                          duration: const Duration(milliseconds: 120),
-                          child: Container(
-                            width: 2.5,
-                            height: fontSize * 0.86,
-                            margin: const EdgeInsets.only(left: 3),
-                            decoration: BoxDecoration(
-                              color: widget.accent,
-                              borderRadius: BorderRadius.circular(2),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.center,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          displayed,
+                          maxLines: 1,
+                          softWrap: false,
+                          overflow: TextOverflow.visible,
+                          style: widget.textStyle,
+                        ),
+                        if (!reducedMotion)
+                          AnimatedOpacity(
+                            opacity: (isActivelyAnimating || _caretVisible)
+                                ? 1.0
+                                : 0.0,
+                            duration: const Duration(milliseconds: 120),
+                            child: Container(
+                              width: 2.5,
+                              height: fontSize * 0.86,
+                              margin: const EdgeInsets.only(left: 3),
+                              decoration: BoxDecoration(
+                                color: widget.accent,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

@@ -1,5 +1,6 @@
 import 'package:alphajournal/core/utils/share_actions.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_composer_card.dart';
+import 'dart:async' show unawaited;
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../widgets/community_comment_composer.dart';
@@ -11,6 +12,7 @@ import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_trade_setup_tile.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_edit_post_dialog.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_new_posts_pill.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_post_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_repost_dialog.dart';
 import 'package:alphajournal/features/copilot/copilot.dart';
@@ -79,12 +81,26 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
       if (!mounted) return;
       widget.repository.recordDetailExpand(widget.post.id);
       widget.repository.recordView(widget.post.id);
+      unawaited(widget.repository.ensureCommentsLoaded(widget.post.id));
+      widget.repository.watchPostComments(widget.post.id);
     });
     widget.repository.addListener(_onDataChanged);
   }
 
   @override
+  void didUpdateWidget(covariant CommunityPostDetailView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.post.id != widget.post.id) {
+      oldWidget.repository.unwatchPostComments(oldWidget.post.id);
+      _currentPost = widget.post;
+      unawaited(widget.repository.ensureCommentsLoaded(widget.post.id));
+      widget.repository.watchPostComments(widget.post.id);
+    }
+  }
+
+  @override
   void dispose() {
+    widget.repository.unwatchPostComments(widget.post.id);
     _mobileReplyFocusNode.dispose();
     _rightSidebarController.dispose();
     widget.repository.removeListener(_onDataChanged);
@@ -650,6 +666,34 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
                               ),
                             ),
                             SizedBox(height: context.sp(theme.spacing.lg)),
+                            if (widget.repository.pendingNewRepliesCount(
+                                      widget.post.id,
+                                    ) >
+                                    0 ||
+                                widget.repository.isLoadingNewReplies(
+                                  widget.post.id,
+                                )) ...<Widget>[
+                              Padding(
+                                padding: EdgeInsets.only(
+                                  bottom: context.sp(theme.spacing.sm),
+                                ),
+                                child: CommunityNewPostsPill(
+                                  count: widget.repository
+                                      .pendingNewRepliesCount(widget.post.id),
+                                  isLoading: widget.repository
+                                      .isLoadingNewReplies(widget.post.id),
+                                  singularLabel: 'reply',
+                                  pluralLabel: 'replies',
+                                  loadingLabel: 'Loading new replies...',
+                                  icon: Icons.forum_outlined,
+                                  onTap: () => unawaited(
+                                    widget.repository.loadPendingNewReplies(
+                                      widget.post.id,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                             UniversalCommentsSection(
                               targetId: widget.post.id,
                               targetType: 'post',
@@ -829,6 +873,36 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
                     _buildAuthorProfileCard(theme, author),
                   ],
                   SizedBox(height: context.sp(theme.spacing.md)),
+                  if (widget.repository.pendingNewRepliesCount(
+                            widget.post.id,
+                          ) >
+                          0 ||
+                      widget.repository.isLoadingNewReplies(
+                        widget.post.id,
+                      )) ...<Widget>[
+                    Padding(
+                      padding: EdgeInsets.only(
+                        bottom: context.sp(theme.spacing.sm),
+                      ),
+                      child: CommunityNewPostsPill(
+                        count: widget.repository.pendingNewRepliesCount(
+                          widget.post.id,
+                        ),
+                        isLoading: widget.repository.isLoadingNewReplies(
+                          widget.post.id,
+                        ),
+                        singularLabel: 'reply',
+                        pluralLabel: 'replies',
+                        loadingLabel: 'Loading new replies...',
+                        icon: Icons.forum_outlined,
+                        onTap: () => unawaited(
+                          widget.repository.loadPendingNewReplies(
+                            widget.post.id,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                   UniversalCommentsSection(
                     showPrimaryComposer: !isMobile,
                     targetId: widget.post.id,

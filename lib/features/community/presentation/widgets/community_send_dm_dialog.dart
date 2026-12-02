@@ -37,7 +37,7 @@ class CommunitySendDmDialog extends StatefulWidget {
       );
       return;
     }
-    final repo = repository ?? CommunityRepository();
+    final repo = CommunityRepositoryScope.resolve(repository);
     return showDialog<void>(
       context: context,
       builder: (BuildContext ctx) => Dialog(

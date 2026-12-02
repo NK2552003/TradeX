@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:alphajournal/core/utils/attachment_compression_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/app_constants.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/core/config/supabase_storage_egress.dart';
@@ -1288,6 +1289,17 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
       return current;
     }
 
+    // Throttle device-session heartbeats across cold app restarts (6-hour window)
+    // to eliminate redundant RPC writes and Postgres log ingestion.
+    final throttleKey = 'device_session_register:$currentSid';
+    if (await StaleCacheStore.isThrottleWindowActive(
+      throttleKey,
+      const Duration(hours: 6),
+      actor: user.id,
+    )) {
+      return current;
+    }
+
     try {
       final row = await client.rpc(
         'register_my_device_session',
@@ -1300,6 +1312,9 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
           'p_user_agent': current.userAgent,
           'p_location_hint': current.locationHint,
         },
+      );
+      unawaited(
+        StaleCacheStore.markThrottleWindow(throttleKey, actor: user.id),
       );
       if (row is Map) {
         return ActiveDeviceSession.fromJson(
@@ -1324,6 +1339,9 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
           'revoked_at': null,
           'last_active_at': DateTime.now().toUtc().toIso8601String(),
         });
+        unawaited(
+          StaleCacheStore.markThrottleWindow(throttleKey, actor: user.id),
+        );
       } catch (_) {}
     }
     return current;

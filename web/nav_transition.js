@@ -1879,6 +1879,39 @@
     return theme;
   }
 
+  var SUBDOMAIN_SPLASH_BRANDS = {
+    app: {
+      word: 'WORKSPACE',
+      ariaLabel: 'AlphaJournal Trading Workspace',
+      subtitle: 'AlphaJournal · Trading Desk',
+    },
+    community: {
+      word: 'PULSE',
+      ariaLabel: 'AlphaJournal Trader Pulse',
+      subtitle: 'AlphaJournal · Live Trader Threads',
+    },
+    affiliate: {
+      word: 'PARTNERS',
+      ariaLabel: 'AlphaJournal Partner Portal',
+      subtitle: 'AlphaJournal · Growth & Payouts',
+    },
+    admin: {
+      word: 'CONSOLE',
+      ariaLabel: 'AlphaJournal Control Console',
+      subtitle: 'AlphaJournal · Governance & Ops',
+    },
+    docs: {
+      word: 'DOCS',
+      ariaLabel: 'AlphaJournal Documentation',
+      subtitle: 'AlphaJournal · Guides & Policies',
+    },
+    status: {
+      word: 'STATUS',
+      ariaLabel: 'AlphaJournal System Status',
+      subtitle: 'AlphaJournal · Live Health',
+    },
+  };
+
   function resolveSplashBrand(hostname) {
     var rawHost = String(
       hostname ||
@@ -1911,11 +1944,20 @@
         isSubdomain: false,
       };
     }
+    var curated = SUBDOMAIN_SPLASH_BRANDS[clean];
+    if (curated) {
+      return {
+        word: curated.word,
+        ariaLabel: curated.ariaLabel,
+        subtitle: curated.subtitle,
+        isSubdomain: true,
+      };
+    }
     var titled = clean.charAt(0).toUpperCase() + clean.slice(1);
     return {
-      word: clean.toUpperCase(),
+      word: 'ALPHAJOURNAL',
       ariaLabel: 'AlphaJournal ' + titled,
-      subtitle: 'AlphaJournal',
+      subtitle: 'AlphaJournal · ' + titled,
       isSubdomain: true,
     };
   }

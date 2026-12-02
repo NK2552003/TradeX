@@ -24,6 +24,33 @@ enum CustomerSubdomain {
   };
 
   String get baseUrl => 'https://$host';
+
+  /// Human-readable product surface title shown instead of raw subdomain names.
+  String get displayName => switch (this) {
+    CustomerSubdomain.root => 'AlphaJournal',
+    CustomerSubdomain.app => 'Trading Workspace',
+    CustomerSubdomain.community => 'Trader Pulse',
+    CustomerSubdomain.affiliate => 'Partner Portal',
+    CustomerSubdomain.admin => 'Control Console',
+  };
+
+  /// Short uppercase-friendly pill/badge label for the product surface.
+  String get badgeLabel => switch (this) {
+    CustomerSubdomain.root => 'AlphaJournal',
+    CustomerSubdomain.app => 'Workspace',
+    CustomerSubdomain.community => 'Pulse',
+    CustomerSubdomain.affiliate => 'Partners',
+    CustomerSubdomain.admin => 'Console',
+  };
+
+  /// Concise descriptor displayed beneath the surface name during transitions.
+  String get tagline => switch (this) {
+    CustomerSubdomain.root => 'Intelligent market execution',
+    CustomerSubdomain.app => 'Journal, playbooks & live markets',
+    CustomerSubdomain.community => 'Live trader threads & setups',
+    CustomerSubdomain.affiliate => 'Referrals, creatives & payouts',
+    CustomerSubdomain.admin => 'Governance & operations',
+  };
 }
 
 /// URL codec shared by browser navigation and platform deep links.

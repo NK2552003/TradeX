@@ -1,3 +1,6 @@
+import 'dart:async' show unawaited;
+
+import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/customer_data_policy.dart';
 import 'package:alphajournal/core/config/customer_limitations.dart';
 import 'package:alphajournal/core/config/record_access.dart';
@@ -108,6 +111,11 @@ class WatchlistRepositoryImpl implements WatchlistRepository {
     );
   }
 
+  static const String _watchlistNamesCacheNs = 'watchlists_names_v1';
+  static const String _watchlistItemsCacheNs = 'watchlists_items_v1';
+  static const Duration _watchlistFreshTtl = Duration(minutes: 5);
+  static const Duration _watchlistMaxStale = Duration(days: 7);
+
   @override
   Future<List<AppTicker>> getWatchlistTickers({String? category}) async {
     List<AppTicker> items;
@@ -115,10 +123,45 @@ class WatchlistRepositoryImpl implements WatchlistRepository {
       final client = SupabaseConfig.client!;
       final user = client.auth.currentUser;
       if (user == null) throw StateError('Sign in to load your watchlists.');
-      final rows = await client
-          .from('watchlist_items')
-          .select('*, watchlists!inner(user_id, name)')
-          .eq('watchlists.user_id', user.id);
+      final cached = await StaleCacheStore.read<List<Map<String, dynamic>>>(
+        _watchlistItemsCacheNs,
+        actor: user.id,
+        decode: (raw) => raw is List
+            ? raw
+                  .whereType<Map>()
+                  .map((m) => Map<String, dynamic>.from(m))
+                  .toList()
+            : const <Map<String, dynamic>>[],
+        maxAge: _watchlistMaxStale,
+      );
+      List<Map<String, dynamic>> rows;
+      if (cached != null && cached.isFresh(_watchlistFreshTtl)) {
+        rows = cached.data;
+      } else {
+        try {
+          final remote = await client
+              .from('watchlist_items')
+              .select('ticker, category, is_favorite, watchlists!inner(user_id, name)')
+              .eq('watchlists.user_id', user.id);
+          rows = (remote as List)
+              .whereType<Map>()
+              .map((m) => Map<String, dynamic>.from(m))
+              .toList(growable: false);
+          unawaited(
+            StaleCacheStore.write(
+              _watchlistItemsCacheNs,
+              actor: user.id,
+              data: rows,
+            ),
+          );
+        } catch (_) {
+          if (cached != null) {
+            rows = cached.data;
+          } else {
+            rethrow;
+          }
+        }
+      }
       items = await Future.wait([
         for (final row in rows)
           _quoteTicker(
@@ -148,11 +191,34 @@ class WatchlistRepositoryImpl implements WatchlistRepository {
     final client = SupabaseConfig.client!;
     final user = client.auth.currentUser;
     if (user == null) throw StateError('Sign in to load watchlists.');
-    final rows = await client
-        .from('watchlists')
-        .select('name')
-        .eq('user_id', user.id);
-    return [for (final row in rows) row['name'] as String];
+    final cached = await StaleCacheStore.read<List<String>>(
+      _watchlistNamesCacheNs,
+      actor: user.id,
+      decode: (raw) =>
+          raw is List ? raw.map((e) => e.toString()).toList() : const <String>[],
+      maxAge: _watchlistMaxStale,
+    );
+    if (cached != null && cached.isFresh(_watchlistFreshTtl)) {
+      return List.of(cached.data);
+    }
+    try {
+      final rows = await client
+          .from('watchlists')
+          .select('name')
+          .eq('user_id', user.id);
+      final names = [for (final row in rows) row['name'] as String];
+      unawaited(
+        StaleCacheStore.write(
+          _watchlistNamesCacheNs,
+          actor: user.id,
+          data: names,
+        ),
+      );
+      return names;
+    } catch (_) {
+      if (cached != null) return List.of(cached.data);
+      rethrow;
+    }
   }
 
   @override
@@ -175,6 +241,7 @@ class WatchlistRepositoryImpl implements WatchlistRepository {
         'user_id': user.id,
         'name': clean,
       });
+      await StaleCacheStore.remove(_watchlistNamesCacheNs, actor: user.id);
     } else if (!_inMemoryWatchlists.contains(clean)) {
       await CustomerLimitations.assertCanCreateWatchlist(
         currentWatchlistCount: _inMemoryWatchlists.length,
@@ -200,6 +267,7 @@ class WatchlistRepositoryImpl implements WatchlistRepository {
         'watchlist_id': list['id'],
         'ticker': symbol,
       }, onConflict: 'watchlist_id,ticker');
+      await StaleCacheStore.remove(_watchlistItemsCacheNs, actor: user.id);
     } else if (!_inMemoryTickers.any((t) => t.symbol == symbol)) {
       _inMemoryTickers.add(await _quoteTicker(symbol));
     }
@@ -226,6 +294,7 @@ class WatchlistRepositoryImpl implements WatchlistRepository {
           .delete()
           .eq('watchlist_id', list['id'])
           .eq('ticker', symbol);
+      await StaleCacheStore.remove(_watchlistItemsCacheNs, actor: user.id);
     } else {
       _inMemoryTickers.removeWhere((t) => t.symbol == symbol);
     }

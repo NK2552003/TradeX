@@ -1,6 +1,8 @@
+import 'dart:async' show unawaited;
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/features/auth/data/services/supabase_auth_backend_service.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
@@ -137,15 +139,28 @@ class NotificationPrefsRepositoryImpl implements NotificationPrefsRepository {
     return h * 60 + m;
   }
 
+  static const String _syncThrottleKey = 'notification_prefs_sync';
+  static const Duration _syncFreshWindow = Duration(minutes: 30);
+
   @override
   Future<NotificationPrefsModel> getPreferences() async {
+    final localCached = await _loadLocalCache();
+    if (localCached != null) {
+      _applyPrefs(localCached);
+    }
     if (SupabaseConfig.isConfigured) {
       try {
         final client = SupabaseConfig.client!;
         final targetUserId = _targetUserId;
         if (targetUserId.isEmpty) {
-          final cached = await _loadLocalCache();
-          if (cached != null) _applyPrefs(cached);
+          return _prefs;
+        }
+        if (localCached != null &&
+            await StaleCacheStore.isThrottleWindowActive(
+              _syncThrottleKey,
+              _syncFreshWindow,
+              actor: targetUserId,
+            )) {
           return _prefs;
         }
 
@@ -155,6 +170,12 @@ class NotificationPrefsRepositoryImpl implements NotificationPrefsRepository {
             .eq('user_id', targetUserId)
             .maybeSingle();
 
+        unawaited(
+          StaleCacheStore.markThrottleWindow(
+            _syncThrottleKey,
+            actor: targetUserId,
+          ),
+        );
         if (data != null && data['notification_settings'] != null) {
           final settingsMap =
               data['notification_settings'] as Map<String, dynamic>;
@@ -168,10 +189,6 @@ class NotificationPrefsRepositoryImpl implements NotificationPrefsRepository {
       } catch (e) {
         debugPrint('NotificationPrefsRepositoryImpl.getPreferences error: $e');
       }
-    }
-    final local = await _loadLocalCache();
-    if (local != null) {
-      _applyPrefs(local);
     }
     return _prefs;
   }

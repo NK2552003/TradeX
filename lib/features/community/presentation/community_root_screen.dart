@@ -163,8 +163,12 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
   @override
   void initState() {
     super.initState();
-    _ownsRepo = widget.repository == null;
-    _repo = widget.repository ?? CommunityRepository();
+    final scoped = widget.repository ?? CommunityRepositoryScope.active;
+    _ownsRepo = scoped == null;
+    _repo = scoped ?? CommunityRepository();
+    if (_ownsRepo) {
+      CommunityRepositoryScope.register(_repo);
+    }
     _repo.addListener(_onRepoChanged);
     _repo.updateCurrentAuthor(_currentAuthor);
     unawaited(_repo.loadMarketData());

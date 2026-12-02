@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:alphajournal/features/market_data/data/asset_market_repository.dart';
 import 'package:alphajournal/features/market_data/presentation/market_root_screen.dart'
     deferred as deferred_market_root;
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -319,6 +320,7 @@ class _AppScaffoldState extends State<AppScaffold> {
     // Assistant screens read from. Without this, each scope lazily creates its
     // own detached repository and messages sent from other features never
     // appear in the Messages tab.
+    CommunityRepositoryScope.register(_communityRepo);
     MessagesRepositoryScope.repository = _messagesRepo;
     CopilotScope.repository = _aiRepo;
 
@@ -404,9 +406,11 @@ class _AppScaffoldState extends State<AppScaffold> {
   }
 
   void _syncPaidRepositoryAccess() {
-    _messagesRepo.setAccessEnabled(
-      AppEntitlement.messages.allows(_session.tier.value),
-    );
+    final tier = _session.tier.value;
+    _messagesRepo.setAccessEnabled(AppEntitlement.messages.allows(tier));
+    if (!AppEntitlement.marketIntelligence.allows(tier)) {
+      unawaited(AssetMarketRepository.shared.clearPaidCache());
+    }
   }
 
   void _onTierChanged() {

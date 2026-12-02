@@ -6,6 +6,7 @@ import 'package:alphajournal/core/app-ui/app_ui.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/core/markdown_kit/markdown_kit.dart';
+import 'package:alphajournal/features/settings/presentation/widgets/help/publication_reader.dart';
 
 import '../models/trader_skill.dart';
 import '../models/workspace.dart';
@@ -538,6 +539,41 @@ class _CopilotComposerState extends State<CopilotComposer> {
                 ),
               ),
             ],
+            UiGap.v(theme.spacing.xxs),
+            Text.rich(
+              TextSpan(
+                text:
+                    'AI output may be inaccurate and is not SEBI-registered investment, tax, or legal advice. ',
+                style: context.uiText.caption.copyWith(
+                  color: theme.colors.foregroundSubtle,
+                  fontSize: context.fs(10.5),
+                ),
+                children: <InlineSpan>[
+                  WidgetSpan(
+                    alignment: PlaceholderAlignment.baseline,
+                    baseline: TextBaseline.alphabetic,
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () =>
+                            PublicationReader.open(context, 'trading-risk'),
+                        child: Text(
+                          'Risk Disclaimer',
+                          style: context.uiText.caption.copyWith(
+                            color: theme.colors.primary,
+                            fontSize: context.fs(10.5),
+                            fontWeight: FontWeight.w600,
+                            decoration: TextDecoration.underline,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              textAlign: TextAlign.center,
+            ),
           ],
         );
       },

@@ -1910,7 +1910,7 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                                             const Expanded(
                                               child: _KpiPill(
                                                 label: 'Governance',
-                                                value: 'SEBI & ISO Compliant',
+                                                value: 'Policy & Audit Controls',
                                                 isPositive: null,
                                               ),
                                             ),
@@ -1969,7 +1969,7 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                                                 Expanded(
                                                   child: _KpiPill(
                                                     label: 'Governance',
-                                                    value: 'SEBI Compliant',
+                                                    value: 'Policy Controls',
                                                     isPositive: null,
                                                   ),
                                                 ),
@@ -4587,12 +4587,12 @@ class _AdminRiskAuditPreview extends StatelessWidget {
               _AdminAuditTile(
                 icon: Icons.shield_rounded,
                 iconColor: theme.colors.bullish,
-                title: 'System Security & KYC Sanction Check Passed',
+                title: 'Workspace Security & Access Check (Preview)',
                 subtitle:
-                    'Automated screening against SEBI & global FATF watchlists verified 12,480 accounts clean.',
+                    'Sample workspace security preview event. Live audit logs are recorded per account under platform access controls.',
                 timestamp: '1 min ago',
-                badgeLabel: 'VERIFIED',
-                badgeIntent: UiIntent.success,
+                badgeLabel: 'PREVIEW',
+                badgeIntent: UiIntent.info,
               ),
               const Divider(height: 20),
               _AdminAuditTile(
@@ -4995,7 +4995,7 @@ class _TraderPendingApprovalPostsPreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = context.ui;
-    final repo = repository ?? CommunityRepository();
+    final repo = CommunityRepositoryScope.resolve(repository);
 
     return ListenableBuilder(
       listenable: repo,
@@ -5105,7 +5105,7 @@ class _TraderActivityHistoryPreviewState
   }
 
   void _loadActivity() {
-    final repo = widget.repository ?? CommunityRepository();
+    final repo = CommunityRepositoryScope.resolve(widget.repository);
     final targetId = widget.authorId ?? widget.handle;
     _future = repo.fetchUserActivityHistory(targetId);
   }

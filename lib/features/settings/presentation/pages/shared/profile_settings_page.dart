@@ -2416,9 +2416,9 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                     ),
                     SizedBox(height: context.sp(theme.spacing.xs)),
                     AppSettingCard(
-                      title: 'Cryptographic SHA-256 Audit Trail Hashing',
+                      title: 'Timestamped Workspace Audit Exports',
                       description:
-                          'Generate immutable cryptographic audit packages for SEBI and exchange regulatory reviews.',
+                          'Generate timestamped export packages of your workspace logs for personal record-keeping.',
                       icon: Icons.security_rounded,
                       control: UiSwitch(
                         value: _adminAuditHashingEnabled,

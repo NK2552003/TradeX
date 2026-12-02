@@ -169,6 +169,43 @@ class CommunityFeedList extends StatelessWidget {
       return emptyContent;
     }
 
+    final Widget? footer = repository != null && posts.isNotEmpty
+        ? Padding(
+            padding: EdgeInsets.symmetric(
+              vertical: context.sp(context.ui.spacing.lg),
+            ),
+            child: Center(
+              child: repository!.isLoadingMore
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        SizedBox(
+                          width: context.sz(16),
+                          height: context.sz(16),
+                          child: const UiSkeleton(width: 16, height: 16),
+                        ),
+                        UiGap.h(context.ui.spacing.xs),
+                        Text(
+                          'Loading older threads...',
+                          style: context.uiText.caption.copyWith(
+                            color: context.uiColors.foregroundMuted,
+                          ),
+                        ),
+                      ],
+                    )
+                  : (!repository!.hasMorePosts
+                        ? Text(
+                            "You're all caught up",
+                            style: context.uiText.caption.copyWith(
+                              color: context.uiColors.foregroundSubtle,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          )
+                        : const SizedBox.shrink()),
+            ),
+          )
+        : null;
+
     Widget list = UiLazyList(
       controller: controller,
       padding: padding ?? EdgeInsets.zero,
@@ -222,6 +259,7 @@ class CommunityFeedList extends StatelessWidget {
               onQuote: onQuote,
             ),
             if (adSlot != null) ...[const UiDivider(spacing: 0), adSlot],
+            if (index == posts.length - 1 && footer != null) footer,
           ],
         );
       },

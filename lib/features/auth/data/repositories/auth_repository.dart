@@ -57,12 +57,17 @@ abstract class AuthRepository {
   /// Returns the current count of registered non-admin users.
   Future<int> getRegisteredUserCount() async => 0;
 
-  /// Register a new user with role, handler ID, email, password, and optional partner code or admin key.
+  /// Register a new user with role, handler ID, email, password, explicit DPDP Act legal consents, and optional partner code or admin key.
   Future<AuthResult> signUp({
     required UserRole role,
     required String handle,
     required String email,
     required String password,
+    bool acceptedTerms = false,
+    bool acceptedPrivacyPolicy = false,
+    String? termsVersion,
+    String? privacyPolicyVersion,
+    DateTime? dateOfBirth,
     String? referralCode,
     String? adminKey,
   });

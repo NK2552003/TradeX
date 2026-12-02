@@ -1,0 +1,602 @@
+import 'package:flutter/foundation.dart';
+import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/features/auth/models/auth_user_role.dart';
+import 'package:alphajournal/features/community/models/community_models.dart';
+
+/// Compact snapshot persisted to `StaleCacheStore` so killing and reopening the
+/// installed app renders the Community feed, notifications, bookmarks, and
+/// traders instantaneously from local stale cache instead of refetching the
+/// entire backend dataset.
+@immutable
+class CommunityFeedCacheSnapshot {
+  const CommunityFeedCacheSnapshot({
+    required this.posts,
+    this.bookmarkedPosts = const <CommunityPost>[],
+    this.suggestedTraders = const <CommunityAuthor>[],
+    this.followedAuthorIds = const <String>{},
+    this.followerAuthorIds = const <String>{},
+    this.outgoingBlockedUserIds = const <String>{},
+    this.incomingBlockedUserIds = const <String>{},
+    this.authorFollowersCount = const <String, int>{},
+    this.authorFollowingCount = const <String, int>{},
+    this.notifications = const <CommunityNotificationItem>[],
+    this.news = const <CommunityNewsItem>[],
+    this.trending = const <CommunityTrendItem>[],
+    this.loadedPostRows = 0,
+    this.hasMorePosts = true,
+  });
+
+  final List<CommunityPost> posts;
+  final List<CommunityPost> bookmarkedPosts;
+  final List<CommunityAuthor> suggestedTraders;
+  final Set<String> followedAuthorIds;
+  final Set<String> followerAuthorIds;
+  final Set<String> outgoingBlockedUserIds;
+  final Set<String> incomingBlockedUserIds;
+  final Map<String, int> authorFollowersCount;
+  final Map<String, int> authorFollowingCount;
+  final List<CommunityNotificationItem> notifications;
+  final List<CommunityNewsItem> news;
+  final List<CommunityTrendItem> trending;
+  final int loadedPostRows;
+  final bool hasMorePosts;
+}
+
+/// Type-safe JSON codec for persisting Community domain models in
+/// `StaleCacheStore`.
+class CommunityCacheCodec {
+  const CommunityCacheCodec._();
+
+  static const int schemaVersion = 1;
+
+  static Map<String, dynamic> encodeSnapshot(
+    CommunityFeedCacheSnapshot snapshot, {
+    int maxPosts = 36,
+    int maxBookmarks = 30,
+    int maxTraders = 40,
+    int maxNotifications = 50,
+    int maxNews = 25,
+  }) => <String, dynamic>{
+    'posts': snapshot.posts
+        .take(maxPosts)
+        .map((p) => encodePost(p, includeQuoted: true))
+        .toList(growable: false),
+    'bookmarked_posts': snapshot.bookmarkedPosts
+        .take(maxBookmarks)
+        .map((p) => encodePost(p, includeQuoted: false))
+        .toList(growable: false),
+    'suggested_traders': snapshot.suggestedTraders
+        .take(maxTraders)
+        .map(encodeAuthor)
+        .toList(growable: false),
+    'followed_ids': snapshot.followedAuthorIds.toList(growable: false),
+    'follower_ids': snapshot.followerAuthorIds.toList(growable: false),
+    'outgoing_blocked_ids': snapshot.outgoingBlockedUserIds.toList(
+      growable: false,
+    ),
+    'incoming_blocked_ids': snapshot.incomingBlockedUserIds.toList(
+      growable: false,
+    ),
+    'author_followers_count': snapshot.authorFollowersCount,
+    'author_following_count': snapshot.authorFollowingCount,
+    'notifications': snapshot.notifications
+        .take(maxNotifications)
+        .map(encodeNotification)
+        .toList(growable: false),
+    'news': snapshot.news
+        .take(maxNews)
+        .map(encodeNews)
+        .toList(growable: false),
+    'trending': snapshot.trending.map(encodeTrend).toList(growable: false),
+    'loaded_post_rows': snapshot.loadedPostRows,
+    'has_more_posts': snapshot.hasMorePosts,
+  };
+
+  static CommunityFeedCacheSnapshot decodeSnapshot(Object? raw) {
+    if (raw is! Map) {
+      return const CommunityFeedCacheSnapshot(posts: <CommunityPost>[]);
+    }
+    final map = Map<String, dynamic>.from(raw);
+    return CommunityFeedCacheSnapshot(
+      posts: _decodeList(map['posts'], decodePost),
+      bookmarkedPosts: _decodeList(map['bookmarked_posts'], decodePost),
+      suggestedTraders: _decodeList(map['suggested_traders'], decodeAuthor),
+      followedAuthorIds: _decodeStringSet(map['followed_ids']),
+      followerAuthorIds: _decodeStringSet(map['follower_ids']),
+      outgoingBlockedUserIds: _decodeStringSet(map['outgoing_blocked_ids']),
+      incomingBlockedUserIds: _decodeStringSet(map['incoming_blocked_ids']),
+      authorFollowersCount: _decodeIntMap(map['author_followers_count']),
+      authorFollowingCount: _decodeIntMap(map['author_following_count']),
+      notifications: _decodeList(map['notifications'], decodeNotification),
+      news: _decodeList(map['news'], decodeNews),
+      trending: _decodeList(map['trending'], decodeTrend),
+      loadedPostRows: (map['loaded_post_rows'] as num?)?.toInt() ?? 0,
+      hasMorePosts: map['has_more_posts'] as bool? ?? true,
+    );
+  }
+
+  static Map<String, dynamic> encodeAuthor(CommunityAuthor a) =>
+      <String, dynamic>{
+        'id': a.id,
+        'handle': a.handle,
+        'display_name': a.displayName,
+        'user_role': a.userRole.id,
+        if (a.avatarUrl != null) 'avatar_url': a.avatarUrl,
+        if (a.bio != null) 'bio': a.bio,
+        'tier': a.tier.name,
+        'subscription_tier': a.subscriptionTier,
+        'verified': a.rawVerified,
+        'is_following': a.isFollowing,
+        'followers': a.followers,
+        'following': a.following,
+        if (a.winRate != null) 'win_rate': a.winRate,
+        if (a.tradingStyle != null) 'trading_style': a.tradingStyle,
+        if (a.experienceLevel != null) 'experience_level': a.experienceLevel,
+        if (a.primaryMarket != null) 'primary_market': a.primaryMarket,
+        if (a.joinedDate != null) 'joined_date': a.joinedDate,
+        'posts_count': a.postsCount,
+        if (a.location != null) 'location': a.location,
+        if (a.website != null) 'website': a.website,
+        if (a.avgHoldDuration != null) 'avg_hold_duration': a.avgHoldDuration,
+        if (a.riskMantra != null) 'risk_mantra': a.riskMantra,
+      };
+
+  static CommunityAuthor decodeAuthor(Object? raw) {
+    final map = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : const <String, dynamic>{};
+    final subTier = map['subscription_tier']?.toString() ?? 'free';
+    final tierName = map['tier']?.toString() ?? subTier;
+    return CommunityAuthor(
+      id: map['id']?.toString() ?? '',
+      handle: map['handle']?.toString() ?? 'trader',
+      displayName: map['display_name']?.toString() ?? 'Trader',
+      userRole: UserRole.fromId(map['user_role']?.toString() ?? 'customer'),
+      avatarUrl: map['avatar_url']?.toString(),
+      bio: map['bio']?.toString(),
+      tier: AppTokens.parseTier(tierName),
+      subscriptionTier: subTier,
+      verified: map['verified'] == true,
+      isFollowing: map['is_following'] == true,
+      followers: (map['followers'] as num?)?.toInt() ?? 0,
+      following: (map['following'] as num?)?.toInt() ?? 0,
+      winRate: (map['win_rate'] as num?)?.toDouble(),
+      tradingStyle: map['trading_style']?.toString(),
+      experienceLevel: map['experience_level']?.toString(),
+      primaryMarket: map['primary_market']?.toString(),
+      joinedDate: map['joined_date']?.toString(),
+      postsCount: (map['posts_count'] as num?)?.toInt() ?? 0,
+      location: map['location']?.toString(),
+      website: map['website']?.toString(),
+      avgHoldDuration: map['avg_hold_duration']?.toString(),
+      riskMantra: map['risk_mantra']?.toString(),
+    );
+  }
+
+  static Map<String, dynamic> encodeTradeSetup(CommunityTradeSetup s) =>
+      <String, dynamic>{
+        'ticker': s.ticker,
+        'side': s.side,
+        'entry': s.entry,
+        if (s.exit != null) 'exit': s.exit,
+        if (s.stopLoss != null) 'stop_loss': s.stopLoss,
+        if (s.target != null) 'target': s.target,
+        if (s.rMultiple != null) 'r_multiple': s.rMultiple,
+        if (s.pnl != null) 'pnl': s.pnl,
+        if (s.isWin != null) 'is_win': s.isWin,
+        if (s.candlesFromImage) 'candles_from_image': true,
+      };
+
+  static CommunityTradeSetup decodeTradeSetup(Object? raw) {
+    final map = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : const <String, dynamic>{};
+    return CommunityTradeSetup(
+      ticker: map['ticker']?.toString() ?? '',
+      side: map['side']?.toString() ?? 'LONG',
+      entry: map['entry']?.toString() ?? '0',
+      exit: map['exit']?.toString(),
+      stopLoss: map['stop_loss']?.toString(),
+      target: map['target']?.toString(),
+      rMultiple: map['r_multiple']?.toString(),
+      pnl: map['pnl']?.toString(),
+      isWin: map['is_win'] as bool?,
+      candlesFromImage: map['candles_from_image'] == true,
+    );
+  }
+
+  static Map<String, dynamic> encodePoll(CommunityPoll poll) =>
+      <String, dynamic>{
+        'id': poll.id,
+        'question': poll.question,
+        'options': poll.options
+            .map(
+              (o) => <String, dynamic>{
+                'id': o.id,
+                'text': o.text,
+                'votes': o.votes,
+              },
+            )
+            .toList(growable: false),
+        if (poll.expiresAt != null)
+          'expires_at': poll.expiresAt!.toUtc().toIso8601String(),
+        if (poll.votedOptionIndex != null)
+          'voted_option_index': poll.votedOptionIndex,
+        if (poll.votedOptionIndices.isNotEmpty)
+          'voted_option_indices': poll.votedOptionIndices,
+        'allow_multiple': poll.allowMultiple,
+      };
+
+  static CommunityPoll decodePoll(Object? raw) {
+    final map = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : const <String, dynamic>{};
+    final rawOpts = map['options'] as List? ?? const <dynamic>[];
+    final options = <CommunityPollOption>[
+      for (final item in rawOpts.whereType<Map>())
+        CommunityPollOption(
+          id: item['id']?.toString() ?? '',
+          text: item['text']?.toString() ?? '',
+          votes: (item['votes'] as num?)?.toInt() ?? 0,
+        ),
+    ];
+    final votedIndices = (map['voted_option_indices'] as List? ?? const [])
+        .whereType<num>()
+        .map((n) => n.toInt())
+        .toList(growable: false);
+    return CommunityPoll(
+      id: map['id']?.toString() ?? '',
+      question: map['question']?.toString() ?? '',
+      options: options,
+      expiresAt: DateTime.tryParse(map['expires_at']?.toString() ?? ''),
+      votedOptionIndex: (map['voted_option_index'] as num?)?.toInt(),
+      votedOptionIndices: votedIndices,
+      allowMultiple: map['allow_multiple'] == true,
+    );
+  }
+
+  static Map<String, dynamic> encodeAttachment(AppWritingPostAttachment att) =>
+      <String, dynamic>{
+        'kind': att.source.kind.host,
+        'id': att.source.id,
+        'title': att.source.title,
+        if (att.source.subtitle != null) 'subtitle': att.source.subtitle,
+        'excerpt': att.excerpt,
+        'visibility': att.isPublic ? 'public' : 'private',
+        'updated_at': att.updatedAt.toUtc().toIso8601String(),
+        if (att.tags.isNotEmpty) 'tags': att.tags,
+        'has_media': att.hasMedia,
+        if (att.primaryTicker != null) 'primary_ticker': att.primaryTicker,
+      };
+
+  static AppWritingPostAttachment decodeAttachment(Object? raw) {
+    final map = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : const <String, dynamic>{};
+    final kind =
+        AppLinkKind.fromHost(map['kind']?.toString() ?? '') ?? AppLinkKind.note;
+    return AppWritingPostAttachment.manual(
+      source: AppLinkRef(
+        kind: kind,
+        id: map['id']?.toString() ?? '',
+        title: map['title']?.toString() ?? '',
+        subtitle: map['subtitle']?.toString(),
+      ),
+      excerpt: map['excerpt']?.toString() ?? '',
+      visibility: map['visibility'] == 'private'
+          ? AppRecordVisibility.private
+          : AppRecordVisibility.public,
+      updatedAt: DateTime.tryParse(map['updated_at']?.toString() ?? ''),
+      tags: _decodeStringList(map['tags']),
+      hasMedia: map['has_media'] == true,
+      primaryTicker: map['primary_ticker']?.toString(),
+    );
+  }
+
+  static Map<String, dynamic> encodePost(
+    CommunityPost p, {
+    bool includeQuoted = true,
+  }) => <String, dynamic>{
+    'id': p.id,
+    'author': encodeAuthor(p.author),
+    'body': p.body,
+    'created_at': p.createdAt.toUtc().toIso8601String(),
+    'is_pinned': p.isPinned,
+    'is_public': p.isPublic,
+    if (p.repostedBy != null) 'reposted_by': p.repostedBy,
+    if (p.tickers.isNotEmpty) 'tickers': p.tickers,
+    if (p.tags.isNotEmpty) 'tags': p.tags,
+    if (p.tradeSetup != null) 'trade_setup': encodeTradeSetup(p.tradeSetup!),
+    if (p.linkPreview != null)
+      'link_preview': <String, dynamic>{
+        'title': p.linkPreview!.title,
+        'domain': p.linkPreview!.domain,
+        if (p.linkPreview!.imageUrl != null)
+          'image_url': p.linkPreview!.imageUrl,
+        if (p.linkPreview!.description != null)
+          'description': p.linkPreview!.description,
+      },
+    if (p.imageUrl != null) 'image_url': p.imageUrl,
+    if (p.imageUrls.isNotEmpty) 'image_urls': p.imageUrls,
+    'likes': p.likes,
+    'comments': p.comments,
+    'reposts': p.reposts,
+    'views': p.views,
+    'liked': p.liked,
+    if (p.userReaction != null) 'user_reaction': p.userReaction,
+    if (p.reactions.isNotEmpty) 'reactions': p.reactions,
+    'reposted': p.reposted,
+    'bookmarked': p.bookmarked,
+    if (includeQuoted && p.quoted != null)
+      'quoted': encodePost(p.quoted!, includeQuoted: false),
+    if (p.attachment != null) 'attachment': encodeAttachment(p.attachment!),
+    if (p.poll != null) 'poll': encodePoll(p.poll!),
+    if (p.videoUrl != null) 'video_url': p.videoUrl,
+    if (p.gifUrl != null) 'gif_url': p.gifUrl,
+    if (p.sentiment != null) 'sentiment': p.sentiment!.name,
+    'reply_audience': p.replyAudience.name,
+    'is_desk_alert': p.isDeskAlert,
+    'is_edited': p.isEdited,
+    if (p.editedAt != null)
+      'edited_at': p.editedAt!.toUtc().toIso8601String(),
+    'moderation_status': p.moderationStatus,
+  };
+
+  static CommunityPost decodePost(Object? raw) {
+    final map = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : const <String, dynamic>{};
+    CommunityLinkPreview? linkPreview;
+    if (map['link_preview'] is Map) {
+      final lp = Map<String, dynamic>.from(map['link_preview'] as Map);
+      linkPreview = CommunityLinkPreview(
+        title: lp['title']?.toString() ?? '',
+        domain: lp['domain']?.toString() ?? '',
+        imageUrl: lp['image_url']?.toString(),
+        description: lp['description']?.toString(),
+      );
+    }
+    CommunitySentiment? sentiment;
+    final rawSentiment = map['sentiment']?.toString();
+    if (rawSentiment != null) {
+      for (final value in CommunitySentiment.values) {
+        if (value.name == rawSentiment) {
+          sentiment = value;
+          break;
+        }
+      }
+    }
+    CommunityReplyAudience replyAudience = CommunityReplyAudience.everyone;
+    final rawAudience = map['reply_audience']?.toString();
+    if (rawAudience != null) {
+      for (final value in CommunityReplyAudience.values) {
+        if (value.name == rawAudience) {
+          replyAudience = value;
+          break;
+        }
+      }
+    }
+    final imageUrls = _decodeStringList(map['image_urls']);
+    return CommunityPost(
+      id: map['id']?.toString() ?? '',
+      author: decodeAuthor(map['author']),
+      body: map['body']?.toString() ?? '',
+      createdAt:
+          DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+          DateTime.now(),
+      isPinned: map['is_pinned'] == true,
+      isPublic: map['is_public'] != false,
+      repostedBy: map['reposted_by']?.toString(),
+      tickers: _decodeStringList(map['tickers']),
+      tags: _decodeStringList(map['tags']),
+      tradeSetup: map['trade_setup'] is Map
+          ? decodeTradeSetup(map['trade_setup'])
+          : null,
+      linkPreview: linkPreview,
+      imageUrl: map['image_url']?.toString() ?? imageUrls.firstOrNull,
+      imageUrls: imageUrls,
+      likes: (map['likes'] as num?)?.toInt() ?? 0,
+      comments: (map['comments'] as num?)?.toInt() ?? 0,
+      reposts: (map['reposts'] as num?)?.toInt() ?? 0,
+      views: (map['views'] as num?)?.toInt() ?? 0,
+      liked: map['liked'] == true,
+      userReaction: map['user_reaction']?.toString(),
+      reactions: _decodeStringList(map['reactions']),
+      reposted: map['reposted'] == true,
+      bookmarked: map['bookmarked'] == true,
+      quoted: map['quoted'] is Map ? decodePost(map['quoted']) : null,
+      attachment: map['attachment'] is Map
+          ? decodeAttachment(map['attachment'])
+          : null,
+      poll: map['poll'] is Map ? decodePoll(map['poll']) : null,
+      videoUrl: map['video_url']?.toString(),
+      gifUrl: map['gif_url']?.toString(),
+      sentiment: sentiment,
+      replyAudience: replyAudience,
+      isDeskAlert: map['is_desk_alert'] == true,
+      isEdited: map['is_edited'] == true,
+      editedAt: DateTime.tryParse(map['edited_at']?.toString() ?? ''),
+      moderationStatus: map['moderation_status']?.toString() ?? 'approved',
+    );
+  }
+
+  static Map<String, dynamic> encodeComment(CommunityComment c) =>
+      <String, dynamic>{
+        'id': c.id,
+        'post_id': c.postId,
+        'author': encodeAuthor(c.author),
+        'body': c.body,
+        'created_at': c.createdAt.toUtc().toIso8601String(),
+        'likes': c.likes,
+        'liked': c.liked,
+        if (c.sentiment != null) 'sentiment': c.sentiment,
+        if (c.parentCommentId != null) 'parent_id': c.parentCommentId,
+        if (c.userReaction != null) 'user_reaction': c.userReaction,
+        if (c.reactions.isNotEmpty) 'reactions': c.reactions,
+        if (c.replies.isNotEmpty)
+          'replies': c.replies.map(encodeComment).toList(growable: false),
+      };
+
+  static CommunityComment decodeComment(Object? raw) {
+    final map = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : const <String, dynamic>{};
+    return CommunityComment(
+      id: map['id']?.toString() ?? '',
+      postId: map['post_id']?.toString() ?? '',
+      author: decodeAuthor(map['author']),
+      body: map['body']?.toString() ?? '',
+      createdAt:
+          DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+          DateTime.now(),
+      likes: (map['likes'] as num?)?.toInt() ?? 0,
+      liked: map['liked'] == true,
+      sentiment: map['sentiment']?.toString(),
+      parentCommentId: map['parent_id']?.toString(),
+      userReaction: map['user_reaction']?.toString(),
+      reactions: _decodeStringList(map['reactions']),
+      replies: _decodeList(map['replies'], decodeComment),
+    );
+  }
+
+  static Map<String, dynamic> encodeNotification(CommunityNotificationItem n) =>
+      <String, dynamic>{
+        'id': n.id,
+        if (n.actor != null) 'actor': encodeAuthor(n.actor!),
+        'type': n.type.name,
+        'created_at': n.createdAt.toUtc().toIso8601String(),
+        if (n.title != null) 'title': n.title,
+        if (n.body != null) 'body': n.body,
+        if (n.postSnippet != null) 'post_snippet': n.postSnippet,
+        if (n.postId != null) 'post_id': n.postId,
+        if (n.postImageUrl != null) 'post_image_url': n.postImageUrl,
+        if (n.data.isNotEmpty) 'data': n.data,
+        'read': n.read,
+        'is_following_back': n.isFollowingBack,
+      };
+
+  static CommunityNotificationItem decodeNotification(Object? raw) {
+    final map = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : const <String, dynamic>{};
+    CommunityNotificationType type = CommunityNotificationType.system;
+    final rawType = map['type']?.toString();
+    if (rawType != null) {
+      for (final candidate in CommunityNotificationType.values) {
+        if (candidate.name == rawType) {
+          type = candidate;
+          break;
+        }
+      }
+    }
+    return CommunityNotificationItem(
+      id: map['id']?.toString() ?? '',
+      actor: map['actor'] is Map ? decodeAuthor(map['actor']) : null,
+      type: type,
+      createdAt:
+          DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+          DateTime.now(),
+      title: map['title']?.toString(),
+      body: map['body']?.toString(),
+      postSnippet: map['post_snippet']?.toString(),
+      postId: map['post_id']?.toString(),
+      postImageUrl: map['post_image_url']?.toString(),
+      data: map['data'] is Map
+          ? Map<String, dynamic>.from(map['data'] as Map)
+          : const <String, dynamic>{},
+      read: map['read'] == true,
+      isFollowingBack: map['is_following_back'] == true,
+    );
+  }
+
+  static Map<String, dynamic> encodeNews(CommunityNewsItem item) =>
+      <String, dynamic>{
+        'id': item.id,
+        'headline': item.headline,
+        'source': item.source,
+        'published_at': item.publishedAt.toUtc().toIso8601String(),
+        if (item.summary != null) 'summary': item.summary,
+        'category': item.category,
+        'sentiment_score': item.sentimentScore,
+        if (item.articleUrl != null) 'article_url': item.articleUrl,
+        if (item.thumbnail != null) 'thumbnail': item.thumbnail,
+        if (item.relatedTickers.isNotEmpty)
+          'related_tickers': item.relatedTickers,
+        if (item.postCount != null) 'post_count': item.postCount,
+      };
+
+  static CommunityNewsItem decodeNews(Object? raw) {
+    final map = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : const <String, dynamic>{};
+    return CommunityNewsItem(
+      id: map['id']?.toString() ?? '',
+      headline: map['headline']?.toString() ?? '',
+      source: map['source']?.toString() ?? 'Market wire',
+      publishedAt:
+          DateTime.tryParse(map['published_at']?.toString() ?? '') ??
+          DateTime(1970),
+      summary: map['summary']?.toString(),
+      category: map['category']?.toString() ?? 'News',
+      sentimentScore: (map['sentiment_score'] as num?)?.toDouble() ?? 0.0,
+      articleUrl: map['article_url']?.toString(),
+      thumbnail: map['thumbnail']?.toString(),
+      relatedTickers: _decodeStringList(map['related_tickers']),
+      postCount: map['post_count']?.toString(),
+    );
+  }
+
+  static Map<String, dynamic> encodeTrend(CommunityTrendItem t) =>
+      <String, dynamic>{
+        'id': t.id,
+        'topic': t.topic,
+        'category': t.category,
+        if (t.postCount != null) 'post_count': t.postCount,
+      };
+
+  static CommunityTrendItem decodeTrend(Object? raw) {
+    final map = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : const <String, dynamic>{};
+    return CommunityTrendItem(
+      id: map['id']?.toString() ?? '',
+      topic: map['topic']?.toString() ?? '',
+      category: map['category']?.toString() ?? '',
+      postCount: map['post_count']?.toString(),
+    );
+  }
+
+  static List<T> _decodeList<T>(
+    Object? raw,
+    T Function(Object? item) decodeItem,
+  ) {
+    if (raw is! List) return <T>[];
+    return raw.map(decodeItem).toList();
+  }
+
+  static List<String> _decodeStringList(Object? raw) {
+    if (raw is! List) return const <String>[];
+    return raw
+        .map((e) => e.toString())
+        .where((s) => s.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  static Set<String> _decodeStringSet(Object? raw) {
+    if (raw is! List) return <String>{};
+    return raw.map((e) => e.toString()).where((s) => s.isNotEmpty).toSet();
+  }
+
+  static Map<String, int> _decodeIntMap(Object? raw) {
+    if (raw is! Map) return <String, int>{};
+    final out = <String, int>{};
+    raw.forEach((key, value) {
+      final id = key.toString();
+      final count = (value as num?)?.toInt();
+      if (id.isNotEmpty && count != null) {
+        out[id] = count;
+      }
+    });
+    return out;
+  }
+}

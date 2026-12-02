@@ -1,5 +1,7 @@
+import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/record_access.dart';
 import 'package:alphajournal/core/data/owned_record_writer.dart';
+import 'community_cache_codec.dart';
 import 'community_post_writer.dart';
 import '../models/community_activity.dart';
 import 'workspace_attachment_service.dart';
@@ -35,9 +37,9 @@ part 'community_activity_repository.dart';
 /// Reactive repository backing the community platform with live Supabase sync
 /// and offline resilience.
 class CommunityRepository extends ChangeNotifier {
-  CommunityRepository() {
+  CommunityRepository({bool autoFetch = true}) {
     _initSeedData();
-    if (SupabaseConfig.isConfigured) {
+    if (autoFetch && SupabaseConfig.isConfigured) {
       unawaited(init());
     }
   }
@@ -55,20 +57,48 @@ class CommunityRepository extends ChangeNotifier {
   }) => _fetchReactions(targetId, comment: comment);
   static const int _postsPageSize = 30;
   static const Duration _realtimeDebounce = Duration(seconds: 5);
-  static const Duration _newPostsPollInterval = Duration(seconds: 15);
-  static const Duration _newPostPublishGraceWindow = Duration(minutes: 5);
+  static const Duration _realtimeConnectedPollInterval = Duration(minutes: 3);
+  static const Duration _realtimeDegradedPollInterval = Duration(seconds: 45);
+  static const Duration _newPostPublishGraceWindow = Duration(seconds: 90);
+  static const Duration _feedFreshTtl = Duration(minutes: 2);
+  static const Duration _feedMaxStaleAge = Duration(days: 7);
+  static const Duration _newPostsCheckCooldown = Duration(seconds: 12);
+  static const Duration _bookmarksFreshTtl = Duration(minutes: 10);
+  static const Duration _commentsFreshTtl = Duration(minutes: 2);
+  static const String _feedCacheNamespace = 'community_feed';
+  static const String _commentsCacheNamespacePrefix = 'community_comments:';
+  static const String _viewedPostsNamespace = 'community_viewed_posts';
 
   bool _initialized = false;
   bool _subscribedToRealtime = false;
+  bool _isRealtimeConnected = false;
   bool _visibilityListenerAttached = false;
   bool _hasCompletedInitialFeedFetch = false;
+  bool _hydratedFromCache = false;
   bool _isLoading = false;
   bool _isLoadingMore = false;
   bool _isLoadingNewPosts = false;
+  bool _isRefreshingIncremental = false;
   bool _checkingForNewPosts = false;
   bool _hasLoadedFollows = false;
   String _followLoadedForUserId = '';
   bool _pendingFollowRefresh = false;
+  DateTime? _lastFeedSyncedAt;
+  DateTime? _lastNewPostsCheckAt;
+  DateTime? _lastBookmarksSyncedAt;
+  Future<void>? _bookmarksLoadFuture;
+  final Map<String, DateTime> _commentsSyncedAtByPost = <String, DateTime>{};
+  final Map<String, Future<List<CommunityComment>>> _commentLoadsByPost =
+      <String, Future<List<CommunityComment>>>{};
+  final Map<String, List<String>> _pendingNewReplyIdsByPost =
+      <String, List<String>>{};
+  final Map<String, bool> _loadingNewRepliesByPost = <String, bool>{};
+  final Set<String> _locallyCreatedCommentIds = <String>{};
+  RealtimeChannel? _activeCommentsChannel;
+  String? _activeCommentsPostId;
+  bool _persistCacheScheduled = false;
+  final Set<String> _pendingViewFlushIds = <String>{};
+  Timer? _viewFlushTimer;
   final Set<String> _pendingFollowWrites = <String>{};
   final Set<String> _loadedAuthorPostIds = <String>{};
   final Map<String, Future<void>> _authorPostLoads = <String, Future<void>>{};
@@ -92,14 +122,25 @@ class CommunityRepository extends ChangeNotifier {
 
   /// Overrideable poll interval for deterministic widget/unit tests.
   @visibleForTesting
-  Duration newPostsPollIntervalOverride = _newPostsPollInterval;
+  Duration? newPostsPollIntervalOverride;
 
   bool get isLoading => _isLoading;
   bool get isLoadingMore => _isLoadingMore;
   bool get isLoadingNewPosts => _isLoadingNewPosts;
+  bool get isRefreshingIncremental => _isRefreshingIncremental;
+  bool get hydratedFromCache => _hydratedFromCache;
+  DateTime? get lastFeedSyncedAt => _lastFeedSyncedAt;
+  bool get isRealtimeConnected => _isRealtimeConnected;
   bool get hasLoadedFollows => _hasLoadedFollows;
   bool get hasMorePosts => _hasMorePosts;
   int get pendingNewPostsCount => _pendingNewPostIds.length;
+  int pendingNewRepliesCount(String postId) =>
+      _pendingNewReplyIdsByPost[postId]?.length ?? 0;
+  bool isLoadingNewReplies(String postId) =>
+      _loadingNewRepliesByPost[postId] ?? false;
+  bool hasLoadedCommentsForPost(String postId) =>
+      _commentsSyncedAtByPost.containsKey(postId) ||
+      (_commentsByPost[postId]?.isNotEmpty ?? false);
   List<String> get pendingNewPostIds =>
       List<String>.unmodifiable(_pendingNewPostIds);
   List<CommunityAuthor> get pendingNewPostAuthors {
@@ -177,13 +218,176 @@ class CommunityRepository extends ChangeNotifier {
     } catch (_) {}
   }
 
+  Duration get _effectivePollInterval {
+    if (newPostsPollIntervalOverride != null) {
+      return newPostsPollIntervalOverride!;
+    }
+    return _isRealtimeConnected
+        ? _realtimeConnectedPollInterval
+        : _realtimeDegradedPollInterval;
+  }
+
+  /// Hydrates the feed, follows, notifications, news, and recent viewed IDs
+  /// from persistent storage so cold app restarts render instantaneously
+  /// without re-downloading entire backend collections.
+  Future<bool> hydrateFromPersistentCache({String? actorOverride}) async {
+    final String actor = actorOverride ?? _resolveUserId();
+    try {
+      final viewed = await StaleCacheStore.readRecentIdSet(
+        _viewedPostsNamespace,
+        actor: actor,
+      );
+      if (viewed.isNotEmpty) {
+        _viewedPostIds.addAll(viewed);
+      }
+
+      final envelope = await StaleCacheStore.read<CommunityFeedCacheSnapshot>(
+        _feedCacheNamespace,
+        actor: actor,
+        decode: CommunityCacheCodec.decodeSnapshot,
+        expectedVersion: CommunityCacheCodec.schemaVersion,
+        maxAge: _feedMaxStaleAge,
+      );
+      if (envelope == null || _disposed) return false;
+      final snap = envelope.data;
+      if (snap.posts.isEmpty && snap.notifications.isEmpty) return false;
+
+      _forYouPosts = List<CommunityPost>.from(snap.posts);
+      if (snap.bookmarkedPosts.isNotEmpty) {
+        _bookmarkedPosts = List<CommunityPost>.from(snap.bookmarkedPosts);
+      }
+      if (snap.suggestedTraders.isNotEmpty) {
+        _suggestedTraders = List<CommunityAuthor>.from(snap.suggestedTraders);
+        _leaderboard = _rankLeaderboardEntries(
+          authors: _suggestedTraders,
+          period: '1M',
+        );
+        _leaderboardByPeriod['1M'] = _leaderboard;
+      }
+      if (snap.followedAuthorIds.isNotEmpty ||
+          snap.followerAuthorIds.isNotEmpty) {
+        _followedAuthorIds
+          ..clear()
+          ..addAll(snap.followedAuthorIds);
+        _followerAuthorIds
+          ..clear()
+          ..addAll(snap.followerAuthorIds);
+        _hasLoadedFollows = true;
+        _followLoadedForUserId = actor;
+      }
+      if (snap.outgoingBlockedUserIds.isNotEmpty ||
+          snap.incomingBlockedUserIds.isNotEmpty) {
+        _outgoingBlockedUserIds = Set<String>.from(snap.outgoingBlockedUserIds);
+        _incomingBlockedUserIds = Set<String>.from(snap.incomingBlockedUserIds);
+        _blockedUsers = <String>{
+          ..._outgoingBlockedUserIds,
+          ..._incomingBlockedUserIds,
+        };
+      }
+      _authorFollowersCount.addAll(snap.authorFollowersCount);
+      _authorFollowingCount.addAll(snap.authorFollowingCount);
+      if (snap.notifications.isNotEmpty) {
+        _notifications = List<CommunityNotificationItem>.from(
+          snap.notifications,
+        );
+      }
+      if (snap.news.isNotEmpty) {
+        _news = List<CommunityNewsItem>.from(snap.news);
+      }
+      if (snap.trending.isNotEmpty) {
+        _trending = List<CommunityTrendItem>.from(snap.trending);
+      }
+      _loadedPostRows = snap.loadedPostRows > 0
+          ? snap.loadedPostRows
+          : _forYouPosts.length;
+      _hasMorePosts = snap.hasMorePosts;
+      _feedWatermarkCreatedAt =
+          envelope.watermark ?? _computeNewestPostCreatedAt(_forYouPosts);
+      _lastFeedSyncedAt = envelope.cachedAt;
+      _hydratedFromCache = true;
+      _hasCompletedInitialFeedFetch = _forYouPosts.isNotEmpty;
+      _rebuildDerivedFeedCollections();
+      _rebuildBookmarks();
+      if (!_disposed) notifyListeners();
+      return true;
+    } catch (e) {
+      debugPrint('[CommunityRepository] hydrateFromPersistentCache error: $e');
+      return false;
+    }
+  }
+
+  /// Schedules a coalesced disk write of the current community state without
+  /// holding a long-lived timer open across widget test tearDown boundaries.
+  void _schedulePersistCache() {
+    if (_disposed || _persistCacheScheduled) return;
+    _persistCacheScheduled = true;
+    scheduleMicrotask(() {
+      _persistCacheScheduled = false;
+      if (!_disposed) {
+        unawaited(persistCacheNow());
+      }
+    });
+  }
+
+  /// Immediately persists the current community snapshot to `StaleCacheStore`.
+  Future<bool> persistCacheNow({String? actorOverride}) async {
+    if (_disposed) return false;
+    final String actor = actorOverride ?? _resolveUserId();
+    if (_forYouPosts.isEmpty && _notifications.isEmpty) return false;
+    final snapshot = CommunityFeedCacheSnapshot(
+      posts: _forYouPosts,
+      bookmarkedPosts: _bookmarkedPosts,
+      suggestedTraders: _suggestedTraders,
+      followedAuthorIds: _followedAuthorIds,
+      followerAuthorIds: _followerAuthorIds,
+      outgoingBlockedUserIds: _outgoingBlockedUserIds,
+      incomingBlockedUserIds: _incomingBlockedUserIds,
+      authorFollowersCount: _authorFollowersCount,
+      authorFollowingCount: _authorFollowingCount,
+      notifications: _notifications,
+      news: _news,
+      trending: _trending,
+      loadedPostRows: _loadedPostRows,
+      hasMorePosts: _hasMorePosts,
+    );
+    final watermark =
+        _feedWatermarkCreatedAt ?? _computeNewestPostCreatedAt(_forYouPosts);
+    return StaleCacheStore.write(
+      _feedCacheNamespace,
+      actor: actor,
+      data: CommunityCacheCodec.encodeSnapshot(snapshot),
+      watermark: watermark,
+      version: CommunityCacheCodec.schemaVersion,
+    );
+  }
+
   Future<void> init() async {
     if (_initialized) return;
     _initialized = true;
 
+    final bool hydrated = await hydrateFromPersistentCache();
+    if (_disposed) return;
+
     if (SupabaseConfig.isConfigured) {
       _initRealtime();
-      await fetchFromSupabase();
+      subscribeToRealtimeNotifications();
+      if (hydrated && _forYouPosts.isNotEmpty) {
+        // Stale-while-revalidate: keep showing the cached feed immediately,
+        // surface any newly published posts via the "X new posts" pill instead
+        // of re-downloading the entire feed, and only refresh live counters +
+        // delta notifications when the cache age exceeds the freshness window.
+        unawaited(checkForNewPostsNow());
+        final bool isFresh =
+            _lastFeedSyncedAt != null &&
+            DateTime.now().toUtc().difference(_lastFeedSyncedAt!) <=
+                _feedFreshTtl;
+        if (!isFresh) {
+          unawaited(syncVisiblePostCounters());
+          unawaited(fetchNewNotificationsFromSupabase());
+        }
+      } else {
+        await fetchFromSupabase();
+      }
     }
   }
 
@@ -205,8 +409,9 @@ class CommunityRepository extends ChangeNotifier {
     }
   }
 
-  /// Registers an active feed watcher so new posts are periodically checked
-  /// while the feed is visible (in addition to Supabase Realtime push events).
+  /// Registers an active feed watcher so new posts are checked while the feed
+  /// is visible (supplementing Supabase Realtime push events at a low-egress
+  /// safety-net cadence).
   void beginNewPostsPolling() {
     if (_disposed) return;
     _newPostsWatchers++;
@@ -235,7 +440,7 @@ class CommunityRepository extends ChangeNotifier {
     if (_disposed || _newPostsWatchers <= 0) return;
     if (!SupabaseConfig.isConfigured && !enablePollingWithoutSupabase) return;
     _newPostsPollTimer?.cancel();
-    _newPostsPollTimer = Timer.periodic(newPostsPollIntervalOverride, (_) {
+    _newPostsPollTimer = Timer.periodic(_effectivePollInterval, (_) {
       if (_disposed || _newPostsWatchers <= 0) {
         _newPostsPollTimer?.cancel();
         _newPostsPollTimer = null;
@@ -404,6 +609,7 @@ class CommunityRepository extends ChangeNotifier {
         _forYouPosts = List<CommunityPost>.of(_forYouPosts)
           ..[existingIndex] = updated;
         _rebuildDerivedFeedCollections();
+        _schedulePersistCache();
         if (!_disposed) notifyListeners();
       }
       return;
@@ -441,14 +647,21 @@ class CommunityRepository extends ChangeNotifier {
     if (queued && !_disposed) {
       notifyListeners();
       if (cachedAuthor == null && SupabaseConfig.isConfigured) {
-        unawaited(checkForNewPosts());
+        unawaited(checkForNewPostsNow());
       }
     }
   }
 
   /// Lightweight, bounded check for newly published public posts that have not
-  /// yet been fetched into the local feed. Does not replace or refresh the feed.
-  Future<int> checkForNewPosts() async {
+  /// yet been fetched into the local feed. Uses the compact server delta RPC
+  /// (`community_feed_delta_check`) first to minimize egress & PostgREST logs,
+  /// and falls back to a slim column query if the RPC is not yet deployed.
+  Future<int> checkForNewPosts() => _checkForNewPostsInternal(force: false);
+
+  /// Forces a delta check immediately, bypassing the local cooldown window.
+  Future<int> checkForNewPostsNow() => _checkForNewPostsInternal(force: true);
+
+  Future<int> _checkForNewPostsInternal({required bool force}) async {
     if (_disposed ||
         _checkingForNewPosts ||
         _isLoading ||
@@ -457,40 +670,63 @@ class CommunityRepository extends ChangeNotifier {
         !_hasCompletedInitialFeedFetch) {
       return 0;
     }
+    if (!force &&
+        !enablePollingWithoutSupabase &&
+        _lastNewPostsCheckAt != null &&
+        DateTime.now().difference(_lastNewPostsCheckAt!) <
+            _newPostsCheckCooldown) {
+      return 0;
+    }
     _checkingForNewPosts = true;
+    _lastNewPostsCheckAt = DateTime.now();
     try {
       final client = SupabaseConfig.client!;
       final DateTime? watermark =
           _feedWatermarkCreatedAt ?? _computeNewestPostCreatedAt(_forYouPosts);
+      final String? sinceIso = watermark
+          ?.subtract(_newPostPublishGraceWindow)
+          .toUtc()
+          .toIso8601String();
 
-      final dynamic query = client
-          .from('community_posts')
-          .select(
-            'id, author_id, created_at, '
-            'profiles!community_posts_author_id_fkey(id, handle, display_name, avatar_url, role, verified, subscription_tier)',
-          )
-          .eq('is_public', true)
-          .eq('moderation_status', 'approved');
+      List<Map<String, dynamic>> rows = const <Map<String, dynamic>>[];
+      bool usedRpc = false;
+      try {
+        final dynamic rpcRes = await client.rpc(
+          'community_feed_delta_check',
+          params: <String, dynamic>{
+            'p_since': sinceIso,
+            'p_limit': _postsPageSize,
+          },
+        );
+        if (rpcRes is List) {
+          rows = rpcRes.whereType<Map<String, dynamic>>().toList();
+          usedRpc = true;
+        }
+      } on PostgrestException catch (error) {
+        if (error.code != 'PGRST202' && error.code != '42883') rethrow;
+      }
 
-      final dynamic scoped = watermark != null
-          ? query.gte(
-              'created_at',
-              watermark
-                  .subtract(_newPostPublishGraceWindow)
-                  .toUtc()
-                  .toIso8601String(),
+      if (!usedRpc) {
+        final dynamic query = client
+            .from('community_posts')
+            .select(
+              'id, author_id, created_at, '
+              'profiles!community_posts_author_id_fkey(id, handle, display_name, avatar_url, role, verified, subscription_tier)',
             )
-          : query;
+            .eq('is_public', true)
+            .eq('moderation_status', 'approved');
 
-      final dynamic res = await scoped
-          .order('created_at', ascending: false)
-          .limit(_postsPageSize);
+        final dynamic scoped = sinceIso != null
+            ? query.gte('created_at', sinceIso)
+            : query;
+
+        final dynamic res = await scoped
+            .order('created_at', ascending: false)
+            .limit(_postsPageSize);
+        rows = (res as List).whereType<Map<String, dynamic>>().toList();
+      }
 
       if (_disposed) return 0;
-
-      final List<Map<String, dynamic>> rows = (res as List)
-          .whereType<Map<String, dynamic>>()
-          .toList();
 
       final Set<String> existingIds = _forYouPosts.map((p) => p.id).toSet();
       final List<({String id, CommunityAuthor author})> discovered =
@@ -505,9 +741,20 @@ class CommunityRepository extends ChangeNotifier {
             _blockedUsers.contains(authorId)) {
           continue;
         }
+        final Map<String, dynamic>? profileMap = usedRpc
+            ? <String, dynamic>{
+                'id': authorId,
+                'handle': row['author_handle'],
+                'display_name': row['author_display_name'],
+                'avatar_url': row['author_avatar_url'],
+                'role': row['author_role'],
+                'verified': row['author_verified'],
+                'subscription_tier': row['author_subscription_tier'],
+              }
+            : row['profiles'] as Map<String, dynamic>?;
         final CommunityAuthor author = mapProfileToCommunityAuthor(
           authorId: authorId,
-          authorProfile: row['profiles'] as Map<String, dynamic>?,
+          authorProfile: profileMap,
           isFollowing: _followedAuthorIds.contains(authorId),
         );
         discovered.add((id: id, author: author));
@@ -536,13 +783,171 @@ class CommunityRepository extends ChangeNotifier {
     }
   }
 
+  /// Pull-to-refresh incremental sync: fetches ONLY newly published posts,
+  /// updates live engagement counters for currently cached posts in a single
+  /// compact RPC, and delta-fetches any newer notifications instead of
+  /// re-downloading the entire feed + comments + profiles + bookmarks.
+  Future<({int newPostsLoaded, bool updatedCounters})>
+  refreshFeedIncremental() async {
+    refreshError = null;
+    if (_disposed) return (newPostsLoaded: 0, updatedCounters: false);
+    if (!SupabaseConfig.isConfigured) {
+      if (!CustomerDataPolicy.allowDemo) {
+        refreshError = 'Sign in to refresh community posts.';
+      }
+      return (newPostsLoaded: 0, updatedCounters: false);
+    }
+    if (_forYouPosts.isEmpty) {
+      await fetchFromSupabase();
+      return (
+        newPostsLoaded: _forYouPosts.length,
+        updatedCounters: _forYouPosts.isNotEmpty,
+      );
+    }
+    if (_isRefreshingIncremental) {
+      return (newPostsLoaded: 0, updatedCounters: false);
+    }
+    _isRefreshingIncremental = true;
+    notifyListeners();
+    try {
+      await checkForNewPostsNow();
+      List<CommunityPost> loaded = const <CommunityPost>[];
+      if (_pendingNewPostIds.isNotEmpty) {
+        loaded = await loadPendingNewPosts();
+      }
+      final bool countersUpdated = await syncVisiblePostCounters();
+      unawaited(fetchNewNotificationsFromSupabase());
+      _lastFeedSyncedAt = DateTime.now().toUtc();
+      _schedulePersistCache();
+      return (newPostsLoaded: loaded.length, updatedCounters: countersUpdated);
+    } catch (e) {
+      refreshError = 'Could not check for new posts right now.';
+      debugPrint('[CommunityRepository] refreshFeedIncremental error: $e');
+      return (newPostsLoaded: 0, updatedCounters: false);
+    } finally {
+      _isRefreshingIncremental = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  /// Refreshes live engagement counters (`likes`, `comments`, `reposts`,
+  /// `views`, `is_pinned`, visibility) for up to 40 cached feed posts using a
+  /// single compact RPC call (`community_posts_counters_sync`).
+  Future<bool> syncVisiblePostCounters() async {
+    if (_disposed || !SupabaseConfig.isConfigured || _forYouPosts.isEmpty) {
+      return false;
+    }
+    final List<String> ids = _forYouPosts
+        .map((p) => p.id)
+        .where(_isUuid)
+        .take(40)
+        .toList(growable: false);
+    if (ids.isEmpty) return false;
+
+    try {
+      final client = SupabaseConfig.client!;
+      List<Map<String, dynamic>> rows = const <Map<String, dynamic>>[];
+      try {
+        final dynamic rpcRes = await client.rpc(
+          'community_posts_counters_sync',
+          params: <String, dynamic>{'p_post_ids': ids},
+        );
+        if (rpcRes is List) {
+          rows = rpcRes.whereType<Map<String, dynamic>>().toList();
+        }
+      } on PostgrestException catch (error) {
+        if (error.code != 'PGRST202' && error.code != '42883') rethrow;
+        final dynamic fallbackRes = await client
+            .from('community_posts')
+            .select(
+              'id, likes_count, comments_count, reposts_count, views_count, '
+              'is_pinned, is_public, moderation_status',
+            )
+            .inFilter('id', ids);
+        rows = (fallbackRes as List).whereType<Map<String, dynamic>>().toList();
+      }
+
+      if (_disposed) return false;
+      final Map<String, Map<String, dynamic>> byId =
+          <String, Map<String, dynamic>>{
+            for (final r in rows)
+              if ((r['id']?.toString() ?? '').isNotEmpty) r['id'].toString(): r,
+          };
+
+      final String currentUid = _resolveUserId();
+      bool changed = false;
+      final List<CommunityPost> nextPosts = <CommunityPost>[];
+      for (final CommunityPost p in _forYouPosts) {
+        final Map<String, dynamic>? fresh = byId[p.id];
+        if (fresh == null) {
+          // Keep locally cached posts even if not part of the top-40 sync slice.
+          nextPosts.add(p);
+          continue;
+        }
+        final bool nextPublic = fresh['is_public'] as bool? ?? p.isPublic;
+        final String nextMod =
+            fresh['moderation_status']?.toString() ?? p.moderationStatus;
+        final bool visible =
+            (nextPublic && nextMod.toLowerCase() != 'rejected') ||
+            (p.author.id.isNotEmpty && p.author.id == currentUid);
+        if (!visible) {
+          changed = true;
+          continue;
+        }
+        final int nextLikes = (fresh['likes_count'] as num?)?.toInt() ?? p.likes;
+        final int nextComments =
+            (fresh['comments_count'] as num?)?.toInt() ?? p.comments;
+        final int nextReposts =
+            (fresh['reposts_count'] as num?)?.toInt() ?? p.reposts;
+        final int nextViews =
+            (fresh['views_count'] as num?)?.toInt() ?? p.views;
+        final bool nextPinned = fresh['is_pinned'] as bool? ?? p.isPinned;
+        if (nextLikes != p.likes ||
+            nextComments != p.comments ||
+            nextReposts != p.reposts ||
+            nextViews != p.views ||
+            nextPinned != p.isPinned ||
+            nextPublic != p.isPublic ||
+            nextMod != p.moderationStatus) {
+          nextPosts.add(
+            p.copyWith(
+              likes: nextLikes,
+              comments: nextComments,
+              reposts: nextReposts,
+              views: nextViews,
+              isPinned: nextPinned,
+              isPublic: nextPublic,
+              moderationStatus: nextMod,
+            ),
+          );
+          changed = true;
+        } else {
+          nextPosts.add(p);
+        }
+      }
+
+      _lastFeedSyncedAt = DateTime.now().toUtc();
+      if (changed) {
+        _forYouPosts = nextPosts;
+        _rebuildDerivedFeedCollections();
+        _rebuildBookmarks();
+        _schedulePersistCache();
+        if (!_disposed) notifyListeners();
+      }
+      return changed;
+    } catch (e) {
+      debugPrint('[CommunityRepository] syncVisiblePostCounters error: $e');
+      return false;
+    }
+  }
+
   /// Fetches ONLY the remaining pending new posts and prepends them to the feed
   /// without refreshing the whole page or resetting already-loaded posts.
   Future<List<CommunityPost>> loadPendingNewPosts() async {
     if (_disposed || _isLoadingNewPosts) return const <CommunityPost>[];
 
     if (_pendingNewPostIds.isEmpty) {
-      await checkForNewPosts();
+      await checkForNewPostsNow();
       if (_disposed || _pendingNewPostIds.isEmpty) {
         return const <CommunityPost>[];
       }
@@ -577,6 +982,7 @@ class CommunityRepository extends ChangeNotifier {
           offset: 0,
           limit: chunk.length,
           postIds: chunk,
+          includeComments: false,
         );
         if (_disposed) return const <CommunityPost>[];
         fetchedPosts.addAll(page.posts);
@@ -589,24 +995,6 @@ class CommunityRepository extends ChangeNotifier {
           .toList();
 
       if (newPosts.isNotEmpty) {
-        final Set<String> uncachedAuthorIds = newPosts
-            .map((p) => p.author.id)
-            .where(
-              (id) => _isUuid(id) && !_authorFollowersCount.containsKey(id),
-            )
-            .toSet();
-        if (uncachedAuthorIds.isNotEmpty) {
-          final extraCounts = await _fetchAuthorFollowCounts(
-            client,
-            uncachedAuthorIds,
-          );
-          if (_disposed) return const <CommunityPost>[];
-          if (extraCounts.succeeded) {
-            _authorFollowersCount.addAll(extraCounts.followers);
-            _authorFollowingCount.addAll(extraCounts.following);
-          }
-        }
-
         _forYouPosts = <CommunityPost>[...newPosts, ..._forYouPosts]
           ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
         _loadedPostRows += newPosts.length;
@@ -616,11 +1004,13 @@ class CommunityRepository extends ChangeNotifier {
                 newest.isAfter(_feedWatermarkCreatedAt!))) {
           _feedWatermarkCreatedAt = newest;
         }
+        _lastFeedSyncedAt = DateTime.now().toUtc();
         _applyAuthorCountsToCollections();
-        await _fetchNetworkActivity(newPosts);
+        await _fetchNetworkActivity(newPosts, merge: true);
         if (_disposed) return const <CommunityPost>[];
         _rebuildDerivedFeedCollections();
         _rebuildBookmarks();
+        _schedulePersistCache();
       }
 
       if (fetchedComments.isNotEmpty) {
@@ -648,6 +1038,478 @@ class CommunityRepository extends ChangeNotifier {
     }
   }
 
+  /// Lazily loads (or delta-refreshes) comments for a single [postId] only when
+  /// the user opens that post or expands inline replies, avoiding downloading
+  /// hundreds of unread comments on every feed load.
+  Future<List<CommunityComment>> ensureCommentsLoaded(
+    String postId, {
+    bool forceDelta = false,
+  }) async {
+    final String cleanId = postId.trim();
+    if (cleanId.isEmpty) return const <CommunityComment>[];
+
+    final existingInFlight = _commentLoadsByPost[cleanId];
+    if (existingInFlight != null) return existingInFlight;
+
+    final load = _loadCommentsForPostInternal(cleanId, forceDelta: forceDelta);
+    _commentLoadsByPost[cleanId] = load;
+    return load.whenComplete(() => _commentLoadsByPost.remove(cleanId));
+  }
+
+  Future<List<CommunityComment>> _loadCommentsForPostInternal(
+    String postId, {
+    required bool forceDelta,
+  }) async {
+    final String actor = _resolveUserId();
+    // 1. Hydrate per-post cached comments first so thread replies render instantly.
+    if (!_commentsSyncedAtByPost.containsKey(postId)) {
+      final cached = await StaleCacheStore.read<List<CommunityComment>>(
+        '$_commentsCacheNamespacePrefix$postId',
+        actor: actor,
+        decode: (raw) => raw is List
+            ? raw.map(CommunityCacheCodec.decodeComment).toList()
+            : <CommunityComment>[],
+        maxAge: _feedMaxStaleAge,
+      );
+      if (cached != null && !_disposed) {
+        if ((_commentsByPost[postId]?.isEmpty ?? true) &&
+            cached.data.isNotEmpty) {
+          _commentsByPost = <String, List<CommunityComment>>{
+            ..._commentsByPost,
+            postId: cached.data,
+          };
+          notifyListeners();
+        }
+        _commentsSyncedAtByPost[postId] = cached.cachedAt;
+      }
+    }
+
+    if (!SupabaseConfig.isConfigured || !_isUuid(postId)) {
+      return commentsForPost(postId);
+    }
+
+    final DateTime? lastSynced = _commentsSyncedAtByPost[postId];
+    if (!forceDelta &&
+        lastSynced != null &&
+        DateTime.now().toUtc().difference(lastSynced) <= _commentsFreshTtl) {
+      return commentsForPost(postId);
+    }
+
+    final List<CommunityComment> existingFlat = _flattenCommentTree(
+      commentsForPost(postId),
+    );
+    DateTime? newestCommentAt;
+    for (final c in existingFlat) {
+      final utc = c.createdAt.toUtc();
+      if (newestCommentAt == null || utc.isAfter(newestCommentAt)) {
+        newestCommentAt = utc;
+      }
+    }
+
+    final fetched = await _fetchCommentsQuery(
+      postId: postId,
+      afterCreatedAt: existingFlat.isNotEmpty ? newestCommentAt : null,
+    );
+    if (_disposed) return commentsForPost(postId);
+
+    if (fetched.isNotEmpty || existingFlat.isEmpty) {
+      final Map<String, CommunityComment> mergedById =
+          <String, CommunityComment>{
+            for (final c in existingFlat) c.id: c.copyWith(replies: const []),
+          };
+      for (final c in fetched) {
+        mergedById[c.id] = c.copyWith(replies: const []);
+      }
+      final List<CommunityComment> tree = buildCommunityCommentTree(
+        mergedById.values.toList(),
+      );
+      _commentsByPost = <String, List<CommunityComment>>{
+        ..._commentsByPost,
+        postId: tree,
+      };
+      _pendingNewReplyIdsByPost.remove(postId);
+      unawaited(
+        StaleCacheStore.write(
+          '$_commentsCacheNamespacePrefix$postId',
+          actor: actor,
+          data: tree
+              .map(CommunityCacheCodec.encodeComment)
+              .toList(growable: false),
+          watermark: newestCommentAt,
+        ),
+      );
+      notifyListeners();
+    }
+    _commentsSyncedAtByPost[postId] = DateTime.now().toUtc();
+    return commentsForPost(postId);
+  }
+
+  List<CommunityComment> _flattenCommentTree(List<CommunityComment> roots) {
+    final out = <CommunityComment>[];
+    void walk(List<CommunityComment> list) {
+      for (final item in list) {
+        out.add(item);
+        if (item.replies.isNotEmpty) walk(item.replies);
+      }
+    }
+
+    walk(roots);
+    return out;
+  }
+
+  Future<List<CommunityComment>> _fetchCommentsQuery({
+    required String postId,
+    DateTime? afterCreatedAt,
+    List<String>? commentIds,
+  }) async {
+    final client = SupabaseConfig.client;
+    if (client == null) return const <CommunityComment>[];
+    final targetUserId = _resolveUserId();
+    try {
+      dynamic query = client
+          .from('community_comments')
+          .select(
+            'id, post_id, author_id, parent_id, body, created_at, likes_count, '
+            'profiles!community_comments_author_id_fkey(id, handle, display_name, avatar_url, bio, role, verified, subscription_tier)',
+          )
+          .eq('post_id', postId);
+      if (commentIds != null && commentIds.isNotEmpty) {
+        query = query.inFilter('id', commentIds);
+      } else if (afterCreatedAt != null) {
+        query = query.gt('created_at', afterCreatedAt.toUtc().toIso8601String());
+      }
+      final res = await query.order('created_at', ascending: true).limit(120);
+      final rows = (res as List).whereType<Map<String, dynamic>>().toList();
+      if (rows.isEmpty) return const <CommunityComment>[];
+
+      final fetchedIds = rows
+          .map((r) => r['id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toList(growable: false);
+      final Map<String, String> userCommentLikes = <String, String>{};
+      final Map<String, Set<String>> commentReactions = <String, Set<String>>{};
+      if (targetUserId.isNotEmpty) {
+        userCommentLikes.addAll(await _loadLocalCommentReactions(targetUserId));
+      }
+      if (fetchedIds.isNotEmpty) {
+        try {
+          final allReactions = await client
+              .from('community_comment_likes')
+              .select('comment_id, user_id, reaction')
+              .inFilter('comment_id', fetchedIds);
+          if (targetUserId.isNotEmpty) userCommentLikes.clear();
+          for (final r in allReactions as List) {
+            final cid = r['comment_id']?.toString();
+            final uid = r['user_id']?.toString();
+            final rx = r['reaction']?.toString().trim() ?? '👍';
+            if (cid == null || cid.isEmpty) continue;
+            if (rx.isNotEmpty) {
+              (commentReactions[cid] ??= <String>{}).add(rx);
+            }
+            if (targetUserId.isNotEmpty && uid == targetUserId) {
+              userCommentLikes[cid] = rx.isNotEmpty ? rx : '👍';
+            }
+          }
+        } catch (_) {}
+      }
+
+      final out = <CommunityComment>[];
+      for (final row in rows) {
+        final commentAuthorId = row['author_id']?.toString() ?? '';
+        if (_blockedUsers.contains(commentAuthorId)) continue;
+        final profile = row['profiles'] as Map<String, dynamic>?;
+        final commentAuthor = mapProfileToCommunityAuthor(
+          authorId: commentAuthorId,
+          authorProfile: profile,
+          isFollowing: _followedAuthorIds.contains(commentAuthorId),
+        );
+        final commentId = row['id']?.toString() ?? '';
+        final userRx = userCommentLikes[commentId];
+        final isLiked = userRx != null;
+        final rxSet = commentReactions[commentId] ?? <String>{};
+        if (userRx != null) rxSet.add(userRx);
+        final serverLikes = (row['likes_count'] as num?)?.toInt() ?? 0;
+        out.add(
+          CommunityComment(
+            id: commentId,
+            postId: postId,
+            author: commentAuthor,
+            body: row['body'] as String? ?? '',
+            createdAt:
+                DateTime.tryParse(row['created_at']?.toString() ?? '') ??
+                DateTime.now(),
+            likes: isLiked && serverLikes == 0 ? 1 : serverLikes,
+            liked: isLiked,
+            userReaction: userRx,
+            reactions: rxSet.toList(),
+            parentCommentId: row['parent_id']?.toString(),
+          ),
+        );
+      }
+      return out;
+    } catch (e) {
+      debugPrint('[CommunityRepository] _fetchCommentsQuery error: $e');
+      return const <CommunityComment>[];
+    }
+  }
+
+  /// Subscribes to live comment inserts/deletes for the currently open post
+  /// thread so new replies appear via a sleek "X new replies" pill without
+  /// interrupting scroll or re-downloading the entire thread.
+  void watchPostComments(String postId) {
+    final cleanId = postId.trim();
+    if (_disposed ||
+        cleanId.isEmpty ||
+        !SupabaseConfig.isConfigured ||
+        !_isUuid(cleanId)) {
+      return;
+    }
+    if (_activeCommentsPostId == cleanId && _activeCommentsChannel != null) {
+      return;
+    }
+    unwatchPostComments();
+    _activeCommentsPostId = cleanId;
+    try {
+      final client = SupabaseConfig.client!;
+      _activeCommentsChannel =
+          client
+              .channel('public:community_comments:$cleanId')
+              .onPostgresChanges(
+                event: PostgresChangeEvent.all,
+                schema: 'public',
+                table: 'community_comments',
+                filter: PostgresChangeFilter(
+                  type: PostgresChangeFilterType.eq,
+                  column: 'post_id',
+                  value: cleanId,
+                ),
+                callback: (PostgresChangePayload payload) {
+                  handleRealtimeCommentChange(
+                    eventType: payload.eventType,
+                    newRecord: payload.newRecord,
+                    oldRecord: payload.oldRecord,
+                  );
+                },
+              )
+            ..subscribe();
+    } catch (e) {
+      debugPrint('[CommunityRepository] watchPostComments error: $e');
+    }
+  }
+
+  void unwatchPostComments([String? postId]) {
+    if (postId != null && _activeCommentsPostId != postId.trim()) return;
+    final channel = _activeCommentsChannel;
+    _activeCommentsChannel = null;
+    _activeCommentsPostId = null;
+    if (channel != null && SupabaseConfig.isConfigured) {
+      unawaited(
+        SupabaseConfig.client?.removeChannel(channel).catchError((_) => ''),
+      );
+    }
+  }
+
+  @visibleForTesting
+  void handleRealtimeCommentChange({
+    required PostgresChangeEvent eventType,
+    required Map<String, dynamic> newRecord,
+    Map<String, dynamic> oldRecord = const <String, dynamic>{},
+  }) {
+    if (_disposed) return;
+    final String postId =
+        (newRecord['post_id'] ?? oldRecord['post_id'])?.toString().trim() ?? '';
+    final String commentId =
+        (newRecord['id'] ?? oldRecord['id'])?.toString().trim() ?? '';
+    if (postId.isEmpty || commentId.isEmpty) return;
+
+    if (eventType == PostgresChangeEvent.delete) {
+      final list = _pendingNewReplyIdsByPost[postId];
+      list?.remove(commentId);
+      final existing = _flattenCommentTree(commentsForPost(postId));
+      final remaining = existing.where((c) => c.id != commentId).toList();
+      if (remaining.length != existing.length) {
+        _commentsByPost = <String, List<CommunityComment>>{
+          ..._commentsByPost,
+          postId: buildCommunityCommentTree(
+            remaining.map((c) => c.copyWith(replies: const [])).toList(),
+          ),
+        };
+        notifyListeners();
+      }
+      return;
+    }
+
+    if (eventType != PostgresChangeEvent.insert) return;
+    final String authorId = newRecord['author_id']?.toString().trim() ?? '';
+    if (_blockedUsers.contains(authorId) ||
+        _locallyCreatedCommentIds.contains(commentId)) {
+      return;
+    }
+    final existingFlat = _flattenCommentTree(commentsForPost(postId));
+    if (existingFlat.any((c) => c.id == commentId)) return;
+
+    final pending = _pendingNewReplyIdsByPost.putIfAbsent(
+      postId,
+      () => <String>[],
+    );
+    if (!pending.contains(commentId)) {
+      pending.add(commentId);
+      notifyListeners();
+    }
+  }
+
+  /// Fetches ONLY the pending new replies for [postId] and merges them into the
+  /// cached comment tree without re-fetching existing comments.
+  Future<List<CommunityComment>> loadPendingNewReplies(String postId) async {
+    final cleanId = postId.trim();
+    if (_disposed ||
+        cleanId.isEmpty ||
+        (_loadingNewRepliesByPost[cleanId] ?? false)) {
+      return const <CommunityComment>[];
+    }
+    final List<String> pendingIds = List<String>.from(
+      _pendingNewReplyIdsByPost[cleanId] ?? const <String>[],
+    );
+    if (pendingIds.isEmpty) {
+      return ensureCommentsLoaded(cleanId, forceDelta: true);
+    }
+    if (!SupabaseConfig.isConfigured) {
+      _pendingNewReplyIdsByPost.remove(cleanId);
+      notifyListeners();
+      return const <CommunityComment>[];
+    }
+
+    _loadingNewRepliesByPost[cleanId] = true;
+    notifyListeners();
+    try {
+      final fetched = await _fetchCommentsQuery(
+        postId: cleanId,
+        commentIds: pendingIds,
+      );
+      if (_disposed) return const <CommunityComment>[];
+      if (fetched.isNotEmpty) {
+        final existingFlat = _flattenCommentTree(commentsForPost(cleanId));
+        final Map<String, CommunityComment> merged = <String, CommunityComment>{
+          for (final c in existingFlat) c.id: c.copyWith(replies: const []),
+          for (final c in fetched) c.id: c.copyWith(replies: const []),
+        };
+        final tree = buildCommunityCommentTree(merged.values.toList());
+        _commentsByPost = <String, List<CommunityComment>>{
+          ..._commentsByPost,
+          cleanId: tree,
+        };
+        unawaited(
+          StaleCacheStore.write(
+            '$_commentsCacheNamespacePrefix$cleanId',
+            actor: _resolveUserId(),
+            data: tree
+                .map(CommunityCacheCodec.encodeComment)
+                .toList(growable: false),
+          ),
+        );
+      }
+      final handled = pendingIds.toSet();
+      _pendingNewReplyIdsByPost[cleanId]?.removeWhere(handled.contains);
+      if (_pendingNewReplyIdsByPost[cleanId]?.isEmpty ?? false) {
+        _pendingNewReplyIdsByPost.remove(cleanId);
+      }
+      return fetched;
+    } finally {
+      _loadingNewRepliesByPost[cleanId] = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  /// Lazily loads the user's saved bookmarks only when the Bookmarks surface
+  /// is opened (and caches them for 10 minutes) instead of fetching up to 200
+  /// bookmarked posts on every cold start of the Home feed.
+  Future<void> ensureBookmarksLoaded({bool force = false}) async {
+    if (_disposed || !SupabaseConfig.isConfigured) return;
+    final targetUserId = _resolveUserId();
+    if (targetUserId.isEmpty) return;
+    if (!force &&
+        _lastBookmarksSyncedAt != null &&
+        DateTime.now().toUtc().difference(_lastBookmarksSyncedAt!) <=
+            _bookmarksFreshTtl) {
+      return;
+    }
+    final active = _bookmarksLoadFuture;
+    if (active != null) return active;
+
+    final future = () async {
+      final client = SupabaseConfig.client!;
+      final saved = await _fetchBookmarkedPosts(client, targetUserId);
+      if (_disposed) return;
+      if (saved != null) {
+        _bookmarkedPosts = saved;
+        _lastBookmarksSyncedAt = DateTime.now().toUtc();
+        _rebuildBookmarks();
+        _schedulePersistCache();
+        notifyListeners();
+      }
+    }();
+    _bookmarksLoadFuture = future;
+    try {
+      await future;
+    } finally {
+      if (identical(_bookmarksLoadFuture, future)) {
+        _bookmarksLoadFuture = null;
+      }
+    }
+  }
+
+  void _handleRealtimeFollowChange(PostgresChangePayload payload) {
+    final uid = _resolveUserId();
+    if (uid.isEmpty || _disposed) return;
+    final rec = payload.newRecord.isNotEmpty
+        ? payload.newRecord
+        : payload.oldRecord;
+    final follower = rec['follower_id']?.toString() ?? '';
+    final following = rec['following_id']?.toString() ?? '';
+    if (follower != uid && following != uid) return;
+
+    bool changed = false;
+    if (payload.eventType == PostgresChangeEvent.insert) {
+      if (follower == uid && following.isNotEmpty) {
+        if (_followedAuthorIds.add(following)) {
+          _authorFollowersCount[following] =
+              (_authorFollowersCount[following] ?? 0) + 1;
+          changed = true;
+        }
+      }
+      if (following == uid && follower.isNotEmpty) {
+        if (_followerAuthorIds.add(follower)) {
+          changed = true;
+        }
+      }
+    } else if (payload.eventType == PostgresChangeEvent.delete) {
+      if (follower == uid && following.isNotEmpty) {
+        if (_followedAuthorIds.remove(following)) {
+          _authorFollowersCount[following] = math.max(
+            0,
+            (_authorFollowersCount[following] ?? 1) - 1,
+          );
+          changed = true;
+        }
+      }
+      if (following == uid && follower.isNotEmpty) {
+        if (_followerAuthorIds.remove(follower)) {
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      _authorFollowersCount[uid] = _followerAuthorIds.length;
+      _authorFollowingCount[uid] = _followedAuthorIds.length;
+      _hasLoadedFollows = true;
+      _applyAuthorCountsToCollections();
+      _rebuildDerivedFeedCollections();
+      _schedulePersistCache();
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   void _scheduleRealtimeRefresh() {
     if (_disposed) return;
     final suppressedUntil = _suppressRealtimeUntil;
@@ -665,7 +1527,7 @@ class CommunityRepository extends ChangeNotifier {
         _pendingRealtimeRefresh = true;
         return;
       }
-      unawaited(fetchFromSupabase());
+      unawaited(refreshFeedIncremental());
     });
   }
 
@@ -696,19 +1558,20 @@ class CommunityRepository extends ChangeNotifier {
                 schema: 'public',
                 table: 'community_follows',
                 callback: (PostgresChangePayload payload) {
-                  final uid = _resolveUserId();
-                  if (uid.isEmpty) return;
-                  final rec = payload.newRecord.isNotEmpty
-                      ? payload.newRecord
-                      : payload.oldRecord;
-                  final follower = rec['follower_id']?.toString() ?? '';
-                  final following = rec['following_id']?.toString() ?? '';
-                  if (follower == uid || following == uid) {
-                    _scheduleRealtimeRefresh();
-                  }
+                  _handleRealtimeFollowChange(payload);
                 },
               )
-            ..subscribe();
+            ..subscribe((status, [error]) {
+              if (_disposed) return;
+              final bool nowConnected =
+                  status == RealtimeSubscribeStatus.subscribed;
+              if (_isRealtimeConnected != nowConnected) {
+                _isRealtimeConnected = nowConnected;
+                if (_newPostsWatchers > 0) {
+                  _startNewPostsPollTimer();
+                }
+              }
+            });
     } catch (e) {
       debugPrint('[CommunityRepository] Realtime subscription error: $e');
     }
@@ -738,6 +1601,7 @@ class CommunityRepository extends ChangeNotifier {
     required int limit,
     String? authorId,
     List<String>? postIds,
+    bool includeComments = false,
   }) async {
     final scopedAuthorId = authorId?.trim() ?? '';
     final bool hasValidUserId = _isUuid(targetUserId);
@@ -1113,7 +1977,7 @@ class CommunityRepository extends ChangeNotifier {
     }
 
     final Map<String, List<CommunityComment>> pageComments = {};
-    if (pagePostIds.isNotEmpty) {
+    if (includeComments && pagePostIds.isNotEmpty) {
       try {
         final commentsRes = await client
             .from('community_comments')
@@ -1798,6 +2662,7 @@ class CommunityRepository extends ChangeNotifier {
         targetUserId: targetUserId,
         offset: 0,
         limit: _postsPageSize,
+        includeComments: false,
       );
       if (_disposed) return;
 
@@ -1806,14 +2671,10 @@ class CommunityRepository extends ChangeNotifier {
 
       await _fetchNetworkActivity(page.posts);
       if (_disposed) return;
-      final List<CommunityPost>? savedPosts = await _fetchBookmarkedPosts(
-        client,
-        targetUserId,
-      );
-      if (_disposed) return;
 
       _forYouPosts = page.posts;
       _hasCompletedInitialFeedFetch = true;
+      _lastFeedSyncedAt = DateTime.now().toUtc();
       _feedWatermarkCreatedAt =
           _computeNewestPostCreatedAt(page.posts) ?? DateTime.now().toUtc();
       _pendingNewPostIds.clear();
@@ -1827,8 +2688,12 @@ class CommunityRepository extends ChangeNotifier {
           )
           .toList();
       _signalPosts = page.posts.where((p) => p.tradeSetup != null).toList();
-      _commentsByPost = page.comments;
-      if (savedPosts != null) _bookmarkedPosts = savedPosts;
+      if (page.comments.isNotEmpty) {
+        _commentsByPost = <String, List<CommunityComment>>{
+          ..._commentsByPost,
+          ...page.comments,
+        };
+      }
       _rebuildBookmarks();
 
       await fetchLiveRooms();
@@ -1843,7 +2708,7 @@ class CommunityRepository extends ChangeNotifier {
             .from('profiles')
             .select(profileSelectCols)
             .order('win_rate', ascending: false, nullsFirst: false)
-            .limit(60);
+            .limit(40);
         final rawProfiles = (profRes as List)
             .whereType<Map<String, dynamic>>()
             .toList();
@@ -1861,7 +2726,7 @@ class CommunityRepository extends ChangeNotifier {
         final missingIds = {
           ...missingFollowerIds,
           ...missingFollowedIds,
-        }.toList();
+        }.take(40).toList();
         if (missingIds.isNotEmpty) {
           final extraProfiles = await client
               .from('profiles')
@@ -1872,36 +2737,11 @@ class CommunityRepository extends ChangeNotifier {
           );
         }
 
-        final allAuthorIds = <String>{
-          if (_isUuid(targetUserId)) targetUserId,
-          for (final p in rawProfiles) p['id']?.toString() ?? '',
-          for (final post in page.posts) post.author.id,
-        };
-        final followCounts = await _fetchAuthorFollowCounts(
-          client,
-          allAuthorIds,
-        );
-        if (_disposed) return;
-
-        final Map<String, int> graphFollowers = followCounts.succeeded
-            ? followCounts.followers
-            : scopedFollowersByAuthor;
-        final Map<String, int> graphFollowing = followCounts.succeeded
-            ? followCounts.following
-            : scopedFollowingByAuthor;
-
-        if (followCounts.succeeded) {
-          for (final entry in graphFollowers.entries) {
-            _authorFollowersCount[entry.key] = entry.key == targetUserId
-                ? math.max(entry.value, _followerAuthorIds.length)
-                : entry.value;
-          }
-          for (final entry in graphFollowing.entries) {
-            _authorFollowingCount[entry.key] = entry.key == targetUserId
-                ? math.max(entry.value, _followedAuthorIds.length)
-                : entry.value;
-          }
-        }
+        // Rely on denormalized `profiles.followers_count`/`following_count`
+        // merged with the current user's scoped follows instead of scanning
+        // thousands of `community_follows` rows across 60 authors on every boot.
+        final Map<String, int> graphFollowers = scopedFollowersByAuthor;
+        final Map<String, int> graphFollowing = scopedFollowingByAuthor;
 
         final List<CommunityAuthor> authors = [
           for (final pmap in rawProfiles)
@@ -1910,7 +2750,7 @@ class CommunityRepository extends ChangeNotifier {
               targetUserId: targetUserId,
               graphFollowersByAuthor: graphFollowers,
               graphFollowingByAuthor: graphFollowing,
-              hasFullFollowCounts: followCounts.succeeded,
+              hasFullFollowCounts: false,
             ),
         ];
 
@@ -1930,20 +2770,19 @@ class CommunityRepository extends ChangeNotifier {
           _leaderboardByPeriod.clear();
           _leaderboardByPeriod['1M'] = _leaderboard;
         }
-        await fetchLeaderboard(period: '1M');
       } catch (e) {
         debugPrint('[CommunityRepository] Error fetching profiles: $e');
       }
 
-      await fetchNotificationsFromSupabase();
+      await fetchNewNotificationsFromSupabase();
       subscribeToRealtimeNotifications();
+      _schedulePersistCache();
 
       notifyListeners();
     } catch (e) {
       refreshError = 'Could not refresh approved community posts.';
-      _forYouPosts = const <CommunityPost>[];
-      _followingPosts = const <CommunityPost>[];
-      _signalPosts = const <CommunityPost>[];
+      // Preserve any stale cached posts so offline/transient failures never
+      // blank out the user's timeline.
       if (!_disposed) notifyListeners();
       debugPrint('[CommunityRepository] fetchFromSupabase error: $e');
     } finally {
@@ -2172,6 +3011,7 @@ class CommunityRepository extends ChangeNotifier {
                   b.publishedAt.compareTo(a.publishedAt),
             );
       _trending = _buildLiveMarketTrends(snapshot, _news);
+      _schedulePersistCache();
       notifyListeners();
     } catch (_) {
       if (!_disposed) {
@@ -2274,6 +3114,7 @@ class CommunityRepository extends ChangeNotifier {
         targetUserId: targetUserId,
         offset: _loadedPostRows,
         limit: _postsPageSize,
+        includeComments: false,
       );
       if (_disposed) return;
 
@@ -2286,26 +3127,9 @@ class CommunityRepository extends ChangeNotifier {
             .where((p) => !existingIds.contains(p.id))
             .toList();
         if (nextPosts.isNotEmpty) {
-          final uncachedAuthorIds = nextPosts
-              .map((p) => p.author.id)
-              .where(
-                (id) => _isUuid(id) && !_authorFollowersCount.containsKey(id),
-              )
-              .toSet();
-          if (uncachedAuthorIds.isNotEmpty) {
-            final extraCounts = await _fetchAuthorFollowCounts(
-              client,
-              uncachedAuthorIds,
-            );
-            if (_disposed) return;
-            if (extraCounts.succeeded) {
-              _authorFollowersCount.addAll(extraCounts.followers);
-              _authorFollowingCount.addAll(extraCounts.following);
-            }
-          }
           _forYouPosts = [..._forYouPosts, ...nextPosts];
           _applyAuthorCountsToCollections();
-          await _fetchNetworkActivity(_forYouPosts);
+          await _fetchNetworkActivity(nextPosts, merge: true);
           if (_disposed) return;
           _followingPosts = _forYouPosts
               .where(
@@ -2319,6 +3143,7 @@ class CommunityRepository extends ChangeNotifier {
               .where((p) => p.tradeSetup != null)
               .toList();
           _rebuildBookmarks();
+          _schedulePersistCache();
         }
       }
       if (page.comments.isNotEmpty) {
@@ -2404,18 +3229,28 @@ class CommunityRepository extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    CommunityRepositoryScope.unregister(this);
     _newPostsWatchers = 0;
     _newPostsPollTimer?.cancel();
     _newPostsPollTimer = null;
     _realtimeDebounceTimer?.cancel();
+    _persistCacheScheduled = false;
+    _viewFlushTimer?.cancel();
+    _viewFlushTimer = null;
+    if (_pendingViewFlushIds.isNotEmpty) {
+      unawaited(_flushPendingViews());
+    }
     if (_visibilityListenerAttached) {
       _visibilityListenerAttached = false;
       AppVisibility.instance.removeListener(_onVisibilityChanged);
     }
     final realtime = _realtimeChannel;
     final notifications = _notificationsChannel;
+    final comments = _activeCommentsChannel;
     _realtimeChannel = null;
     _notificationsChannel = null;
+    _activeCommentsChannel = null;
+    _activeCommentsPostId = null;
     if (SupabaseConfig.isConfigured) {
       final client = SupabaseConfig.client;
       if (client != null) {
@@ -2424,6 +3259,9 @@ class CommunityRepository extends ChangeNotifier {
         }
         if (notifications != null) {
           unawaited(client.removeChannel(notifications).catchError((_) => ''));
+        }
+        if (comments != null) {
+          unawaited(client.removeChannel(comments).catchError((_) => ''));
         }
       }
     }
@@ -3448,6 +4286,7 @@ class CommunityRepository extends ChangeNotifier {
       isLikedNow: isLikedNow,
       userReaction: nextUserReaction,
     );
+    _schedulePersistCache();
     notifyListeners();
 
     if (!SupabaseConfig.isConfigured) {
@@ -3562,6 +4401,7 @@ class CommunityRepository extends ChangeNotifier {
       postId,
       isRepostedNow: isRepostedNow,
     );
+    _schedulePersistCache();
     notifyListeners();
 
     if (SupabaseConfig.isConfigured && _isUuid(postId)) {
@@ -3674,6 +4514,7 @@ class CommunityRepository extends ChangeNotifier {
         .map((p) => p.id == postId ? p.copyWith(bookmarked: isBookmarked) : p)
         .toList();
     _rebuildBookmarks();
+    _schedulePersistCache();
     notifyListeners();
   }
 
@@ -3751,6 +4592,7 @@ class CommunityRepository extends ChangeNotifier {
     final commentId = SupabaseConfig.isConfigured
         ? const Uuid().v4()
         : 'cmt_${DateTime.now().millisecondsSinceEpoch}';
+    _locallyCreatedCommentIds.add(commentId);
     final comment = CommunityComment(
       id: commentId,
       postId: postId,
@@ -3806,6 +4648,17 @@ class CommunityRepository extends ChangeNotifier {
     _forYouPosts = _incrementComments(_forYouPosts, postId);
     _followingPosts = _incrementComments(_followingPosts, postId);
     _signalPosts = _incrementComments(_signalPosts, postId);
+    _schedulePersistCache();
+    unawaited(
+      StaleCacheStore.write(
+        '$_commentsCacheNamespacePrefix$postId',
+        actor: _resolveUserId(),
+        data: existing
+            .map(CommunityCacheCodec.encodeComment)
+            .toList(growable: false),
+        watermark: DateTime.now().toUtc(),
+      ),
+    );
     notifyListeners();
 
     if (SupabaseConfig.isConfigured) {
@@ -4104,6 +4957,7 @@ class CommunityRepository extends ChangeNotifier {
                       followedRepostsForPost(p.id).isNotEmpty),
             )
             .toList();
+        _schedulePersistCache();
         notifyListeners();
       }
       return true;
@@ -4179,6 +5033,7 @@ class CommunityRepository extends ChangeNotifier {
     if (tradeSetup != null) {
       _signalPosts = <CommunityPost>[post, ..._signalPosts];
     }
+    _schedulePersistCache();
     notifyListeners();
 
     if (SupabaseConfig.isConfigured) {
@@ -4393,6 +5248,7 @@ class CommunityRepository extends ChangeNotifier {
     _followingPosts.removeWhere((p) => p.id == postId);
     _signalPosts.removeWhere((p) => p.id == postId);
     _bookmarkedPosts.removeWhere((p) => p.id == postId);
+    _schedulePersistCache();
     notifyListeners();
     unawaited(
       EntityTickerLinksRepository.instance.removeLinks(
@@ -4770,6 +5626,7 @@ class CommunityRepository extends ChangeNotifier {
       replyAudience: replyAudience,
       imageUrls: imageUrls,
     );
+    _schedulePersistCache();
     notifyListeners();
 
     final Set<String> linkedTickers = <String>{
@@ -4819,6 +5676,7 @@ class CommunityRepository extends ChangeNotifier {
     _followingPosts = _followingPosts.map(replace).toList();
     _signalPosts = _signalPosts.map(replace).toList();
     _bookmarkedPosts = _bookmarkedPosts.map(replace).toList();
+    _schedulePersistCache();
     notifyListeners();
     return updated;
   }
@@ -4940,6 +5798,7 @@ class CommunityRepository extends ChangeNotifier {
         return p;
       }).toList();
     }
+    _schedulePersistCache();
     notifyListeners();
 
     if (SupabaseConfig.isConfigured &&
@@ -5336,7 +6195,9 @@ class CommunityRepository extends ChangeNotifier {
     return null;
   }
 
-  /// Records a view for the given post. Persists to Supabase via RPC if available.
+  /// Records a view for the given post. Deduplicated across cold restarts via
+  /// `StaleCacheStore` and flushed in batches via `increment_post_views_batch`
+  /// to eliminate per-card RPC storms and log ingestion on scroll/reopen.
   Future<void> recordView(String postId) async {
     final normalizedId = postId.trim();
     if (normalizedId.isEmpty) return;
@@ -5368,18 +6229,63 @@ class CommunityRepository extends ChangeNotifier {
       if (!_disposed) notifyListeners();
     });
 
-    if (SupabaseConfig.isConfigured && _isUuid(normalizedId)) {
-      try {
-        final client = SupabaseConfig.client;
-        if (client != null) {
+    if (_isUuid(normalizedId)) {
+      _pendingViewFlushIds.add(normalizedId);
+      await StaleCacheStore.addToRecentIdSet(
+        _viewedPostsNamespace,
+        <String>[normalizedId],
+        actor: _resolveUserId(),
+      );
+      if (SupabaseConfig.isConfigured) {
+        if (_pendingViewFlushIds.length >= 15) {
+          _viewFlushTimer?.cancel();
+          _viewFlushTimer = null;
+          unawaited(_flushPendingViews());
+        } else {
+          _viewFlushTimer ??= Timer(const Duration(seconds: 3), () {
+            _viewFlushTimer = null;
+            unawaited(_flushPendingViews());
+          });
+        }
+      }
+    }
+  }
+
+  /// Sends queued unique post views in a single batched RPC call
+  /// (`increment_post_views_batch`) with graceful fallback when the migration
+  /// has not yet been applied.
+  Future<void> _flushPendingViews() async {
+    if (_pendingViewFlushIds.isEmpty || !SupabaseConfig.isConfigured) return;
+    final client = SupabaseConfig.client;
+    if (client == null || client.auth.currentUser == null) {
+      _pendingViewFlushIds.clear();
+      return;
+    }
+    final List<String> batch = _pendingViewFlushIds.take(30).toList();
+    _pendingViewFlushIds.removeAll(batch);
+    if (batch.isEmpty) return;
+
+    try {
+      await client.rpc(
+        'increment_post_views_batch',
+        params: <String, dynamic>{'p_post_ids': batch},
+      );
+    } on PostgrestException catch (error) {
+      if (error.code != 'PGRST202' && error.code != '42883') {
+        debugPrint('[CommunityRepository] _flushPendingViews error: $error');
+        return;
+      }
+      // Fallback for pre-migration environments: flush at most 5 per cycle.
+      for (final String postId in batch.take(5)) {
+        try {
           await client.rpc(
             'increment_post_views',
-            params: {'p_post_id': normalizedId},
+            params: <String, dynamic>{'p_post_id': postId},
           );
-        }
-      } catch (e) {
-        debugPrint('[CommunityRepository] recordView error: $e');
+        } catch (_) {}
       }
+    } catch (e) {
+      debugPrint('[CommunityRepository] _flushPendingViews error: $e');
     }
   }
 
@@ -5626,11 +6532,173 @@ class CommunityRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Delta-fetches only notifications created after the newest cached item.
+  /// Falls back to [fetchNotificationsFromSupabase] on cold cache.
+  Future<void> fetchNewNotificationsFromSupabase() async {
+    if (!SupabaseConfig.isConfigured || _disposed) return;
+    final targetUserId = _resolveUserId();
+    if (targetUserId.isEmpty) return;
+    if (_notifications.isEmpty) {
+      await fetchNotificationsFromSupabase();
+      return;
+    }
+    DateTime? newestAt;
+    for (final n in _notifications) {
+      final utc = n.createdAt.toUtc();
+      if (newestAt == null || utc.isAfter(newestAt)) {
+        newestAt = utc;
+      }
+    }
+    if (newestAt == null) {
+      await fetchNotificationsFromSupabase();
+      return;
+    }
+    try {
+      final client = SupabaseConfig.client!;
+      final res = await client
+          .from('notifications')
+          .select()
+          .eq('user_id', targetUserId)
+          .gt('created_at', newestAt.toIso8601String())
+          .order('created_at', ascending: false)
+          .limit(30);
+      final rows = (res as List).whereType<Map<String, dynamic>>().toList();
+      if (rows.isEmpty || _disposed) return;
+
+      final items = await _mapNotificationRows(client, rows);
+      if (items.isEmpty || _disposed) return;
+      final existingIds = _notifications.map((n) => n.id).toSet();
+      final fresh = items
+          .where((item) => item.id.isNotEmpty && !existingIds.contains(item.id))
+          .toList(growable: false);
+      if (fresh.isNotEmpty) {
+        _notifications = <CommunityNotificationItem>[
+          ...fresh,
+          ..._notifications,
+        ].take(60).toList();
+        _schedulePersistCache();
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint(
+        '[CommunityRepository] fetchNewNotificationsFromSupabase error: $e',
+      );
+    }
+  }
+
+  Future<List<CommunityNotificationItem>> _mapNotificationRows(
+    SupabaseClient client,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    final actorIds = rows
+        .map((row) => row['actor_id']?.toString())
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toSet();
+
+    final Map<String, CommunityAuthor> actorMap = {};
+    final Set<String> uncachedActorIds = <String>{};
+    for (final id in actorIds) {
+      final cached = _findCachedAuthor(id);
+      if (cached != null) {
+        actorMap[id] = cached;
+      } else {
+        uncachedActorIds.add(id);
+      }
+    }
+    if (uncachedActorIds.isNotEmpty) {
+      try {
+        final profRes = await client
+            .from('profiles')
+            .select(
+              'id, handle, display_name, avatar_url, role, verified, subscription_tier',
+            )
+            .inFilter('id', uncachedActorIds.toList());
+        for (final raw in profRes as List) {
+          final p = raw as Map<String, dynamic>;
+          final id = p['id']?.toString() ?? '';
+          final rawHandle = p['handle']?.toString() ?? 'trader';
+          final handle = rawHandle.startsWith('@')
+              ? rawHandle.substring(1)
+              : rawHandle;
+          final subTier =
+              (p['subscription_tier'] as String?)?.toLowerCase().trim() ??
+              'free';
+          actorMap[id] = CommunityAuthor(
+            id: id,
+            handle: handle,
+            displayName: p['display_name']?.toString() ?? handle,
+            avatarUrl: p['avatar_url']?.toString(),
+            userRole: _parseUserRole(p['role']?.toString()),
+            verified: p['verified'] as bool? ?? false,
+            subscriptionTier: subTier,
+            tier: AppTokens.parseTier(subTier),
+          );
+        }
+      } catch (_) {}
+    }
+
+    final List<CommunityNotificationItem> items = [];
+    for (final row in rows) {
+      final actorId = row['actor_id']?.toString();
+      final actor = actorId != null ? actorMap[actorId] : null;
+
+      final typeStr =
+          (row['type'] ?? row['category'])?.toString().toLowerCase() ??
+          'system';
+      final type = switch (typeStr) {
+        'like' => CommunityNotificationType.like,
+        'comment' => CommunityNotificationType.comment,
+        'reply' => CommunityNotificationType.reply,
+        'repost' => CommunityNotificationType.repost,
+        'follow' => CommunityNotificationType.follow,
+        'mention' => CommunityNotificationType.mention,
+        'signal' => CommunityNotificationType.signal,
+        'security' => CommunityNotificationType.security,
+        'trade_execution' => CommunityNotificationType.tradeExecution,
+        'margin_alert' => CommunityNotificationType.marginAlert,
+        'message' => CommunityNotificationType.message,
+        _ => CommunityNotificationType.system,
+      };
+
+      final data = row['data'] as Map<String, dynamic>? ?? const {};
+      final postId = data['post_id']?.toString();
+      final postImage = data['post_image']?.toString();
+      final isFollowingBack =
+          actor != null && _followedAuthorIds.contains(actor.id);
+      final bool isRead =
+          row['read'] == true ||
+          row['is_read'] == true ||
+          row['read_at'] != null;
+
+      items.add(
+        CommunityNotificationItem(
+          id: row['id']?.toString() ?? '',
+          actor: actor,
+          type: type,
+          createdAt:
+              DateTime.tryParse(row['created_at']?.toString() ?? '') ??
+              DateTime.now(),
+          title: row['title']?.toString(),
+          body: row['body']?.toString(),
+          postSnippet: data['post_snippet']?.toString(),
+          postId: postId,
+          postImageUrl: postImage,
+          data: data,
+          read: isRead,
+          isFollowingBack: isFollowingBack,
+        ),
+      );
+    }
+    return items;
+  }
+
   Future<void> fetchNotificationsFromSupabase() async {
     if (!SupabaseConfig.isConfigured) return;
     try {
       final client = SupabaseConfig.client!;
       final targetUserId = _resolveUserId();
+      if (targetUserId.isEmpty) return;
 
       final res = await client
           .from('notifications')
@@ -5639,99 +6707,13 @@ class CommunityRepository extends ChangeNotifier {
           .order('created_at', ascending: false)
           .limit(50);
 
-      final actorIds = (res as List)
-          .map((raw) => (raw as Map<String, dynamic>)['actor_id']?.toString())
-          .whereType<String>()
-          .where((id) => id.isNotEmpty)
-          .toSet();
-
-      final Map<String, CommunityAuthor> actorMap = {};
-      if (actorIds.isNotEmpty) {
-        try {
-          final profRes = await client
-              .from('profiles')
-              .select('id, handle, display_name, avatar_url, role, verified, subscription_tier')
-              .inFilter('id', actorIds.toList());
-          for (final raw in profRes as List) {
-            final p = raw as Map<String, dynamic>;
-            final id = p['id']?.toString() ?? '';
-            final rawHandle = p['handle']?.toString() ?? 'trader';
-            final handle = rawHandle.startsWith('@')
-                ? rawHandle.substring(1)
-                : rawHandle;
-            final subTier =
-                (p['subscription_tier'] as String?)?.toLowerCase().trim() ??
-                'free';
-            actorMap[id] = CommunityAuthor(
-              id: id,
-              handle: handle,
-              displayName: p['display_name']?.toString() ?? handle,
-              avatarUrl: p['avatar_url']?.toString(),
-              userRole: _parseUserRole(p['role']?.toString()),
-              verified: p['verified'] as bool? ?? false,
-              subscriptionTier: subTier,
-              tier: AppTokens.parseTier(subTier),
-            );
-          }
-        } catch (_) {}
-      }
-
-      final List<CommunityNotificationItem> items = [];
-      for (final raw in res as List) {
-        final row = raw as Map<String, dynamic>;
-        final actorId = row['actor_id']?.toString();
-        final actor = actorId != null ? actorMap[actorId] : null;
-
-        final typeStr =
-            (row['type'] ?? row['category'])?.toString().toLowerCase() ??
-            'system';
-        final type = switch (typeStr) {
-          'like' => CommunityNotificationType.like,
-          'comment' => CommunityNotificationType.comment,
-          'reply' => CommunityNotificationType.reply,
-          'repost' => CommunityNotificationType.repost,
-          'follow' => CommunityNotificationType.follow,
-          'mention' => CommunityNotificationType.mention,
-          'signal' => CommunityNotificationType.signal,
-          'security' => CommunityNotificationType.security,
-          'trade_execution' => CommunityNotificationType.tradeExecution,
-          'margin_alert' => CommunityNotificationType.marginAlert,
-          'message' => CommunityNotificationType.message,
-          _ => CommunityNotificationType.system,
-        };
-
-        final data = row['data'] as Map<String, dynamic>? ?? const {};
-        final postId = data['post_id']?.toString();
-        final postImage = data['post_image']?.toString();
-        final isFollowingBack =
-            actor != null && _followedAuthorIds.contains(actor.id);
-        final bool isRead =
-            row['read'] == true ||
-            row['is_read'] == true ||
-            row['read_at'] != null;
-
-        items.add(
-          CommunityNotificationItem(
-            id: row['id']?.toString() ?? '',
-            actor: actor,
-            type: type,
-            createdAt:
-                DateTime.tryParse(row['created_at']?.toString() ?? '') ??
-                DateTime.now(),
-            title: row['title']?.toString(),
-            body: row['body']?.toString(),
-            postSnippet: data['post_snippet']?.toString(),
-            postId: postId,
-            postImageUrl: postImage,
-            data: data,
-            read: isRead,
-            isFollowingBack: isFollowingBack,
-          ),
-        );
-      }
+      final rows = (res as List).whereType<Map<String, dynamic>>().toList();
+      final items = await _mapNotificationRows(client, rows);
+      if (_disposed) return;
 
       if (items.isNotEmpty) {
         _notifications = items;
+        _schedulePersistCache();
         notifyListeners();
       }
     } catch (e) {
@@ -5830,6 +6812,7 @@ class CommunityRepository extends ChangeNotifier {
               );
 
               _notifications.insert(0, item);
+              _schedulePersistCache();
               notifyListeners();
 
               onLiveNotificationReceived?.call(item);
@@ -5847,6 +6830,7 @@ class CommunityRepository extends ChangeNotifier {
     final idx = _notifications.indexWhere((n) => n.id == id);
     if (idx != -1) {
       _notifications[idx] = _notifications[idx].copyWith(read: true);
+      _schedulePersistCache();
       notifyListeners();
     }
     if (SupabaseConfig.isConfigured) {
@@ -5871,6 +6855,7 @@ class CommunityRepository extends ChangeNotifier {
 
   Future<void> markAllNotificationsRead() async {
     _notifications = _notifications.map((n) => n.copyWith(read: true)).toList();
+    _schedulePersistCache();
     notifyListeners();
 
     if (SupabaseConfig.isConfigured) {
@@ -5905,6 +6890,20 @@ class CommunityRepository extends ChangeNotifier {
   @visibleForTesting
   void setNotificationsForTesting(List<CommunityNotificationItem> items) {
     _notifications = List<CommunityNotificationItem>.from(items);
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  void seedFeedForTesting({
+    required List<CommunityPost> posts,
+    DateTime? watermark,
+  }) {
+    _forYouPosts = List<CommunityPost>.from(posts);
+    _feedWatermarkCreatedAt =
+        watermark ?? _computeNewestPostCreatedAt(_forYouPosts);
+    _hasCompletedInitialFeedFetch = _forYouPosts.isNotEmpty;
+    _rebuildDerivedFeedCollections();
+    _rebuildBookmarks();
     notifyListeners();
   }
 
@@ -7410,5 +8409,35 @@ class CommunityRepository extends ChangeNotifier {
       ...demo.trades().map(AppWritingPostAttachment.journal),
       ...demo.strategies().map(AppWritingPostAttachment.strategy),
     ];
+  }
+}
+
+/// Shared holder for the active app-wide [CommunityRepository] instance so
+/// detached overlays, sheets, and secondary routes reuse the warm repository
+/// cache and Realtime channel instead of spawning duplicate instances.
+class CommunityRepositoryScope {
+  CommunityRepositoryScope._();
+
+  static CommunityRepository? _active;
+
+  static CommunityRepository? get active => _active;
+
+  static void register(CommunityRepository repository) {
+    _active = repository;
+  }
+
+  static void unregister(CommunityRepository repository) {
+    if (identical(_active, repository)) {
+      _active = null;
+    }
+  }
+
+  static CommunityRepository resolve([CommunityRepository? provided]) {
+    if (provided != null) return provided;
+    final current = _active;
+    if (current != null && !current._disposed) {
+      return current;
+    }
+    return CommunityRepository();
   }
 }

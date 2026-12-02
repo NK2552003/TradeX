@@ -2,15 +2,19 @@
   {
     "id": "privacy",
     "group": "Privacy and advertising",
-    "updated": "2026-11-09",
+    "updated": "2026-11-22",
     "status": "Policy",
-    "intro": "This policy explains how Alphajournal handles information when you use our website, apps, trading journals, research tools, community and affiliate features. It also explains your choices and how to contact us about your data.",
+    "intro": "This policy and DPDP Act, 2023 Notice explains how AlphaJournal (Data Fiduciary) handles your personal data when you use our website, apps, trading journals, research tools, community and affiliate features, and how you can exercise your statutory rights—including withdrawing consent and deleting your account at any time.",
     "title": "Privacy Policy",
     "source": "01_Privacy_Policy.docx",
     "sections": [
       {
+        "title": "DPDP Act, 2023 Notice, Consent & Right to Withdraw",
+        "body": "Under the Digital Personal Data Protection Act, 2023 (India) (Sections 5, 6, 11–13), AlphaJournal collects and processes your personal data only on the basis of your free, specific, informed, unconditional, and unambiguous affirmative consent given at signup (recorded with timestamp and policy version). Itemised personal data processed: account identity (email, handle, display name, role), authentication/session metadata, and content you choose to create (trading journals, notes, strategies, community posts, messages, and billing/affiliate records). Purpose: creating and securing your account, storing and syncing your trading workspace, enforcing entitlements, and fulfilling statutory obligations. Right to Withdraw Consent at Any Time: You may revoke your Privacy Policy or Terms of Service consent at any time in Settings → Privacy → Legal Agreements & DPDP Act Consent with the same ease as giving it. Because essential account data processing requires this consent, revoking Privacy Policy or Terms of Service consent immediately locks your account, ceases non-mandatory processing, and initiates permanent account deletion and data erasure (subject only to records required by applicable law). Withdrawal does not affect the legality of processing conducted prior to withdrawal."
+      },
+      {
         "title": "Who we are and how to contact us",
-        "body": "Alphajournal operates the service described in this policy. For support, privacy questions or a grievance, email h82292245@gmail.com with the subject Privacy request. Tell us the issue and the outcome you seek. We may need to verify that you control the relevant account before disclosing or changing personal information. This policy takes effect on 9 November 2026."
+        "body": "AlphaJournal operates the service described in this policy as the Data Fiduciary. For support, DPDP Act data principal requests (access, correction, erasure, nomination), or a grievance, email support@alphajournal.in (or h82292245@gmail.com) with the subject Privacy / DPDP Request. Tell us the issue and the outcome you seek. We may need to verify that you control the relevant account before disclosing or changing personal information. If your grievance is not resolved satisfactorily, you retain the right to approach the Data Protection Board of India under Section 13 of the DPDP Act, 2023. This policy takes effect on 22 November 2026 (Version DPDP-2023-v2)."
       },
       {
         "title": "Information you provide",
@@ -57,7 +61,7 @@
   {
     "id": "terms",
     "group": "Terms and safety",
-    "updated": "2026-11-21",
+    "updated": "2026-11-22",
     "status": "Policy",
     "intro": "These terms govern access to AlphaJournal and its free and paid features (Revision 2026.2-INR). Read them together with the Privacy Policy, Affiliate Program Agreement, applicable purchase terms and any feature-specific agreement.",
     "title": "Terms of Service",
@@ -65,7 +69,7 @@
     "sections": [
       {
         "title": "Eligibility and agreement",
-        "body": "You must be at least 18 and legally able to enter a binding agreement. Provide accurate account information and use only accounts and information you are authorised to use. If you act for an organisation, you confirm you have authority to do so. Creating an account or continuing to use the service after valid notice of these terms constitutes agreement to them, subject to applicable law. Effective date: 21 November 2026 (Revision 2026.2-INR)."
+        "body": "You must be at least 18 and legally able to enter a binding agreement. Provide accurate account information and use only accounts and information you are authorised to use. If you act for an organisation, you confirm you have authority to do so. You must affirmatively tick and accept both these Terms of Service and the Privacy Policy (DPDP Act, 2023 Notice) at account signup; your acceptance timestamp and policy version are recorded for compliance proof. You may revoke your acceptance at any time in Settings → Privacy, which initiates account deletion and data erasure. Effective date: 21 November 2026 (Revision 2026.2-INR)."
       },
       {
         "title": "Purpose of the service",
@@ -102,6 +106,10 @@
       {
         "title": "Questions disputes and updates",
         "body": "Contact h82292245@gmail.com with service concerns and relevant account or transaction references. We aim to resolve issues through a documented review; you retain any statutory complaint or legal remedies. These terms are intended for an India-first service and are subject to applicable Indian law and mandatory protections in your jurisdiction. We do not require an unconfirmed exclusive court venue or impose a fixed contractual liability cap here. Material changes will be communicated where required."
+      },
+      {
+        "title": "Statutory Framework, Intermediary Status & Intellectual Property",
+        "body": "These Terms form a binding electronic contract under the Indian Contract Act, 1872 (Section 11 — requiring you to be at least 18 years old and competent to contract) and the Information Technology Act, 2000 (Section 10A). AlphaJournal operates as an intermediary under Section 79 of the IT Act, 2000 for community content and is NOT a SEBI-registered investment adviser, research analyst, or broker. All AlphaJournal software, UI, branding, and documentation remain our protected intellectual property under the Copyright Act, 1957 and Trade Marks Act, 1999. Copyright takedown notices under Section 52(1)(c) of the Copyright Act, 1957 may be sent to support@alphajournal.in. Nothing in these Terms limits non-waivable statutory rights under the Consumer Protection Act, 2019 or the DPDP Act, 2023."
       }
     ]
   },
@@ -198,12 +206,16 @@
   {
     "id": "refunds",
     "group": "Account and support",
-    "updated": "2026-11-09",
-    "status": "Policy",
+    "updated": "2026-11-22",
+    "status": "CPA, 2019",
     "intro": "This policy explains how to review purchases, stop renewal and request a billing or refund review. Your actual checkout and payment provider identify the offer you purchased.",
     "title": "Subscription Cancellation and Refund Policy",
     "source": "05_Subscription_Cancellation_and_Refund_Policy.docx",
     "sections": [
+      {
+        "title": "Consumer Protection Act, 2019 & Anti-Dark-Patterns Commitment",
+        "body": "All subscription plans, renewals, and cancellations follow the Consumer Protection Act, 2019, the Consumer Protection (E-Commerce) Rules, 2020, and the Central Consumer Protection Authority (CCPA) Guidelines for Prevention and Regulation of Dark Patterns, 2023. Prices are displayed transparently in INR inclusive of 18% GST before checkout, with no hidden fees, forced continuity, or subscription traps. You may cancel auto-renewal at any time through your billing provider or Settings → Billing, and you retain all statutory consumer rights and remedies under Indian law."
+      },
       {
         "title": "Purchase information",
         "body": "Before paying, review the plan, total price, currency, taxes, billing period, any trial and renewal conditions. Keep the receipt and transaction reference. Features depend on the entitlement confirmed by the billing provider. A selected plan, browser installation or incomplete checkout is not a confirmed purchase. Effective date: 9 November 2026."
@@ -241,12 +253,16 @@
   {
     "id": "trading-risk",
     "group": "Terms and safety",
-    "updated": "2026-11-09",
-    "status": "Policy",
+    "updated": "2026-11-22",
+    "status": "SEBI & AI Notice",
     "intro": "Alphajournal supports recording, research and review. Its tools, community content and AI output do not replace independent judgment or qualified professional advice.",
     "title": "Trading and AI Risk Disclaimer",
     "source": "06_Trading_and_AI_Risk_Disclaimer.docx",
     "sections": [
+      {
+        "title": "SEBI Regulatory Non-Advisory & F&O Risk Disclosure",
+        "body": "AlphaJournal is a self-directed trading journal, analytics, and educational research software platform. AlphaJournal is NOT registered with the Securities and Exchange Board of India (SEBI) as an Investment Adviser under the SEBI (Investment Advisers) Regulations, 2013, nor as a Research Analyst under the SEBI (Research Analysts) Regulations, 2014, nor as a Stock Broker, Portfolio Manager, or Depository Participant under the SEBI Act, 1992. Nothing on AlphaJournal—including AI Copilot responses, calculators, community posts, charts, watchlists, or backtests—constitutes a solicitation, stock tip, buy/sell/hold recommendation, or personalized investment, tax, or legal advice. SEBI Risk Disclosure on Derivatives (F&O): Securities and derivatives trading involves substantial risk of capital loss; SEBI studies indicate that roughly 9 out of 10 individual traders in equity Futures & Options incur net losses after transaction costs. Consult a SEBI-registered financial adviser before making investment decisions."
+      },
       {
         "title": "No personalised investment advice",
         "body": "Content and tools are informational and educational. They do not establish an advisory, brokerage or fiduciary relationship or assess whether a product is suitable for you. Make your own decisions and obtain qualified financial, legal or tax advice when needed. Effective date: 9 November 2026."
@@ -350,12 +366,16 @@
   {
     "id": "community",
     "group": "Terms and safety",
-    "updated": "2026-11-09",
-    "status": "Policy",
+    "updated": "2026-11-22",
+    "status": "IT Rules, 2021",
     "intro": "These guidelines apply to posts, profiles, comments, messages, shared records and other community participation on Alphajournal.",
     "title": "Community Guidelines and Content Policy",
     "source": "09_Community_Guidelines_and_Content_Policy.docx",
     "sections": [
+      {
+        "title": "IT Act Section 79 Intermediary Safe Harbour & Content Rules",
+        "body": "For user-generated community posts, comments, profiles, charts, and direct messages, AlphaJournal acts strictly as an online intermediary within the meaning of Section 79 of the Information Technology Act, 2000 and complies with due diligence obligations under the Information Technology (Intermediary Guidelines and Digital Media Ethics Code) Rules, 2021 (Rule 3(1)(b)). Users must not host, display, upload, modify, publish, transmit, store, update, or share any information that: (a) violates SEBI regulations, including unregistered investment tips, assured-return claims, or market manipulation under SEBI (PFUTP) Regulations, 2003; (b) infringes any patent, trademark, copyright, or proprietary rights (subject to notice-and-takedown under Section 52(1)(c) of the Copyright Act, 1957); (c) is defamatory, obscene, invasive of privacy, fraudulent, impersonating another person, or threatens public order or sovereignty of India; or (d) contains malware or deceptive links. User views are solely their own and are not endorsed by AlphaJournal."
+      },
       {
         "title": "Respectful participation",
         "body": "Discuss ideas without threats, abuse, discriminatory attacks or targeted harassment. Do not expose private information or encourage others to harass a person. Users may disagree on markets and strategies; disagreement does not justify personal abuse. Effective date: 9 November 2026."
@@ -436,12 +456,16 @@
   {
     "id": "affiliate-marketing",
     "group": "Affiliate programme",
-    "updated": "2026-11-21",
-    "status": "Policy",
+    "updated": "2026-11-22",
+    "status": "ASCI & SEBI",
     "intro": "These guidelines (Revision 2026.2-INR) help affiliates describe AlphaJournal pricing, Monthly Month-1 referral offers, and commercial relationships accurately.",
     "title": "Affiliate Marketing and Brand Guidelines",
     "source": "11_Affiliate_Marketing_and_Brand_Guidelines.docx",
     "sections": [
+      {
+        "title": "ASCI Influencer Guidelines, DoCA Endorsement Rules & SEBI Finfluencer Compliance",
+        "body": "All affiliates and creators promoting AlphaJournal must strictly comply with the Advertising Standards Council of India (ASCI) Guidelines for Influencer Advertising in Digital Media, the Department of Consumer Affairs (DoCA) Endorsements Know-Hows! (2023), and applicable SEBI circulars regarding unregistered financial influencers. Every referral link, video, post, or review must carry a clear, prominent, and unambiguous material-connection disclosure (such as #Ad, #Sponsored, or #AlphaJournalAffiliate). Affiliates must NEVER claim guaranteed trading profits, portray AlphaJournal as a SEBI-registered advisory or tips platform, or give unauthorized stock recommendations while promoting AlphaJournal."
+      },
       {
         "title": "Identify the relationship",
         "body": "Place a clear affiliate or sponsored disclosure near the recommendation and link. Tell the audience that you may receive commission for a qualifying referral. Do not rely on a distant profile statement or hidden hashtag to explain a material commercial connection. Effective date: 21 November 2026 (Revision 2026.2-INR)."
@@ -553,8 +577,8 @@
   {
     "id": "security",
     "group": "Account and support",
-    "updated": "2026-11-09",
-    "status": "Policy",
+    "updated": "2026-11-22",
+    "status": "CERT-In & DPDP",
     "intro": "This policy explains account-safety expectations, responsible reporting and how Alphajournal approaches security-related communication.",
     "title": "Security and Incident Communication Policy",
     "source": "14_Security_and_Incident_Communication_Policy.docx",
@@ -586,6 +610,10 @@
       {
         "title": "Unsafe ads and impersonation",
         "body": "Report suspicious ads, fake support messages and copied sites with a redacted screenshot and destination if safely available. Do not click unsafe ads to investigate them. Alphajournal support does not need your password or one-time code. For unauthorised payments or immediate threats, contact the relevant financial institution or emergency service directly."
+      },
+      {
+        "title": "CERT-In & DPDP Act, 2023 Breach Notification",
+        "body": "AlphaJournal maintains reasonable security practices and procedures proportionate to the sensitivity of user data, including TLS encryption in transit, Row Level Security (RLS) tenant isolation, and encrypted session storage. In the event of a confirmed cybersecurity incident or personal data breach, AlphaJournal assesses, contains, and reports incidents in accordance with applicable CERT-In Directions (issued under Section 70B(6) of the Information Technology Act, 2000) and notifies the Data Protection Board of India and affected Data Principals as required under Section 8(6) of the Digital Personal Data Protection Act, 2023."
       }
     ]
   },
@@ -784,12 +812,16 @@
   {
     "id": "support",
     "group": "Account and support",
-    "updated": "2026-11-09",
-    "status": "Guide",
+    "updated": "2026-11-22",
+    "status": "Statutory Notice",
     "intro": "Use the following routes to report a problem, dispute a transaction, request privacy assistance or report harmful content.",
     "title": "Support Complaints and Privacy Requests",
     "source": "19_Support_Complaints_and_Privacy_Requests.docx",
     "sections": [
+      {
+        "title": "Statutory Grievance Officer (IT Rules 2021, CPA 2020 & DPDP Act 2023)",
+        "body": "In accordance with Rule 3(2) of the Information Technology (Intermediary Guidelines and Digital Media Ethics Code) Rules, 2021, Rule 4(4) of the Consumer Protection (E-Commerce) Rules, 2020, and Section 13 of the Digital Personal Data Protection Act, 2023, you may submit legal notices, content takedown requests, copyright claims, billing grievances, or DPDP data principal requests to our Grievance Officer at support@alphajournal.in (escalation mailbox: h82292245@gmail.com) with subject line Statutory Grievance / Takedown Notice. Service Level Timelines: (1) Acknowledgement within 24 hours; (2) Resolution within 15 days of receipt; (3) Expedited review within 72 hours for urgent unlawful, impersonation, or non-consensual content complaints. If a grievance remains unresolved, you retain the right to approach the Data Protection Board of India, the National Consumer Helpline, or competent statutory forums."
+      },
       {
         "title": "Current contact",
         "body": "Email h82292245@gmail.com for support, privacy, advertising and security concerns. Use a clear subject such as Account support, Billing review, Privacy request, Security report or Advertising report. This mailbox is the current contact supplied by the operator; no delivery or response-time guarantee is implied."

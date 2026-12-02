@@ -1,4 +1,5 @@
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/record_access.dart';
 import 'package:alphajournal/core/utils/attachment_compression_service.dart';
 import 'package:alphajournal/core/data/owned_record_writer.dart';
@@ -94,11 +95,19 @@ class NotesRepositoryImpl implements NotesRepository {
   final StreamController<List<AppNote>> _changes =
       StreamController<List<AppNote>>.broadcast();
 
+  static const String _cacheNamespace = 'trader_notes_v1';
+  static const Duration _freshTtl = Duration(minutes: 5);
+  static const Duration _maxStaleAge = Duration(days: 14);
+
   bool _initialized = false;
   String? _cacheActor;
+  DateTime? _lastSyncedAt;
+  DateTime? _watermarkUpdatedAt;
   bool _subscribedToRealtime = false;
   int _noteWatchSerial = 0;
   RealtimeChannel? _realtimeChannel;
+  bool _persistScheduled = false;
+  final Set<String> _loadedCommentNoteIds = <String>{};
 
   RealtimeChannel? get realtimeChannel => _realtimeChannel;
 
@@ -127,7 +136,10 @@ class NotesRepositoryImpl implements NotesRepository {
       _likedNoteIds.clear();
       _favoriteNoteIds.clear();
       _commentsByNoteId.clear();
+      _loadedCommentNoteIds.clear();
       _initialized = false;
+      _lastSyncedAt = null;
+      _watermarkUpdatedAt = null;
       NoteAttachments.clearCache();
       _cacheActor = actor;
     }
@@ -140,11 +152,168 @@ class NotesRepositoryImpl implements NotesRepository {
       );
     }
 
+    final bool hydrated = await _hydrateFromCache(actor);
+    if (hydrated) {
+      _publish();
+    }
+
     if (SupabaseConfig.isConfigured) {
       _initRealtime();
-      await _fetchFromSupabase();
-    } else {
+      final bool isFresh =
+          hydrated &&
+          _lastSyncedAt != null &&
+          DateTime.now().toUtc().difference(_lastSyncedAt!) <= _freshTtl;
+      if (!isFresh) {
+        if (hydrated && _notes.isNotEmpty && _watermarkUpdatedAt != null) {
+          await _syncDeltaFromSupabase();
+        } else {
+          await _fetchFromSupabase();
+        }
+      }
+    } else if (!hydrated) {
       _publish();
+    }
+  }
+
+  Map<String, dynamic> _encodeNoteForCache(AppNote n) => <String, dynamic>{
+    'id': n.id,
+    'user_id': n.userId,
+    'title': n.title,
+    'content': n.content,
+    'created_at': n.createdAt.toUtc().toIso8601String(),
+    'updated_at': n.updatedAt.toUtc().toIso8601String(),
+    'note_type': n.noteType.wireId,
+    'tags': n.tags,
+    'linked_tickers': n.linkedTickers,
+    if (n.strategyId != null) 'strategy_id': n.strategyId,
+    if (n.strategyName != null)
+      'strategies': <String, dynamic>{
+        if (n.strategyId != null) 'id': n.strategyId,
+        'title': n.strategyName,
+      },
+    'linked_journal_ids': n.linkedJournalIds,
+    'is_public': n.isPublic,
+    'word_count': n.wordCount,
+    'checklist_done': n.checklistDone,
+    'checklist_total': n.checklistTotal,
+    'has_images': n.hasImages,
+    'has_code': n.hasCode,
+    'view_count': n.viewCount,
+    'like_count': n.likeCount,
+  };
+
+  DateTime? _computeWatermark() {
+    DateTime? newest;
+    for (final n in _notes) {
+      final ts = n.updatedAt.toUtc();
+      if (newest == null || ts.isAfter(newest)) newest = ts;
+    }
+    return newest;
+  }
+
+  Future<bool> _hydrateFromCache(String actor) async {
+    try {
+      final envelope = await StaleCacheStore.read<Map<String, dynamic>>(
+        _cacheNamespace,
+        actor: actor,
+        decode: (raw) => raw is Map
+            ? Map<String, dynamic>.from(raw)
+            : const <String, dynamic>{},
+        maxAge: _maxStaleAge,
+      );
+      if (envelope == null) return false;
+      final liked = envelope.data['liked_ids'] as List<dynamic>?;
+      if (liked != null) {
+        _likedNoteIds.addAll(liked.map((e) => e.toString()));
+      }
+      final rows = envelope.data['notes'] as List<dynamic>? ?? const [];
+      for (final item in rows) {
+        if (item is! Map) continue;
+        final note = _mapRowToNote(Map<String, dynamic>.from(item));
+        if (note.id.isNotEmpty && !_notes.any((n) => n.id == note.id)) {
+          _notes.add(note);
+        }
+      }
+      _lastSyncedAt = envelope.cachedAt;
+      _watermarkUpdatedAt = envelope.watermark ?? _computeWatermark();
+      return _notes.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _scheduleSaveCache() {
+    if (_persistScheduled) return;
+    _persistScheduled = true;
+    scheduleMicrotask(() {
+      _persistScheduled = false;
+      unawaited(_saveCache());
+    });
+  }
+
+  Future<void> _saveCache() async {
+    try {
+      final actor = _resolveUserId();
+      _watermarkUpdatedAt = _computeWatermark();
+      await StaleCacheStore.write(
+        _cacheNamespace,
+        actor: actor,
+        data: <String, dynamic>{
+          'liked_ids': _likedNoteIds.take(200).toList(growable: false),
+          'notes': _notes
+              .take(120)
+              .map(_encodeNoteForCache)
+              .toList(growable: false),
+        },
+        watermark: _watermarkUpdatedAt,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _syncDeltaFromSupabase() async {
+    if (!SupabaseConfig.isConfigured) return;
+    final watermark = _watermarkUpdatedAt ?? _computeWatermark();
+    if (watermark == null || _notes.isEmpty) {
+      await _fetchFromSupabase();
+      return;
+    }
+    try {
+      final client = SupabaseConfig.client!;
+      final targetUserId = _resolveUserId();
+      if (targetUserId.isEmpty) return;
+
+      final sinceIso = watermark
+          .subtract(const Duration(seconds: 5))
+          .toUtc()
+          .toIso8601String();
+      final res = await client
+          .from('trader_notes')
+          .select(_selectColumns)
+          .eq('user_id', targetUserId)
+          .gt('updated_at', sinceIso)
+          .order('updated_at', ascending: false)
+          .limit(100);
+
+      final delta = (res as List)
+          .map((row) => _mapRowToNote(row as Map<String, dynamic>))
+          .toList();
+      _lastSyncedAt = DateTime.now().toUtc();
+      if (delta.isNotEmpty) {
+        for (final note in delta) {
+          final at = _notes.indexWhere((n) => n.id == note.id);
+          if (at != -1) {
+            _notes[at] = note;
+          } else {
+            _notes.insert(0, note);
+          }
+          _recordTickerLinks(note);
+        }
+        _publish();
+      } else {
+        unawaited(_saveCache());
+      }
+    } catch (e) {
+      debugPrint('[NotesRepository] _syncDeltaFromSupabase error: $e');
     }
   }
 
@@ -187,6 +356,7 @@ class NotesRepositoryImpl implements NotesRepository {
 
   /// Releases the Realtime channel subscription when disposing this repository.
   void dispose() {
+    _persistScheduled = false;
     if (_realtimeChannel != null && SupabaseConfig.isConfigured) {
       try {
         SupabaseConfig.client?.removeChannel(_realtimeChannel!);
@@ -301,23 +471,23 @@ class NotesRepositoryImpl implements NotesRepository {
       _notes
         ..clear()
         ..addAll(list);
+      _lastSyncedAt = DateTime.now().toUtc();
       _syncAllTickerLinks();
       _publish();
-
-      // Background load comments
-      unawaited(_loadCommentsForNotes());
+      // Comments are loaded lazily per note when opened in getById/watchById
+      // rather than downloading up to 300 comments for all notes on startup.
     } catch (e) {
       debugPrint('[NotesRepository] _fetchFromSupabase error: $e');
     }
   }
 
-  Future<void> _loadCommentsForNotes() async {
-    if (!SupabaseConfig.isConfigured) return;
-    final noteIds = _notes.map((n) => n.id).where(_isUuid).toList();
-    if (noteIds.isEmpty) {
-      _commentsByNoteId.clear();
+  Future<void> _ensureCommentsForNote(String noteId) async {
+    if (!SupabaseConfig.isConfigured ||
+        !_isUuid(noteId) ||
+        _loadedCommentNoteIds.contains(noteId)) {
       return;
     }
+    _loadedCommentNoteIds.add(noteId);
     try {
       final client = SupabaseConfig.client!;
       final commentsRes = await client
@@ -325,46 +495,40 @@ class NotesRepositoryImpl implements NotesRepository {
           .select(
             'id, note_id, user_id, content, created_at, profiles(display_name, handle)',
           )
-          .inFilter('note_id', noteIds)
+          .eq('note_id', noteId)
           .order('created_at', ascending: true)
-          .limit(300);
+          .limit(80);
 
-      _commentsByNoteId.clear();
+      final loaded = <AppNoteComment>[];
       for (final item in commentsRes as List) {
         final row = item as Map<String, dynamic>;
-        final noteId = row['note_id']?.toString();
-        if (noteId == null) continue;
-
         final profiles = row['profiles'] as Map<String, dynamic>?;
         final author =
             profiles?['display_name'] as String? ??
             profiles?['handle'] as String? ??
             profiles?['username'] as String? ??
             'Trader';
-
-        final comment = AppNoteComment(
-          id: row['id']?.toString() ?? '',
-          userId: row['user_id']?.toString() ?? '',
-          authorName: author,
-          body: row['content']?.toString() ?? '',
-          createdAt:
-              DateTime.tryParse(row['created_at']?.toString() ?? '') ??
-              DateTime.now(),
+        loaded.add(
+          AppNoteComment(
+            id: row['id']?.toString() ?? '',
+            userId: row['user_id']?.toString() ?? '',
+            authorName: author,
+            body: row['content']?.toString() ?? '',
+            createdAt:
+                DateTime.tryParse(row['created_at']?.toString() ?? '') ??
+                DateTime.now(),
+          ),
         );
-
-        (_commentsByNoteId[noteId] ??= <AppNoteComment>[]).add(comment);
       }
-
-      // Re-populate comments on cached notes
-      for (int i = 0; i < _notes.length; i++) {
-        final n = _notes[i];
-        if (_commentsByNoteId.containsKey(n.id)) {
-          _notes[i] = n.copyWith(comments: _commentsByNoteId[n.id]);
-        }
+      _commentsByNoteId[noteId] = loaded;
+      final idx = _notes.indexWhere((n) => n.id == noteId);
+      if (idx != -1) {
+        _notes[idx] = _notes[idx].copyWith(comments: loaded);
+        _publish();
       }
-      _publish();
     } catch (e) {
-      debugPrint('[NotesRepository] _loadCommentsForNotes error: $e');
+      _loadedCommentNoteIds.remove(noteId);
+      debugPrint('[NotesRepository] _ensureCommentsForNote error: $e');
     }
   }
 
@@ -451,6 +615,9 @@ class NotesRepositoryImpl implements NotesRepository {
 
   void _publish() {
     if (!_changes.isClosed) _changes.add(_snapshot());
+    if (_notes.isNotEmpty) {
+      _scheduleSaveCache();
+    }
   }
 
   void _replaceCachedNote(AppNote note) {
@@ -586,7 +753,16 @@ class NotesRepositoryImpl implements NotesRepository {
   Future<List<AppNote>> fetchAll() async {
     await _init();
     if (SupabaseConfig.isConfigured) {
-      await _fetchFromSupabase();
+      final bool isFresh =
+          _lastSyncedAt != null &&
+          DateTime.now().toUtc().difference(_lastSyncedAt!) <= _freshTtl;
+      if (!isFresh) {
+        if (_notes.isNotEmpty && _watermarkUpdatedAt != null) {
+          await _syncDeltaFromSupabase();
+        } else {
+          await _fetchFromSupabase();
+        }
+      }
     }
     return _snapshot();
   }
@@ -617,7 +793,10 @@ class NotesRepositoryImpl implements NotesRepository {
   Future<AppNote?> getById(String id) async {
     await _init();
     for (final AppNote note in _notes) {
-      if (note.id == id) return note;
+      if (note.id == id) {
+        unawaited(_ensureCommentsForNote(id));
+        return note;
+      }
     }
     if (SupabaseConfig.isConfigured && _isUuid(id)) {
       final AppNote? note = await _fetchRemoteNote(id);

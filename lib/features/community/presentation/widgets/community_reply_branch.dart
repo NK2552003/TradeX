@@ -14,32 +14,41 @@ class CommunityReplyBranch extends StatelessWidget {
   final int depth;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.only(
-      left: context.sp(
-        depth < 2 ? context.ui.spacing.sm : context.ui.spacing.xxs,
-      ),
-    ),
-    child: Stack(
-      children: [
-        const Positioned(
-          top: 0,
-          bottom: 0,
-          left: 0,
-          child: UiDivider(vertical: true, height: double.infinity, spacing: 0),
+  Widget build(BuildContext context) {
+    final UiTheme theme = context.ui;
+    return Padding(
+      padding: EdgeInsets.only(
+        left: context.sp(
+          depth < 2 ? theme.spacing.sm : theme.spacing.xxs,
         ),
-        Padding(
-          padding: EdgeInsets.only(
-            left: context.sp(
-              depth < 2 ? context.ui.spacing.md : context.ui.spacing.xs,
+      ),
+      child: Stack(
+        children: [
+          Positioned(
+            top: context.sz(2),
+            bottom: context.sz(6),
+            left: 0,
+            child: Container(
+              width: 2,
+              decoration: BoxDecoration(
+                color: theme.colors.border.withValues(alpha: 0.78),
+                borderRadius: BorderRadius.circular(2),
+              ),
             ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children,
+          Padding(
+            padding: EdgeInsets.only(
+              left: context.sp(
+                depth < 2 ? theme.spacing.md : theme.spacing.xs,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children,
+            ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 }

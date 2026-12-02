@@ -1,7 +1,9 @@
+import 'dart:async' show unawaited;
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/features/market_data/models/market_snapshot.dart';
 
@@ -21,14 +23,19 @@ class MarketPageResult<T> {
 /// `screener_categories`, `screener_results`) without reading any bundled files
 /// from `assets/data/`.
 class AssetMarketRepository {
-  AssetMarketRepository({AssetBundle? bundle, this.client})
-    : _customBundle = bundle,
-      _bundle = bundle ?? rootBundle;
+  AssetMarketRepository({
+    AssetBundle? bundle,
+    this.client,
+    bool? enableDiskCache,
+  }) : _customBundle = bundle,
+       _bundle = bundle ?? rootBundle,
+       _enableDiskCache = enableDiskCache ?? (client == null && bundle == null);
   static AssetMarketRepository shared = AssetMarketRepository();
   final SupabaseClient? client;
   SupabaseClient get _database => client ?? SupabaseConfig.client!;
   final AssetBundle? _customBundle;
   final AssetBundle _bundle;
+  final bool _enableDiskCache;
   final Map<String, Future<dynamic>> _cache = {};
   final Map<String, List<MarketArticle>> _topicCache = {};
   final Map<String, List<MarketInstrument>> _screenerCache = {};
@@ -38,8 +45,36 @@ class AssetMarketRepository {
   DateTime? _snapshotExpiresAt;
   Future<MarketSnapshot>? _communityPreviewSnapshot;
   DateTime? _communityPreviewExpiresAt;
-  static const Duration _snapshotTtl = Duration(minutes: 5);
+  static const Duration _snapshotTtl = Duration(minutes: 10);
   static const Duration _communityPreviewTtl = Duration(minutes: 15);
+  static const Duration _diskMaxStaleAge = Duration(hours: 24);
+  static const String _communityPreviewCacheNamespace =
+      'market_community_preview';
+  static const String _paidOverviewCacheNamespace = 'market_overview_paid';
+
+  String get _cacheActor {
+    if (!SupabaseConfig.isConfigured) return 'guest';
+    return SupabaseConfig.client?.auth.currentUser?.id ?? 'guest';
+  }
+
+  /// Clears paid Market Intelligence caches in memory and on disk.
+  /// Must be called on plan downgrade to Free or on sign-out.
+  Future<void> clearPaidCache({String? actor}) async {
+    _cache.clear();
+    _topicCache.clear();
+    _screenerCache.clear();
+    _detailCache.clear();
+    _sparkCache.clear();
+    _snapshot = null;
+    _snapshotExpiresAt = null;
+    if (_enableDiskCache) {
+      await StaleCacheStore.remove(
+        _paidOverviewCacheNamespace,
+        actor: actor ?? _cacheActor,
+      );
+      await StaleCacheStore.removePrefix(_paidOverviewCacheNamespace);
+    }
+  }
 
   /// True when this repository should query live Supabase tables instead of
   /// reading bundled JSON assets.
@@ -272,6 +307,66 @@ class AssetMarketRepository {
         .map(MarketArticle.fromJson)
         .where((a) => a.title.isNotEmpty)
         .toList();
+  }
+
+  /// Delta-fetches only market news stories published after [since] so the
+  /// news stream can surface a "X new stories" pill without re-downloading
+  /// the entire market overview payload.
+  Future<List<MarketArticle>> fetchNewMarketArticles({
+    required DateTime since,
+    int limit = 20,
+  }) async {
+    if (!usesDatabase) return const <MarketArticle>[];
+    try {
+      final client = _database;
+      final rows = await client
+          .from('news_articles')
+          .select(
+            'id, title, summary, link, publisher, thumbnail_url, content_type, published_at',
+          )
+          .gt('published_at', since.toUtc().toIso8601String())
+          .order('published_at', ascending: false)
+          .limit(limit);
+      final list = (rows as List)
+          .whereType<Map>()
+          .map((r) => Map<String, dynamic>.from(r))
+          .toList();
+      if (list.isEmpty) return const <MarketArticle>[];
+      final articleIds = list
+          .map((r) => r['id'])
+          .where((id) => id != null)
+          .toList();
+      final tickersByArticle = <String, List<String>>{};
+      if (articleIds.isNotEmpty) {
+        try {
+          final links = await client
+              .from('news_article_tickers')
+              .select('article_id, ticker')
+              .inFilter('article_id', articleIds)
+              .limit(200);
+          for (final link in (links as List).whereType<Map>()) {
+            final aid = '${link['article_id'] ?? ''}';
+            final t = '${link['ticker'] ?? ''}';
+            if (aid.isNotEmpty && t.isNotEmpty) {
+              (tickersByArticle[aid] ??= <String>[]).add(t);
+            }
+          }
+        } catch (_) {}
+      }
+      return list
+          .map(
+            (raw) => MarketArticle.fromJson(<String, dynamic>{
+              ...raw,
+              'related_tickers':
+                  tickersByArticle['${raw['id']}'] ?? const <String>[],
+            }),
+          )
+          .where((a) => a.title.isNotEmpty)
+          .toList(growable: false);
+    } catch (e) {
+      debugPrint('[AssetMarketRepository] fetchNewMarketArticles error: $e');
+      return const <MarketArticle>[];
+    }
   }
 
   Future<MarketPageResult<MarketInstrument>> loadInstrumentsPage({
@@ -795,13 +890,110 @@ class AssetMarketRepository {
     }
     final active = _communityPreviewSnapshot;
     if (active != null) return active;
-    final future = _loadCommunityPreview();
+    final future = _loadCommunityPreview(forceNetwork: refresh);
     _communityPreviewSnapshot = future;
     _communityPreviewExpiresAt = now.add(_communityPreviewTtl);
     return future;
   }
 
-  Future<MarketSnapshot> _loadCommunityPreview() async {
+  MarketSnapshot _parseCommunityPreviewPayload(Map<String, dynamic> payload) {
+    MarketInstrument? parsePreviewQuote(dynamic item) {
+      if (item is! Map) return null;
+      final map = Map<String, dynamic>.from(item);
+      final rawSpark = map['spark'];
+      final spark = rawSpark is List
+          ? rawSpark
+                .whereType<num>()
+                .map((v) => v.toDouble())
+                .where((v) => v.isFinite)
+                .toList()
+          : const <double>[];
+      if (map['ticker'] == null || map['price'] is! num) return null;
+      final inst = MarketInstrument.fromJson(map, map, history: spark);
+      if (inst.symbol.isEmpty || !inst.price.isFinite) return null;
+      if (spark.length > 1) {
+        _sparkCache[inst.symbol] = spark;
+      }
+      return inst;
+    }
+
+    final instruments = (payload['quotes'] as List? ?? const <dynamic>[])
+        .map(parsePreviewQuote)
+        .whereType<MarketInstrument>()
+        .toList();
+    final bySymbol = <String, MarketInstrument>{
+      for (final inst in instruments) inst.symbol: inst,
+    };
+    List<MarketInstrument> parseMoverList(dynamic rawList) {
+      if (rawList is! List) return const <MarketInstrument>[];
+      final out = <MarketInstrument>[];
+      for (final entry in rawList) {
+        final parsed = parsePreviewQuote(entry);
+        if (parsed != null) {
+          out.add(parsed);
+          bySymbol.putIfAbsent(parsed.symbol, () => parsed);
+        }
+      }
+      return out;
+    }
+
+    final explicitGainers = parseMoverList(payload['top_gainers']);
+    final explicitLosers = parseMoverList(payload['top_losers']);
+    final fallbackGainers =
+        instruments.where((q) => q.changePercent >= 0).toList()
+          ..sort((a, b) => b.changePercent.compareTo(a.changePercent));
+    final fallbackLosers =
+        instruments.where((q) => q.changePercent < 0).toList()
+          ..sort((a, b) => a.changePercent.compareTo(b.changePercent));
+
+    final seenTitles = <String>{};
+    final articles = <MarketArticle>[];
+    for (final row in (payload['news'] as List? ?? const <dynamic>[])) {
+      if (row is! Map) continue;
+      final article = MarketArticle.fromJson(Map<String, dynamic>.from(row));
+      final key = article.title.trim().toLowerCase();
+      if (key.isEmpty || !seenTitles.add(key)) continue;
+      articles.add(article);
+    }
+
+    return MarketSnapshot(
+      manifest: <String, dynamic>{
+        'data_source': 'community_preview',
+        'limited': true,
+        'quote_count': bySymbol.length,
+      },
+      instruments: bySymbol.values.toList(),
+      screeners: <String, List<MarketInstrument>>{
+        'top_gainers': explicitGainers.isNotEmpty
+            ? explicitGainers
+            : fallbackGainers,
+        'top_losers': explicitLosers.isNotEmpty
+            ? explicitLosers
+            : fallbackLosers,
+      },
+      articles: articles,
+    );
+  }
+
+  Future<MarketSnapshot> _fetchCommunityPreviewFromRpc() async {
+    final raw = await _database.rpc('community_market_preview');
+    if (raw is! Map) throw const FormatException('Invalid preview payload');
+    final payload = Map<String, dynamic>.from(raw);
+    if (_enableDiskCache) {
+      unawaited(
+        StaleCacheStore.write(
+          _communityPreviewCacheNamespace,
+          actor: 'global',
+          data: payload,
+        ),
+      );
+    }
+    return _parseCommunityPreviewPayload(payload);
+  }
+
+  Future<MarketSnapshot> _loadCommunityPreview({
+    bool forceNetwork = false,
+  }) async {
     if (!usesDatabase) {
       if (_customBundle == null) {
         return const MarketSnapshot(
@@ -827,86 +1019,40 @@ class AssetMarketRepository {
       );
     }
 
-    try {
-      final raw = await _database.rpc('community_market_preview');
-      if (raw is! Map) throw const FormatException('Invalid preview payload');
-      final payload = Map<String, dynamic>.from(raw);
-      MarketInstrument? parsePreviewQuote(dynamic item) {
-        if (item is! Map) return null;
-        final map = Map<String, dynamic>.from(item);
-        final rawSpark = map['spark'];
-        final spark = rawSpark is List
-            ? rawSpark
-                  .whereType<num>()
-                  .map((v) => v.toDouble())
-                  .where((v) => v.isFinite)
-                  .toList()
-            : const <double>[];
-        if (map['ticker'] == null || map['price'] is! num) return null;
-        final inst = MarketInstrument.fromJson(map, map, history: spark);
-        if (inst.symbol.isEmpty || !inst.price.isFinite) return null;
-        if (spark.length > 1) {
-          _sparkCache[inst.symbol] = spark;
-        }
-        return inst;
-      }
-
-      final instruments = (payload['quotes'] as List? ?? const <dynamic>[])
-          .map(parsePreviewQuote)
-          .whereType<MarketInstrument>()
-          .toList();
-      final bySymbol = <String, MarketInstrument>{
-        for (final inst in instruments) inst.symbol: inst,
-      };
-      List<MarketInstrument> parseMoverList(dynamic rawList) {
-        if (rawList is! List) return const <MarketInstrument>[];
-        final out = <MarketInstrument>[];
-        for (final entry in rawList) {
-          final parsed = parsePreviewQuote(entry);
-          if (parsed != null) {
-            out.add(parsed);
-            bySymbol.putIfAbsent(parsed.symbol, () => parsed);
-          }
-        }
-        return out;
-      }
-
-      final explicitGainers = parseMoverList(payload['top_gainers']);
-      final explicitLosers = parseMoverList(payload['top_losers']);
-      final fallbackGainers =
-          instruments.where((q) => q.changePercent >= 0).toList()
-            ..sort((a, b) => b.changePercent.compareTo(a.changePercent));
-      final fallbackLosers =
-          instruments.where((q) => q.changePercent < 0).toList()
-            ..sort((a, b) => a.changePercent.compareTo(b.changePercent));
-
-      final seenTitles = <String>{};
-      final articles = <MarketArticle>[];
-      for (final row in (payload['news'] as List? ?? const <dynamic>[])) {
-        if (row is! Map) continue;
-        final article = MarketArticle.fromJson(Map<String, dynamic>.from(row));
-        final key = article.title.trim().toLowerCase();
-        if (key.isEmpty || !seenTitles.add(key)) continue;
-        articles.add(article);
-      }
-
-      return MarketSnapshot(
-        manifest: <String, dynamic>{
-          'data_source': 'community_preview',
-          'limited': true,
-          'quote_count': bySymbol.length,
-        },
-        instruments: bySymbol.values.toList(),
-        screeners: <String, List<MarketInstrument>>{
-          'top_gainers': explicitGainers.isNotEmpty
-              ? explicitGainers
-              : fallbackGainers,
-          'top_losers': explicitLosers.isNotEmpty
-              ? explicitLosers
-              : fallbackLosers,
-        },
-        articles: articles,
+    // Stale-while-revalidate from persistent cache on cold start.
+    if (!forceNetwork && _enableDiskCache) {
+      final cached = await StaleCacheStore.read<Map<String, dynamic>>(
+        _communityPreviewCacheNamespace,
+        actor: 'global',
+        decode: (raw) => raw is Map
+            ? Map<String, dynamic>.from(raw)
+            : const <String, dynamic>{},
+        maxAge: _diskMaxStaleAge,
       );
+      if (cached != null && cached.data.isNotEmpty) {
+        final parsed = _parseCommunityPreviewPayload(cached.data);
+        if (parsed.instruments.isNotEmpty || parsed.articles.isNotEmpty) {
+          if (!cached.isFresh(_communityPreviewTtl)) {
+            unawaited(
+              _fetchCommunityPreviewFromRpc()
+                  .then((fresh) {
+                    _communityPreviewSnapshot = Future<MarketSnapshot>.value(
+                      fresh,
+                    );
+                    _communityPreviewExpiresAt = DateTime.now().add(
+                      _communityPreviewTtl,
+                    );
+                  })
+                  .catchError((_) {}),
+            );
+          }
+          return parsed;
+        }
+      }
+    }
+
+    try {
+      return await _fetchCommunityPreviewFromRpc();
     } catch (error) {
       debugPrint(
         '[AssetMarketRepository] Community preview unavailable: $error',
@@ -939,7 +1085,7 @@ class AssetMarketRepository {
     if (activeSnapshot != null) return activeSnapshot;
 
     late final Future<MarketSnapshot> guardedSnapshot;
-    guardedSnapshot = _loadSnapshot().then(
+    guardedSnapshot = _loadSnapshot(forceNetwork: refresh).then(
       (MarketSnapshot value) {
         _snapshotExpiresAt = DateTime.now().add(_snapshotTtl);
         return value;
@@ -956,9 +1102,9 @@ class AssetMarketRepository {
     return guardedSnapshot;
   }
 
-  Future<MarketSnapshot> _loadSnapshot() async {
+  Future<MarketSnapshot> _loadSnapshot({bool forceNetwork = false}) async {
     if (usesDatabase) {
-      return _loadDatabaseSnapshot();
+      return _loadDatabaseSnapshot(forceNetwork: forceNetwork);
     }
     if (_customBundle == null) {
       return const MarketSnapshot(
@@ -1214,7 +1360,35 @@ class AssetMarketRepository {
     );
   }
 
-  Future<MarketSnapshot> _loadDatabaseSnapshot() async {
+  Future<MarketSnapshot> _loadDatabaseSnapshot({
+    bool forceNetwork = false,
+  }) async {
+    if (!forceNetwork && _enableDiskCache) {
+      final cached = await StaleCacheStore.read<Map<String, dynamic>>(
+        _paidOverviewCacheNamespace,
+        actor: _cacheActor,
+        decode: (raw) => raw is Map
+            ? Map<String, dynamic>.from(raw)
+            : const <String, dynamic>{},
+        maxAge: _diskMaxStaleAge,
+      );
+      if (cached != null && cached.data.isNotEmpty) {
+        final parsed = _parseOverviewPayload(cached.data);
+        if (parsed.instruments.isNotEmpty || parsed.articles.isNotEmpty) {
+          if (!cached.isFresh(_snapshotTtl)) {
+            unawaited(
+              _loadDatabaseOverviewPayload()
+                  .then((fresh) {
+                    _snapshot = Future<MarketSnapshot>.value(fresh);
+                    _snapshotExpiresAt = DateTime.now().add(_snapshotTtl);
+                  })
+                  .catchError((_) {}),
+            );
+          }
+          return parsed;
+        }
+      }
+    }
     try {
       return await _loadDatabaseOverviewPayload();
     } on PostgrestException catch (error) {
@@ -1493,12 +1667,7 @@ class AssetMarketRepository {
     );
   }
 
-  Future<MarketSnapshot> _loadDatabaseOverviewPayload() async {
-    final raw = await _database.rpc('market_overview_payload');
-    if (raw is! Map) {
-      throw const FormatException('Invalid market overview payload');
-    }
-    final payload = Map<String, dynamic>.from(raw);
+  MarketSnapshot _parseOverviewPayload(Map<String, dynamic> payload) {
     final instruments = (payload['quotes'] as List? ?? const <dynamic>[])
         .whereType<Map>()
         .map((row) {
@@ -1572,6 +1741,43 @@ class AssetMarketRepository {
           topic: _filterArticlesByTopic(articles, topic),
       },
     );
+  }
+
+  Future<void> _persistOverviewPayload(Map<String, dynamic> payload) async {
+    if (!_enableDiskCache) return;
+    final actor = _cacheActor;
+    final wrote = await StaleCacheStore.write(
+      _paidOverviewCacheNamespace,
+      actor: actor,
+      data: payload,
+    );
+    if (wrote) return;
+    // Fallback compact subset if the full market payload exceeds the cache cap.
+    final compact = <String, dynamic>{
+      if (payload['manifest'] is Map) 'manifest': payload['manifest'],
+      if (payload['quotes'] is List)
+        'quotes': (payload['quotes'] as List).take(80).toList(growable: false),
+      if (payload['screeners'] is Map) 'screeners': payload['screeners'],
+      if (payload['news'] is List)
+        'news': (payload['news'] as List).take(30).toList(growable: false),
+    };
+    await StaleCacheStore.write(
+      _paidOverviewCacheNamespace,
+      actor: actor,
+      data: compact,
+    );
+  }
+
+  Future<MarketSnapshot> _loadDatabaseOverviewPayload() async {
+    final raw = await _database.rpc('market_overview_payload');
+    if (raw is! Map) {
+      throw const FormatException('Invalid market overview payload');
+    }
+    final payload = Map<String, dynamic>.from(raw);
+    if (_enableDiskCache) {
+      unawaited(_persistOverviewPayload(payload));
+    }
+    return _parseOverviewPayload(payload);
   }
 
   // Older deployments may not have every supplemental market table. Only

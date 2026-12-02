@@ -740,7 +740,7 @@ test('clicking Community renders full Trader sidebar with expanded Community sub
   );
 });
 
-test('resolveSplashBrand maps root domain to AlphaJournal and subdomains to uppercase subdomain text', () => {
+test('resolveSplashBrand maps root domain to AlphaJournal and subdomains to tailored product titles', () => {
   const { api } = createFakeDom();
   assert.deepEqual({ ...api.resolveSplashBrand('alphajournal.in') }, {
     word: 'ALPHAJOURNAL',
@@ -761,27 +761,33 @@ test('resolveSplashBrand maps root domain to AlphaJournal and subdomains to uppe
     isSubdomain: false,
   });
   assert.deepEqual({ ...api.resolveSplashBrand('app.alphajournal.in') }, {
-    word: 'APP',
-    ariaLabel: 'AlphaJournal App',
-    subtitle: 'AlphaJournal',
+    word: 'WORKSPACE',
+    ariaLabel: 'AlphaJournal Trading Workspace',
+    subtitle: 'AlphaJournal · Trading Desk',
     isSubdomain: true,
   });
   assert.deepEqual({ ...api.resolveSplashBrand('community.alphajournal.in') }, {
-    word: 'COMMUNITY',
-    ariaLabel: 'AlphaJournal Community',
-    subtitle: 'AlphaJournal',
+    word: 'PULSE',
+    ariaLabel: 'AlphaJournal Trader Pulse',
+    subtitle: 'AlphaJournal · Live Trader Threads',
     isSubdomain: true,
   });
   assert.deepEqual({ ...api.resolveSplashBrand('affiliate.alphajournal.in') }, {
-    word: 'AFFILIATE',
-    ariaLabel: 'AlphaJournal Affiliate',
-    subtitle: 'AlphaJournal',
+    word: 'PARTNERS',
+    ariaLabel: 'AlphaJournal Partner Portal',
+    subtitle: 'AlphaJournal · Growth & Payouts',
     isSubdomain: true,
   });
   assert.deepEqual({ ...api.resolveSplashBrand('admin.alphajournal.in') }, {
-    word: 'ADMIN',
-    ariaLabel: 'AlphaJournal Admin',
-    subtitle: 'AlphaJournal',
+    word: 'CONSOLE',
+    ariaLabel: 'AlphaJournal Control Console',
+    subtitle: 'AlphaJournal · Governance & Ops',
+    isSubdomain: true,
+  });
+  assert.deepEqual({ ...api.resolveSplashBrand('beta.alphajournal.in') }, {
+    word: 'ALPHAJOURNAL',
+    ariaLabel: 'AlphaJournal Beta',
+    subtitle: 'AlphaJournal · Beta',
     isSubdomain: true,
   });
 });
@@ -832,10 +838,10 @@ test('production subdomain navigation shows compact subdomain splash until the d
     requestAnimationFrame: (callback) => frames.push(callback),
   });
 
-  // Subdomain splash displays COMMUNITY + AlphaJournal instead of ALPHAJOURNAL.
-  assert.equal(word.getAttribute('aria-label'), 'AlphaJournal Community');
-  assert.equal(soon.textContent, 'AlphaJournal');
-  assert.equal(word.children.length, 'COMMUNITY'.length);
+  // Subdomain splash displays tailored brand copy (PULSE + Live Trader Threads) instead of raw COMMUNITY.
+  assert.equal(word.getAttribute('aria-label'), 'AlphaJournal Trader Pulse');
+  assert.equal(soon.textContent, 'AlphaJournal · Live Trader Threads');
+  assert.equal(word.children.length, 'PULSE'.length);
   assert.equal(document.getElementById('splash-loader'), splash);
 
   window.alphajournalReady();

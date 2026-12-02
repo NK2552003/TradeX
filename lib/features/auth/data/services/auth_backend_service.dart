@@ -1,4 +1,6 @@
 import 'dart:math';
+import 'package:alphajournal/core/privacy/legal_consent_record.dart';
+import 'package:alphajournal/core/privacy/legal_consent_repository.dart';
 import 'package:alphajournal/features/affiliate_program/data/affiliate_application_repository.dart';
 import 'package:alphajournal/features/affiliate_program/models/affiliate_application_model.dart';
 import 'package:alphajournal/features/auth/data/repositories/auth_repository.dart';
@@ -59,6 +61,11 @@ class AuthBackendService implements AuthRepository {
     required String handle,
     required String email,
     required String password,
+    bool acceptedTerms = false,
+    bool acceptedPrivacyPolicy = false,
+    String? termsVersion,
+    String? privacyPolicyVersion,
+    DateTime? dateOfBirth,
     String? referralCode,
     String? adminKey,
   }) async {
@@ -109,6 +116,30 @@ class AuthBackendService implements AuthRepository {
       );
     }
 
+    if (!acceptedTerms || !acceptedPrivacyPolicy) {
+      return AuthResult.failure(
+        'You must accept both the Terms of Service and Privacy Policy (DPDP Act, 2023 Notice) before creating an account.',
+        errorCode: 'legal_consent_required',
+      );
+    }
+
+    if (dateOfBirth != null && !LegalConsentConstants.isAdult(dateOfBirth)) {
+      return AuthResult.failure(
+        'AlphaJournal is restricted to adults aged 18 or older under the DPDP Act, 2023 and Indian Contract Act, 1872.',
+        errorCode: 'age_requirement_not_met',
+      );
+    }
+
+    final resolvedTermsVersion =
+        (termsVersion?.trim().isNotEmpty ?? false)
+        ? termsVersion!.trim()
+        : LegalConsentConstants.termsVersion;
+    final resolvedPrivacyVersion =
+        (privacyPolicyVersion?.trim().isNotEmpty ?? false)
+        ? privacyPolicyVersion!.trim()
+        : LegalConsentConstants.privacyVersion;
+    final consentTimestamp = DateTime.now().toUtc();
+
     // 5. Generate System Metadata & Referral Code
     final userId = 'usr_${Random().nextInt(899999) + 100000}';
     final generatedReferralCode =
@@ -128,6 +159,10 @@ class AuthBackendService implements AuthRepository {
       referralCode: generatedReferralCode,
       referredByCode: referralCode?.trim(),
       subscriptionTier: role == UserRole.userAdmin ? 'enterprise' : 'free',
+      termsAcceptedAt: consentTimestamp,
+      termsVersion: resolvedTermsVersion,
+      privacyPolicyAcceptedAt: consentTimestamp,
+      privacyPolicyVersion: resolvedPrivacyVersion,
       createdAt: DateTime.now(),
       updatedAt: DateTime.now(),
     );
@@ -145,6 +180,15 @@ class AuthBackendService implements AuthRepository {
 
     _currentUserProfile = profile;
     _currentAffiliateProfile = affiliateProfile;
+
+    await LegalConsentRepositoryImpl.instance.recordConsent(
+      userId: userId,
+      termsVersion: resolvedTermsVersion,
+      privacyVersion: resolvedPrivacyVersion,
+      source: 'signup',
+      acceptedAt: consentTimestamp,
+      dateOfBirth: dateOfBirth,
+    );
 
     await AuthSessionStorage.saveSession(
       profile: profile,

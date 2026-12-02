@@ -97,7 +97,49 @@ class AlphaJournalFooter extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         const UiDivider(spacing: 0),
-        SizedBox(height: context.sp(theme.spacing.xl)),
+        SizedBox(height: context.sp(theme.spacing.lg)),
+
+        // Statutory SEBI Non-Advisory, F&O Risk & IT Act Grievance Disclosure
+        Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: context.sp(theme.spacing.xl),
+          ),
+          child: Container(
+            key: const ValueKey<String>('footer-statutory-risk-disclosure'),
+            padding: EdgeInsets.all(context.sp(theme.spacing.md)),
+            decoration: BoxDecoration(
+              color: colors.surfaceMuted.withValues(alpha: 0.45),
+              borderRadius: context.radius(theme.radii.md),
+              border: Border.all(
+                color: colors.border,
+                width: theme.borders.hairline,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  'Regulatory, Trading & AI Risk Disclosure (SEBI / IT Act / DPDP Act)',
+                  style: context.uiText.caption.copyWith(
+                    color: colors.foreground,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 11.5,
+                  ),
+                ),
+                SizedBox(height: context.sp(theme.spacing.xxs)),
+                Text(
+                  'AlphaJournal is a self-directed trading journal and educational research platform. It is NOT a SEBI-registered Investment Adviser, Research Analyst, Portfolio Manager, or Stock Broker. Nothing on this platform—including AI Copilot outputs, calculators, or community posts—constitutes investment, legal, or tax advice. Derivatives (F&O) trading carries substantial risk of capital loss. For community content, AlphaJournal acts as an intermediary under Section 79 of the IT Act, 2000. Statutory Grievance Officer (IT Rules 2021 / DPDP Act 2023 / CPA 2019): support@alphajournal.in (24h ack · 15-day resolution).',
+                  style: context.uiText.caption.copyWith(
+                    color: colors.foregroundSubtle,
+                    fontSize: 11.0,
+                    height: 1.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        SizedBox(height: context.sp(theme.spacing.lg)),
 
         // Bottom Bar: Copyright & Quick Links
         Padding(
@@ -132,6 +174,21 @@ class AlphaJournalFooter extends StatelessWidget {
                           context,
                           'Terms of Service',
                           () => _showTerms(context),
+                        ),
+                        _buildSmallFooterAction(
+                          context,
+                          'Risk Disclaimer',
+                          () => _showRiskDisclaimer(context),
+                        ),
+                        _buildSmallFooterAction(
+                          context,
+                          'Refund Policy',
+                          () => _showRefundPolicy(context),
+                        ),
+                        _buildSmallFooterAction(
+                          context,
+                          'Grievance Officer',
+                          () => _showGrievanceOfficer(context),
                         ),
                         _buildSmallFooterAction(
                           context,
@@ -171,19 +228,31 @@ class AlphaJournalFooter extends StatelessWidget {
                         'Privacy Policy',
                         () => _showPrivacyPolicy(context),
                       ),
-                      SizedBox(width: context.sp(theme.spacing.md)),
                       _buildSmallFooterAction(
                         context,
                         'Terms of Service',
                         () => _showTerms(context),
                       ),
-                      SizedBox(width: context.sp(theme.spacing.md)),
+                      _buildSmallFooterAction(
+                        context,
+                        'Risk Disclaimer',
+                        () => _showRiskDisclaimer(context),
+                      ),
+                      _buildSmallFooterAction(
+                        context,
+                        'Refund Policy',
+                        () => _showRefundPolicy(context),
+                      ),
+                      _buildSmallFooterAction(
+                        context,
+                        'Grievance Officer',
+                        () => _showGrievanceOfficer(context),
+                      ),
                       _buildSmallFooterAction(
                         context,
                         'Security & Compliance',
                         () => _showSecurity(context),
                       ),
-                      SizedBox(width: context.sp(theme.spacing.md)),
                       _buildSmallFooterAction(
                         context,
                         'Cookie preferences',
@@ -224,6 +293,15 @@ class AlphaJournalFooter extends StatelessWidget {
 
   void _showTerms(BuildContext context) =>
       PublicationReader.open(context, 'terms');
+
+  void _showRiskDisclaimer(BuildContext context) =>
+      PublicationReader.open(context, 'trading-risk');
+
+  void _showRefundPolicy(BuildContext context) =>
+      PublicationReader.open(context, 'refunds');
+
+  void _showGrievanceOfficer(BuildContext context) =>
+      PublicationReader.open(context, 'support');
 
   void _showSecurity(BuildContext context) {
     _showInfoModal(

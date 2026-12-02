@@ -1,3 +1,4 @@
+import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/record_access.dart';
 import 'package:alphajournal/core/utils/attachment_compression_service.dart';
 import 'package:alphajournal/core/data/owned_record_writer.dart';
@@ -133,10 +134,17 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
   final StreamController<List<AppStrategy>> _changes =
       StreamController<List<AppStrategy>>.broadcast();
 
+  static const String _cacheNamespace = 'strategies_v1';
+  static const Duration _freshTtl = Duration(minutes: 5);
+  static const Duration _maxStaleAge = Duration(days: 14);
+
   bool _initialized = false;
   String? _cacheActor;
+  DateTime? _lastSyncedAt;
+  DateTime? _watermarkUpdatedAt;
   bool _subscribedToRealtime = false;
   RealtimeChannel? _realtimeChannel;
+  bool _persistScheduled = false;
 
   RealtimeChannel? get realtimeChannel => _realtimeChannel;
 
@@ -164,16 +172,179 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
       _strategies.clear();
       _versions.clear();
       _initialized = false;
+      _lastSyncedAt = null;
+      _watermarkUpdatedAt = null;
       _cacheActor = actor;
     }
     if (_initialized) return;
     _initialized = true;
 
+    final bool hydrated = await _hydrateFromCache(actor);
+    if (hydrated) {
+      _publish();
+    }
+
     if (SupabaseConfig.isConfigured) {
       _initRealtime();
-      await _fetchFromSupabase();
-    } else {
+      final bool isFresh =
+          hydrated &&
+          _lastSyncedAt != null &&
+          DateTime.now().toUtc().difference(_lastSyncedAt!) <= _freshTtl;
+      if (!isFresh) {
+        if (hydrated && _strategies.isNotEmpty && _watermarkUpdatedAt != null) {
+          await _syncDeltaFromSupabase();
+        } else {
+          await _fetchFromSupabase();
+        }
+      }
+    } else if (!hydrated) {
       _publish();
+    }
+  }
+
+  Map<String, dynamic> _encodeStrategyForCache(AppStrategy s) =>
+      <String, dynamic>{
+        'id': s.id,
+        'user_id': s.userId,
+        'title': s.name,
+        if (s.summary != null) 'summary': s.summary,
+        'content': s.content,
+        if (s.category != null) 'category': s.category,
+        'status': s.status.name,
+        'visibility': s.isPublic ? 'public' : 'private',
+        'is_favorite': s.isFavorite,
+        'tags': s.tags,
+        'linked_tickers': s.linkedTickers,
+        'linked_note_ids': s.linkedNoteIds,
+        'linked_journal_ids': s.linkedJournalIds,
+        if (s.createdAt != null)
+          'created_at': s.createdAt!.toUtc().toIso8601String(),
+        if (s.updatedAt != null)
+          'updated_at': s.updatedAt!.toUtc().toIso8601String(),
+        'version_count': s.versionCount,
+        'trades': s.trades,
+        'win_rate': s.winRate,
+        'avg_r': s.avgR,
+        'net_pnl': s.netPnl,
+        'word_count': s.wordCount,
+        'checklist_done': s.checklistDone,
+        'checklist_total': s.checklistTotal,
+        'has_images': s.hasImages,
+        'has_code': s.hasCode,
+      };
+
+  DateTime? _computeWatermark() {
+    DateTime? newest;
+    for (final s in _strategies) {
+      final ts = (s.updatedAt ?? s.createdAt)?.toUtc();
+      if (ts != null && (newest == null || ts.isAfter(newest))) newest = ts;
+    }
+    return newest;
+  }
+
+  Future<bool> _hydrateFromCache(String actor) async {
+    try {
+      final envelope = await StaleCacheStore.read<List<Map<String, dynamic>>>(
+        _cacheNamespace,
+        actor: actor,
+        decode: (raw) => raw is List
+            ? raw
+                  .whereType<Map>()
+                  .map((m) => Map<String, dynamic>.from(m))
+                  .toList()
+            : const <Map<String, dynamic>>[],
+        maxAge: _maxStaleAge,
+      );
+      if (envelope == null || envelope.data.isEmpty) return false;
+      for (final row in envelope.data) {
+        final s = _mapRowToStrategy(row);
+        if (s.id.isNotEmpty && !_strategies.any((e) => e.id == s.id)) {
+          _strategies.add(s);
+        }
+      }
+      _lastSyncedAt = envelope.cachedAt;
+      _watermarkUpdatedAt = envelope.watermark ?? _computeWatermark();
+      return _strategies.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _scheduleSaveCache() {
+    if (_persistScheduled) return;
+    _persistScheduled = true;
+    scheduleMicrotask(() {
+      _persistScheduled = false;
+      unawaited(_saveCache());
+    });
+  }
+
+  Future<void> _saveCache() async {
+    try {
+      final actor = _resolveUserId();
+      _watermarkUpdatedAt = _computeWatermark();
+      await StaleCacheStore.write(
+        _cacheNamespace,
+        actor: actor,
+        data: _strategies
+            .take(100)
+            .map(_encodeStrategyForCache)
+            .toList(growable: false),
+        watermark: _watermarkUpdatedAt,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _syncDeltaFromSupabase() async {
+    if (!SupabaseConfig.isConfigured) return;
+    final watermark = _watermarkUpdatedAt ?? _computeWatermark();
+    if (watermark == null || _strategies.isEmpty) {
+      await _fetchFromSupabase();
+      return;
+    }
+    try {
+      final client = SupabaseConfig.client!;
+      final targetUserId = _resolveUserId();
+      if (targetUserId.isEmpty) return;
+
+      final sinceIso = watermark
+          .subtract(const Duration(seconds: 5))
+          .toUtc()
+          .toIso8601String();
+      final res = await client
+          .from('strategies')
+          .select(_selectColumns)
+          .eq('user_id', targetUserId)
+          .gt('updated_at', sinceIso)
+          .order('updated_at', ascending: false)
+          .limit(50);
+
+      final delta = (res as List)
+          .map((row) => _mapRowToStrategy(row as Map<String, dynamic>))
+          .toList();
+      _lastSyncedAt = DateTime.now().toUtc();
+      if (delta.isNotEmpty) {
+        for (final s in delta) {
+          final at = _strategies.indexWhere((e) => e.id == s.id);
+          if (at != -1) {
+            final prev = _strategies[at];
+            _strategies[at] = s.copyWith(
+              trades: prev.trades,
+              winRate: prev.winRate,
+              avgR: prev.avgR,
+              netPnl: prev.netPnl,
+            );
+          } else {
+            _strategies.insert(0, s);
+          }
+          _recordTickerLinks(s);
+        }
+        _publish();
+      } else {
+        unawaited(_saveCache());
+      }
+    } catch (e) {
+      debugPrint('[StrategiesRepository] _syncDeltaFromSupabase error: $e');
     }
   }
 
@@ -220,6 +391,7 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
 
   /// Releases the Realtime channel subscription when disposing this repository.
   void dispose() {
+    _persistScheduled = false;
     if (_realtimeChannel != null && SupabaseConfig.isConfigured) {
       try {
         SupabaseConfig.client?.removeChannel(_realtimeChannel!);
@@ -370,6 +542,7 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
         );
       }
 
+      _lastSyncedAt = DateTime.now().toUtc();
       _syncAllTickerLinks();
       _publish();
     } catch (e) {
@@ -566,6 +739,9 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
 
   void _publish() {
     if (!_changes.isClosed) _changes.add(_snapshot());
+    if (_strategies.isNotEmpty) {
+      _scheduleSaveCache();
+    }
   }
 
   @override
@@ -593,7 +769,16 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
   Future<List<AppStrategy>> fetchAll() async {
     await _init();
     if (SupabaseConfig.isConfigured) {
-      await _fetchFromSupabase();
+      final bool isFresh =
+          _lastSyncedAt != null &&
+          DateTime.now().toUtc().difference(_lastSyncedAt!) <= _freshTtl;
+      if (!isFresh) {
+        if (_strategies.isNotEmpty && _watermarkUpdatedAt != null) {
+          await _syncDeltaFromSupabase();
+        } else {
+          await _fetchFromSupabase();
+        }
+      }
     }
     return _snapshot();
   }

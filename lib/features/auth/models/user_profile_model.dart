@@ -33,6 +33,11 @@ class UserProfileModel {
     this.postsCount = 0,
     this.winRate,
     this.verified = false,
+    this.termsAcceptedAt,
+    this.termsVersion,
+    this.privacyPolicyAcceptedAt,
+    this.privacyPolicyVersion,
+    this.legalConsentRevokedAt,
     this.createdAt,
     this.updatedAt,
   });
@@ -64,6 +69,11 @@ class UserProfileModel {
   final int postsCount;
   final double? winRate;
   final bool verified;
+  final DateTime? termsAcceptedAt;
+  final String? termsVersion;
+  final DateTime? privacyPolicyAcceptedAt;
+  final String? privacyPolicyVersion;
+  final DateTime? legalConsentRevokedAt;
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
@@ -114,6 +124,17 @@ class UserProfileModel {
       postsCount: (json['posts_count'] as num?)?.toInt() ?? 0,
       winRate: (json['win_rate'] as num?)?.toDouble(),
       verified: json['verified'] as bool? ?? false,
+      termsAcceptedAt: json['terms_accepted_at'] != null
+          ? DateTime.tryParse(json['terms_accepted_at'] as String)
+          : null,
+      termsVersion: json['terms_version'] as String?,
+      privacyPolicyAcceptedAt: json['privacy_policy_accepted_at'] != null
+          ? DateTime.tryParse(json['privacy_policy_accepted_at'] as String)
+          : null,
+      privacyPolicyVersion: json['privacy_policy_version'] as String?,
+      legalConsentRevokedAt: json['legal_consent_revoked_at'] != null
+          ? DateTime.tryParse(json['legal_consent_revoked_at'] as String)
+          : null,
       createdAt: json['created_at'] != null
           ? DateTime.tryParse(json['created_at'] as String)
           : null,
@@ -152,6 +173,17 @@ class UserProfileModel {
       'posts_count': postsCount,
       'win_rate': winRate,
       'verified': verified,
+      if (termsAcceptedAt != null)
+        'terms_accepted_at': termsAcceptedAt!.toUtc().toIso8601String(),
+      if (termsVersion != null) 'terms_version': termsVersion,
+      if (privacyPolicyAcceptedAt != null)
+        'privacy_policy_accepted_at':
+            privacyPolicyAcceptedAt!.toUtc().toIso8601String(),
+      if (privacyPolicyVersion != null)
+        'privacy_policy_version': privacyPolicyVersion,
+      if (legalConsentRevokedAt != null)
+        'legal_consent_revoked_at':
+            legalConsentRevokedAt!.toUtc().toIso8601String(),
       'created_at': createdAt?.toIso8601String(),
       'updated_at': updatedAt?.toIso8601String(),
     };
@@ -185,6 +217,11 @@ class UserProfileModel {
     int? postsCount,
     double? winRate,
     bool? verified,
+    DateTime? termsAcceptedAt,
+    String? termsVersion,
+    DateTime? privacyPolicyAcceptedAt,
+    String? privacyPolicyVersion,
+    DateTime? legalConsentRevokedAt,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -216,6 +253,13 @@ class UserProfileModel {
       postsCount: postsCount ?? this.postsCount,
       winRate: winRate ?? this.winRate,
       verified: verified ?? this.verified,
+      termsAcceptedAt: termsAcceptedAt ?? this.termsAcceptedAt,
+      termsVersion: termsVersion ?? this.termsVersion,
+      privacyPolicyAcceptedAt:
+          privacyPolicyAcceptedAt ?? this.privacyPolicyAcceptedAt,
+      privacyPolicyVersion: privacyPolicyVersion ?? this.privacyPolicyVersion,
+      legalConsentRevokedAt:
+          legalConsentRevokedAt ?? this.legalConsentRevokedAt,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );

@@ -205,7 +205,7 @@ class _CommunityExploreViewState extends State<CommunityExploreView> {
   Future<void> _refresh() async {
     try {
       await Future.wait([
-        widget.repository.fetchFromSupabase(),
+        widget.repository.refreshFeedIncremental(),
         _loadPublicRecords(),
       ]);
     } catch (e) {

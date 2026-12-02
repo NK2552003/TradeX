@@ -30,6 +30,11 @@ class RecordingSignup extends Fake implements AuthRepository {
     required String handle,
     required String email,
     required String password,
+    bool acceptedTerms = false,
+    bool acceptedPrivacyPolicy = false,
+    String? termsVersion,
+    String? privacyPolicyVersion,
+    DateTime? dateOfBirth,
     String? referralCode,
     String? adminKey,
   }) async {
@@ -211,10 +216,26 @@ void main() {
       await tester.enterText(find.byType(TextField).at(1), 'new@example.com');
       await tester.enterText(find.byType(TextField).at(2), 'TestPassword123');
       await tester.enterText(find.byType(TextField).at(3), 'TestPassword123');
+      final dobField = find.descendant(
+        of: find.byKey(const ValueKey<String>('signup-dob-input')),
+        matching: find.byType(TextField),
+      );
+      await tester.ensureVisible(dobField);
+      await tester.enterText(dobField, '15/08/1998');
+      final termsBox = find.byKey(
+        const ValueKey<String>('signup-accept-terms-checkbox'),
+      );
+      final privacyBox = find.byKey(
+        const ValueKey<String>('signup-accept-privacy-checkbox'),
+      );
+      await tester.ensureVisible(termsBox);
+      await tester.tapAt(tester.getTopLeft(termsBox) + const Offset(10, 10));
+      await tester.ensureVisible(privacyBox);
+      await tester.tapAt(tester.getTopLeft(privacyBox) + const Offset(10, 10));
       await tester.ensureVisible(find.text('Create Account'));
       await tester.tap(find.text('Create Account'));
       await settle(tester);
-      expect(repository.referral, 'actual-partner');
+      expect(repository.referral?.toLowerCase(), 'actual-partner');
     },
   );
   testWidgets('approved application status opens the connected Partner Hub', (

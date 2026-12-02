@@ -22,11 +22,13 @@ class CommunitySpaceHistory extends StatefulWidget {
 }
 
 class _CommunitySpaceHistoryState extends State<CommunitySpaceHistory> {
+  late final bool _ownsRepository =
+      widget.repository == null && CommunityRepositoryScope.active == null;
   late final CommunityRepository _repository =
-      widget.repository ?? CommunityRepository();
+      CommunityRepositoryScope.resolve(widget.repository);
   @override
   void dispose() {
-    if (widget.repository == null) _repository.dispose();
+    if (_ownsRepository) _repository.dispose();
     super.dispose();
   }
 

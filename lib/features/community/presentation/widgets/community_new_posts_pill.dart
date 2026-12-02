@@ -4,8 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 
-/// Floating pill button displayed directly below the feed toggle tabs when
-/// newly published posts are available to fetch without refreshing the page.
+/// Floating pill button displayed directly below the feed toggle tabs (or above
+/// a live thread / news stream) when newly published items are available to
+/// fetch incrementally without refreshing the entire page.
 class CommunityNewPostsPill extends StatelessWidget {
   const CommunityNewPostsPill({
     super.key,
@@ -13,12 +14,20 @@ class CommunityNewPostsPill extends StatelessWidget {
     required this.onTap,
     this.authors = const <CommunityAuthor>[],
     this.isLoading = false,
+    this.singularLabel = 'post',
+    this.pluralLabel = 'posts',
+    this.loadingLabel,
+    this.icon = Icons.arrow_upward_rounded,
   });
 
   final int count;
   final VoidCallback onTap;
   final List<CommunityAuthor> authors;
   final bool isLoading;
+  final String singularLabel;
+  final String pluralLabel;
+  final String? loadingLabel;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
@@ -28,14 +37,17 @@ class CommunityNewPostsPill extends StatelessWidget {
     final Color bg = theme.colors.primary;
     final Color fg = theme.colors.onPrimary;
     final List<CommunityAuthor> visibleAuthors = authors.take(3).toList();
-    final String label = '$count new ${count == 1 ? 'post' : 'posts'}';
+    final String unit = count == 1 ? singularLabel : pluralLabel;
+    final String label = '$count new $unit';
+    final String effectiveLoadingLabel =
+        loadingLabel ?? 'Loading new $pluralLabel...';
     final double avatarSize = context.sz(22);
     final double overlap = context.sz(14);
 
     final Widget leading = Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        Icon(Icons.arrow_upward_rounded, size: context.sz(16), color: fg),
+        Icon(icon, size: context.sz(16), color: fg),
         if (visibleAuthors.isNotEmpty) ...<Widget>[
           SizedBox(width: context.sp(theme.spacing.xs)),
           SizedBox(
@@ -79,7 +91,7 @@ class CommunityNewPostsPill extends StatelessWidget {
       child: UiButton(
         label: label,
         loading: isLoading,
-        loadingLabel: 'Loading new posts...',
+        loadingLabel: effectiveLoadingLabel,
         onPressed: isLoading ? null : onTap,
         variant: UiVariant.primary,
         size: UiSize.sm,
@@ -92,15 +104,21 @@ class CommunityNewPostsPill extends StatelessWidget {
           padding: EdgeInsets.symmetric(
             horizontal: context.sp(theme.spacing.md),
           ),
+          borderColor: fg.withValues(alpha: 0.2),
           textStyle: context.uiText.bodyStrong.copyWith(
             fontSize: context.fs(13),
             fontWeight: FontWeight.w700,
           ),
           shadow: <BoxShadow>[
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.28),
-              blurRadius: 14,
-              offset: const Offset(0, 5),
+              color: theme.colors.primary.withValues(alpha: 0.28),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.2),
+              blurRadius: 10,
+              offset: const Offset(0, 3),
             ),
           ],
         ),

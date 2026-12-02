@@ -847,4 +847,114 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    '19. Mobile web displays the full landing page across portrait, landscape, scroll, and scaled text without overflow',
+    (WidgetTester tester) async {
+      final List<({Size size, double scale})> viewports =
+          <({Size size, double scale})>[
+            (size: const Size(375, 812), scale: 1.0),
+            (size: const Size(320, 740), scale: 1.25),
+            (size: const Size(720, 360), scale: 1.25),
+          ];
+
+      final List<String> errors = <String>[];
+      final void Function(FlutterErrorDetails)? prevOnError =
+          FlutterError.onError;
+      FlutterError.onError = (FlutterErrorDetails details) {
+        errors.add(details.toString());
+        prevOnError?.call(details);
+      };
+      addTearDown(() => FlutterError.onError = prevOnError);
+
+      for (final vp in viewports) {
+        tester.view.physicalSize = vp.size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          UiApp(
+            theme: UiTheme.dark(),
+            builder: (_) => MaterialApp(
+              builder: (BuildContext context, Widget? child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: TextScaler.linear(vp.scale),
+                  disableAnimations: true,
+                ),
+                child: child!,
+              ),
+              home: GetStartedPage(
+                isWeb: true,
+                onGetStarted: (_) {},
+                onSignIn: () {},
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+
+        // Full website landing page renders instead of native mobile onboarding.
+        expect(find.text('Get started free'), findsOneWidget);
+        expect(find.text('See how it works'), findsOneWidget);
+        expect(find.text('Sign in'), findsOneWidget);
+        expect(find.text('Continue as Trader'), findsNothing);
+        expect(
+          tester.takeException(),
+          isNull,
+          reason:
+              'Initial render overflow at ${vp.size} scale=${vp.scale}:\n${errors.join('\n---\n')}',
+        );
+
+        // Scroll through the full landing page (revealing scrolled header CTA,
+        // deferred showcases, pricing, FAQ, and footer) without overflow.
+        final ScrollableState scrollable = tester.state<ScrollableState>(
+          find.byType(Scrollable).first,
+        );
+        final ScrollPosition pos = scrollable.position;
+        for (final double fraction in <double>[0.18, 0.4, 0.65, 0.85, 1.0]) {
+          pos.jumpTo((pos.maxScrollExtent * fraction).clamp(0.0, pos.maxScrollExtent));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 120));
+          final Object? err = tester.takeException();
+          expect(
+            err,
+            isNull,
+            reason:
+                'Overflow or exception at ${vp.size} scale=${vp.scale} fraction=$fraction:\n${errors.join('\n---\n')}',
+          );
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    '20. Native mobile still displays the mobile onboarding carousel when isWeb is false',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        UiApp(
+          theme: UiTheme.dark(),
+          builder: (_) => MaterialApp(
+            home: GetStartedPage(
+              isWeb: false,
+              onGetStarted: (_) {},
+              onSignIn: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Continue as Trader'), findsOneWidget);
+      expect(find.text('Join as Affiliate'), findsOneWidget);
+      expect(find.text('Get started free'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

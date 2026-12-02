@@ -72,15 +72,20 @@ extension CommunityActivityRepository on CommunityRepository {
           )
           .toList();
 
-  Future<void> _fetchNetworkActivity(List<CommunityPost> posts) async {
+  Future<void> _fetchNetworkActivity(
+    List<CommunityPost> posts, {
+    bool merge = false,
+  }) async {
     final request = ++_networkRequest;
     final visibleIds = posts
         .where((p) => p.isPublic && p.moderationStatus == 'approved')
         .map((p) => p.id)
         .toList();
     if (_followedAuthorIds.isEmpty || visibleIds.isEmpty) {
-      _networkReactions.clear();
-      _networkReposts.clear();
+      if (!merge) {
+        _networkReactions.clear();
+        _networkReposts.clear();
+      }
       return;
     }
     final followedIds = _followedAuthorIds.toList();
@@ -130,13 +135,11 @@ extension CommunityActivityRepository on CommunityRepository {
         }
         if (!_disposed && request == _networkRequest) {
           if (isRepost) {
-            _networkReposts
-              ..clear()
-              ..addAll(reposts);
+            if (!merge) _networkReposts.clear();
+            _networkReposts.addAll(reposts);
           } else {
-            _networkReactions
-              ..clear()
-              ..addAll(reactions);
+            if (!merge) _networkReactions.clear();
+            _networkReactions.addAll(reactions);
           }
         }
       } catch (error) {

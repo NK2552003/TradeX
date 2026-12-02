@@ -199,15 +199,18 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
             CrossSubdomainState.navigateExternal(targetUrl);
           });
         }
+        final targetSurface = CustomerRoute.subdomainFromHost(
+          initialRedirect.host,
+        );
         return NoTransitionPage(
           key: ValueKey('redirect-$targetUrl'),
           child: Builder(
             builder: (context) => Scaffold(
               backgroundColor: context.ui.colors.background,
               body: RecordOpeningBanner(
-                title: 'Switching workspace...',
-                subtitle: 'Connecting to ${initialRedirect.host}',
-                badgeLabel: 'Subdomain',
+                title: 'Opening ${targetSurface.displayName}...',
+                subtitle: targetSurface.tagline,
+                badgeLabel: targetSurface.badgeLabel,
                 icon: Icons.swap_horiz_rounded,
               ),
             ),

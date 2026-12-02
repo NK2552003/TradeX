@@ -1,3 +1,4 @@
+import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/security/message_cipher.dart';
 import 'package:alphajournal/core/security/private_message_service.dart';
 import 'private_chat_payload.dart';
@@ -69,6 +70,12 @@ class MessagesRepository extends ChangeNotifier {
     }
     unawaited(_authSubscription?.cancel());
     _authSubscription = null;
+    final actor = _resolveUserId();
+    if (actor.isNotEmpty) {
+      unawaited(StaleCacheStore.remove(_cacheNamespace, actor: actor));
+    } else {
+      unawaited(StaleCacheStore.removePrefix(_cacheNamespace));
+    }
     _resetOnAccountSwitch();
   }
 
@@ -94,11 +101,15 @@ class MessagesRepository extends ChangeNotifier {
     _requests.clear();
     _messages.clear();
     _lockedRawPayloads.clear();
+    _encryptedMessageCache.clear();
     _lastUploadedPathByUrl.clear();
     _decryptedAttachmentDataByKey.clear();
     _pinnedMessages.clear();
     _typing.clear();
     _activeThreadId = null;
+    _lastSyncedAt = null;
+    _hydratedFromCache = false;
+    _persistCacheScheduled = false;
     for (final timer in _pending) {
       timer.cancel();
     }
@@ -125,6 +136,12 @@ class MessagesRepository extends ChangeNotifier {
       _lockedRawPayloads.remove(message.id);
       return message;
     }
+    // Retain only the authenticated ciphertext envelope for cold-restart
+    // cache hydration; decrypted plaintext is never written to SharedPreferences.
+    _encryptedMessageCache[message.id] = (
+      rawBody: message.body,
+      senderId: sender,
+    );
     try {
       if (decryptOverride == null &&
           !PrivateMessageService.instance.isLocallyUnlockedFast) {
@@ -181,6 +198,8 @@ class MessagesRepository extends ChangeNotifier {
 
   static const String chatAttachmentsBucket = 'chat-attachments';
   static const int signedUrlTtlSeconds = 300;
+  static const String _cacheNamespace = 'messages_threads_v1';
+  static const Duration _cacheMaxStaleAge = Duration(days: 7);
 
   late List<MessageThread> _threads;
   late List<MessageThread> _requests;
@@ -195,16 +214,25 @@ class MessagesRepository extends ChangeNotifier {
   final Map<String, String> _decryptedAttachmentDataByKey = <String, String>{};
   final Map<String, ({String rawBody, String senderId})> _lockedRawPayloads =
       <String, ({String rawBody, String senderId})>{};
+  final Map<String, ({String rawBody, String senderId})>
+  _encryptedMessageCache = <String, ({String rawBody, String senderId})>{};
   String? _activeThreadId;
   RealtimeChannel? _realtimeChannel;
   RealtimeChannel? _activeThreadChannel;
   String? _activeThreadChannelId;
   bool _isRealtimeSubscribed = false;
+  bool _hydratedFromCache = false;
+  bool _syncingIncremental = false;
+  DateTime? _lastSyncedAt;
+  bool _persistCacheScheduled = false;
   Timer? _realtimeRetryTimer;
   int _realtimeRetryAttempt = 0;
   StreamSubscription<AuthState>? _authSubscription;
   VoidCallback? _unlockListener;
   VoidCallback? _privacyListener;
+
+  bool get hydratedFromCache => _hydratedFromCache;
+  DateTime? get lastSyncedAt => _lastSyncedAt;
 
   void _onPrivacySettingsChanged() {
     notifyListeners();
@@ -379,8 +407,502 @@ class MessagesRepository extends ChangeNotifier {
         await PrivateMessageService.instance.warmFromCache();
       } catch (_) {}
     }
+    final bool hydrated = await hydrateFromPersistentCache();
     _subscribeRealtime();
-    await fetchFromSupabase();
+    if (hydrated && (_threads.isNotEmpty || _requests.isNotEmpty)) {
+      await syncIncremental();
+    } else {
+      await fetchFromSupabase();
+    }
+  }
+
+  static Map<String, dynamic> _encodeTraderForCache(AppTrader t) =>
+      <String, dynamic>{
+        'id': t.id,
+        'handle': t.handle,
+        'display_name': t.displayName,
+        if (t.avatarUrl != null) 'avatar_url': t.avatarUrl,
+        'tier': t.tier.name,
+        'verified': t.verified,
+      };
+
+  static AppTrader _decodeTraderFromCache(Object? raw) {
+    final map = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : const <String, dynamic>{};
+    return AppTrader(
+      id: map['id']?.toString() ?? '',
+      handle: map['handle']?.toString() ?? 'trader',
+      displayName: map['display_name']?.toString() ?? 'Trader',
+      avatarUrl: map['avatar_url']?.toString(),
+      tier: AppTokens.parseTier(map['tier']?.toString() ?? 'free'),
+      verified: map['verified'] == true,
+    );
+  }
+
+  /// Hydrates thread metadata and E2EE ciphertext envelopes from disk cache
+  /// (never plaintext) and decrypts them locally via [PrivateMessageService].
+  Future<bool> hydrateFromPersistentCache({String? actorOverride}) async {
+    if (!_accessEnabled) return false;
+    final currentUserId = actorOverride ?? _resolveUserId();
+    if (currentUserId.isEmpty) return false;
+    try {
+      final envelope = await StaleCacheStore.read<Map<String, dynamic>>(
+        _cacheNamespace,
+        actor: currentUserId,
+        decode: (raw) => raw is Map
+            ? Map<String, dynamic>.from(raw)
+            : const <String, dynamic>{},
+        maxAge: _cacheMaxStaleAge,
+      );
+      if (envelope == null || !_accessEnabled) return false;
+      final data = envelope.data;
+      final rawThreads = data['threads'] as List<dynamic>? ?? const <dynamic>[];
+      final rawMessages =
+          data['messages'] as Map<dynamic, dynamic>? ??
+          const <dynamic, dynamic>{};
+      if (rawThreads.isEmpty) return false;
+
+      final List<MessageThread> loadedThreads = <MessageThread>[];
+      final List<MessageThread> loadedRequests = <MessageThread>[];
+      final Map<String, List<ChatMessage>> loadedMessages =
+          <String, List<ChatMessage>>{};
+
+      for (final item in rawThreads) {
+        if (item is! Map) continue;
+        final tmap = Map<String, dynamic>.from(item);
+        final tid = tmap['id']?.toString() ?? '';
+        if (tid.isEmpty) continue;
+        final peer = _decodeTraderFromCache(tmap['peer']);
+        final participants =
+            (tmap['participants'] as List<dynamic>? ?? const <dynamic>[])
+                .map(_decodeTraderFromCache)
+                .toList();
+
+        final threadMsgs = <ChatMessage>[];
+        final encodedMsgs =
+            rawMessages[tid] as List<dynamic>? ?? const <dynamic>[];
+        for (final mRaw in encodedMsgs) {
+          if (mRaw is! Map) continue;
+          final mmap = Map<String, dynamic>.from(mRaw);
+          final cipherBody = mmap['cipher_body']?.toString() ?? '';
+          if (!cipherBody.startsWith(MessageCipher.prefix)) continue;
+          final senderId = mmap['sender_id']?.toString() ?? '';
+          final msgId = mmap['id']?.toString() ?? '';
+          if (msgId.isEmpty) continue;
+          final statusStr = mmap['status']?.toString() ?? 'sent';
+          final decrypted = await _decryptMessage(
+            ChatMessage(
+              id: msgId,
+              threadId: tid,
+              body: cipherBody,
+              fromMe: senderId == currentUserId,
+              sentAt:
+                  DateTime.tryParse(mmap['sent_at']?.toString() ?? '') ??
+                  DateTime.now(),
+              status: MessageStatus.values.firstWhere(
+                (s) => s.name == statusStr,
+                orElse: () => MessageStatus.sent,
+              ),
+              replyToId: mmap['reply_to_id']?.toString(),
+              systemNotice: mmap['system_notice'] == true,
+            ),
+            senderId,
+          );
+          threadMsgs.add(decrypted);
+        }
+        threadMsgs.sort((a, b) => a.sentAt.compareTo(b.sentAt));
+
+        final lastAt =
+            DateTime.tryParse(tmap['last_message_at']?.toString() ?? '') ??
+            (threadMsgs.isNotEmpty ? threadMsgs.last.sentAt : DateTime.now());
+        final String preview =
+            threadMsgs.isNotEmpty &&
+                !_lockedRawPayloads.containsKey(threadMsgs.last.id)
+            ? _previewFor(threadMsgs.last)
+            : 'Encrypted conversation';
+
+        final thread = MessageThread(
+          id: tid,
+          peer: peer,
+          participants: participants,
+          isGroup: tmap['is_group'] == true,
+          groupTitle: tmap['group_title']?.toString(),
+          lastMessagePreview: preview,
+          lastMessageAt: lastAt,
+          lastFromMe: threadMsgs.isNotEmpty
+              ? threadMsgs.last.fromMe
+              : tmap['last_from_me'] == true,
+          lastStatus: threadMsgs.isNotEmpty
+              ? threadMsgs.last.status
+              : MessageStatus.sent,
+          unread: (tmap['unread'] as num?)?.toInt() ?? 0,
+          pinned: tmap['pinned'] == true,
+          archived: tmap['archived'] == true,
+          isRequest: tmap['is_request'] == true,
+        );
+        if (thread.isRequest) {
+          loadedRequests.add(thread);
+        } else {
+          loadedThreads.add(thread);
+        }
+        loadedMessages[tid] = threadMsgs;
+      }
+
+      if ((actorOverride ?? _resolveUserId()) != currentUserId ||
+          !_accessEnabled) {
+        return false;
+      }
+      _threads = loadedThreads;
+      _requests = loadedRequests;
+      _messages = loadedMessages;
+      _lastSyncedAt = envelope.watermark ?? envelope.cachedAt;
+      _hydratedFromCache = true;
+      notifyListeners();
+      return true;
+    } catch (e) {
+      debugPrint('[MessagesRepository] hydrateFromPersistentCache error: $e');
+      return false;
+    }
+  }
+
+  void _schedulePersistCache() {
+    if (!_accessEnabled || _persistCacheScheduled) return;
+    _persistCacheScheduled = true;
+    scheduleMicrotask(() {
+      _persistCacheScheduled = false;
+      if (_accessEnabled) {
+        unawaited(persistCacheNow());
+      }
+    });
+  }
+
+  @visibleForTesting
+  void seedThreadsForTesting(List<MessageThread> threads) {
+    _threads = List<MessageThread>.from(threads);
+    notifyListeners();
+  }
+
+  /// Persists ONLY thread metadata and authenticated E2EE ciphertext envelopes.
+  /// Decrypted message bodies and plaintext previews are never written to disk.
+  Future<bool> persistCacheNow({String? actorOverride}) async {
+    if (!_accessEnabled) return false;
+    final actor = actorOverride ?? _resolveUserId();
+    if (actor.isEmpty) return false;
+    final allThreads = <MessageThread>[..._threads, ..._requests].take(40);
+    if (allThreads.isEmpty) return false;
+
+    DateTime? watermark;
+    final encodedThreads = <Map<String, dynamic>>[];
+    final encodedMessages = <String, List<Map<String, dynamic>>>{};
+
+    for (final t in allThreads) {
+      final utc = t.lastMessageAt.toUtc();
+      if (watermark == null || utc.isAfter(watermark)) watermark = utc;
+      encodedThreads.add(<String, dynamic>{
+        'id': t.id,
+        'peer': _encodeTraderForCache(t.peer),
+        'participants': t.participants
+            .take(8)
+            .map(_encodeTraderForCache)
+            .toList(growable: false),
+        'is_group': t.isGroup,
+        if (t.groupTitle != null) 'group_title': t.groupTitle,
+        'last_message_at': t.lastMessageAt.toUtc().toIso8601String(),
+        'last_from_me': t.lastFromMe,
+        'unread': t.unread,
+        'pinned': t.pinned,
+        'archived': t.archived,
+        'is_request': t.isRequest,
+      });
+
+      final msgs = _messages[t.id] ?? const <ChatMessage>[];
+      final recentEncrypted = <Map<String, dynamic>>[];
+      final start = msgs.length > 20 ? msgs.length - 20 : 0;
+      for (var i = start; i < msgs.length; i++) {
+        final m = msgs[i];
+        final cipher = _encryptedMessageCache[m.id];
+        if (cipher == null || !cipher.rawBody.startsWith(MessageCipher.prefix)) {
+          continue;
+        }
+        final mUtc = m.sentAt.toUtc();
+        if (watermark == null || mUtc.isAfter(watermark)) watermark = mUtc;
+        recentEncrypted.add(<String, dynamic>{
+          'id': m.id,
+          'sender_id': cipher.senderId,
+          'cipher_body': cipher.rawBody,
+          'sent_at': m.sentAt.toUtc().toIso8601String(),
+          'status': m.status.name,
+          if (m.replyToId != null) 'reply_to_id': m.replyToId,
+          'system_notice': m.systemNotice,
+        });
+      }
+      if (recentEncrypted.isNotEmpty) {
+        encodedMessages[t.id] = recentEncrypted;
+      }
+    }
+
+    return StaleCacheStore.write(
+      _cacheNamespace,
+      actor: actor,
+      data: <String, dynamic>{
+        'threads': encodedThreads,
+        'messages': encodedMessages,
+      },
+      watermark: watermark ?? _lastSyncedAt,
+    );
+  }
+
+  /// Delta-fetches only threads updated and messages created after the local
+  /// watermark instead of re-downloading all 40 threads × 30 messages.
+  Future<void> syncIncremental() async {
+    if (!_canUseSupabase || _syncingIncremental) return;
+    final client = SupabaseConfig.client;
+    if (client == null) return;
+    final currentUserId = _resolveUserId();
+    if (currentUserId.isEmpty) return;
+
+    if (_threads.isEmpty && _requests.isEmpty) {
+      await fetchFromSupabase();
+      return;
+    }
+
+    _syncingIncremental = true;
+    try {
+      DateTime? latestAt = _lastSyncedAt;
+      for (final t in [..._threads, ..._requests]) {
+        final utc = t.lastMessageAt.toUtc();
+        if (latestAt == null || utc.isAfter(latestAt)) latestAt = utc;
+      }
+      for (final list in _messages.values) {
+        for (final m in list) {
+          final utc = m.sentAt.toUtc();
+          if (latestAt == null || utc.isAfter(latestAt)) latestAt = utc;
+        }
+      }
+      if (latestAt == null) {
+        await fetchFromSupabase();
+        return;
+      }
+      final sinceIso = latestAt
+          .subtract(const Duration(seconds: 10))
+          .toUtc()
+          .toIso8601String();
+
+      final updatedThreadsRes = await client
+          .from('chat_threads')
+          .select('''
+            id,
+            type,
+            title,
+            created_by,
+            is_pinned,
+            is_archived,
+            is_request,
+            last_message_preview,
+            last_message_at,
+            created_at,
+            chat_participants(
+              user_id,
+              role,
+              last_read_at,
+              profiles(id, handle, display_name, avatar_url, subscription_tier, verified)
+            )
+          ''')
+          .gt('last_message_at', sinceIso)
+          .order('last_message_at', ascending: false)
+          .limit(20);
+
+      final updatedThreadRows = (updatedThreadsRes as List<dynamic>)
+          .whereType<Map<String, dynamic>>()
+          .toList();
+
+      final knownThreadIds = <String>{
+        ..._threads.map((t) => t.id),
+        ..._requests.map((t) => t.id),
+        ...updatedThreadRows
+            .map((r) => r['id']?.toString() ?? '')
+            .where((id) => id.isNotEmpty),
+      }.where(_isUuid).toList();
+
+      bool changed = false;
+
+      for (final tmap in updatedThreadRows) {
+        final tid = tmap['id']?.toString() ?? '';
+        if (tid.isEmpty) continue;
+        final existing = threadById(tid);
+        if (existing == null) {
+          final parsed = _parseThreadMetadataRow(tmap, currentUserId);
+          if (parsed.isRequest) {
+            _requests.insert(0, parsed);
+          } else {
+            _threads.insert(0, parsed);
+          }
+          _messages.putIfAbsent(tid, () => <ChatMessage>[]);
+          changed = true;
+        }
+      }
+
+      if (knownThreadIds.isNotEmpty) {
+        final deltaMsgRows = await client
+            .from('chat_messages')
+            .select(
+              'id, thread_id, sender_id, body, reply_to_id, system_notice, status, created_at',
+            )
+            .inFilter('thread_id', knownThreadIds)
+            .gt('created_at', sinceIso)
+            .order('created_at', ascending: true)
+            .limit(60);
+
+        for (final row in (deltaMsgRows as List<dynamic>).whereType<Map>()) {
+          final map = Map<String, dynamic>.from(row);
+          final tid = map['thread_id']?.toString() ?? '';
+          final mid = map['id']?.toString() ?? '';
+          if (tid.isEmpty || mid.isEmpty) continue;
+          final existingList = _messages[tid] ?? const <ChatMessage>[];
+          if (existingList.any((m) => m.id == mid)) continue;
+          await ingestRealtimeMessageRow(
+            map,
+            currentUserIdOverride: currentUserId,
+          );
+          changed = true;
+        }
+      }
+
+      _lastSyncedAt = DateTime.now().toUtc();
+      if (changed) {
+        _schedulePersistCache();
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('[MessagesRepository] syncIncremental error: $e');
+    } finally {
+      _syncingIncremental = false;
+    }
+  }
+
+  /// Fetches a single newly created thread + its recent messages instead of
+  /// re-downloading the entire inbox when a realtime event references a thread
+  /// not yet present in local state.
+  Future<void> _fetchSingleThread(String threadId) async {
+    if (!_canUseSupabase || !_isUuid(threadId)) return;
+    final client = SupabaseConfig.client;
+    if (client == null) return;
+    final currentUserId = _resolveUserId();
+    if (currentUserId.isEmpty) return;
+
+    try {
+      final row = await client
+          .from('chat_threads')
+          .select('''
+            id,
+            type,
+            title,
+            created_by,
+            is_pinned,
+            is_archived,
+            is_request,
+            last_message_preview,
+            last_message_at,
+            created_at,
+            chat_participants(
+              user_id,
+              role,
+              last_read_at,
+              profiles(id, handle, display_name, avatar_url, subscription_tier, verified)
+            )
+          ''')
+          .eq('id', threadId)
+          .maybeSingle();
+      if (row == null) return;
+      final parsed = _parseThreadMetadataRow(
+        Map<String, dynamic>.from(row),
+        currentUserId,
+      );
+      _threads.removeWhere((t) => t.id == threadId);
+      _requests.removeWhere((t) => t.id == threadId);
+      if (parsed.isRequest) {
+        _requests.insert(0, parsed);
+      } else {
+        _threads.insert(0, parsed);
+      }
+
+      final msgRows = await client
+          .from('chat_messages')
+          .select(
+            'id, thread_id, sender_id, body, reply_to_id, system_notice, status, created_at',
+          )
+          .eq('thread_id', threadId)
+          .order('created_at', ascending: false)
+          .limit(20);
+      for (final raw
+          in (msgRows as List<dynamic>).reversed.whereType<Map>()) {
+        await ingestRealtimeMessageRow(
+          Map<String, dynamic>.from(raw),
+          currentUserIdOverride: currentUserId,
+        );
+      }
+      _schedulePersistCache();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('[MessagesRepository] _fetchSingleThread error: $e');
+    }
+  }
+
+  MessageThread _parseThreadMetadataRow(
+    Map<String, dynamic> tmap,
+    String currentUserId,
+  ) {
+    final threadId = tmap['id'] as String;
+    final isGroup = tmap['type'] == 'group' || tmap['type'] == 'desk';
+    final participantsData = tmap['chat_participants'] as List<dynamic>? ?? [];
+    final List<AppTrader> traders = [];
+    AppTrader? peer;
+    for (final p in participantsData) {
+      final pmap = p as Map<String, dynamic>;
+      final prof = pmap['profiles'] as Map<String, dynamic>? ?? {};
+      final pId = prof['id']?.toString() ?? pmap['user_id']?.toString() ?? '';
+      final subTier =
+          (prof['subscription_tier'] as String?)?.toLowerCase().trim() ?? 'free';
+      final trader = AppTrader(
+        id: pId,
+        handle: prof['handle'] as String? ?? 'trader',
+        displayName:
+            prof['display_name'] as String? ??
+            prof['handle'] as String? ??
+            'Trader',
+        avatarUrl: prof['avatar_url'] as String?,
+        tier: AppTokens.parseTier(subTier),
+        verified: prof['verified'] as bool? ?? false,
+      );
+      traders.add(trader);
+      if (pId != currentUserId && peer == null) peer = trader;
+    }
+    peer ??=
+        traders.firstOrNull ??
+        AppTrader(
+          id: 'peer',
+          handle: 'trader',
+          displayName: tmap['title'] as String? ?? 'Trader',
+        );
+    final lastAt =
+        DateTime.tryParse(tmap['last_message_at']?.toString() ?? '') ??
+        DateTime.now();
+    return MessageThread(
+      id: threadId,
+      peer: peer,
+      participants: traders,
+      isGroup: isGroup,
+      groupTitle: isGroup ? (tmap['title'] as String?) : null,
+      lastMessagePreview: tmap['last_message_preview'] as String? ?? '',
+      lastMessageAt: lastAt,
+      lastFromMe: false,
+      lastStatus: MessageStatus.sent,
+      unread: 0,
+      pinned: tmap['is_pinned'] as bool? ?? false,
+      archived: tmap['is_archived'] as bool? ?? false,
+      isRequest: tmap['is_request'] as bool? ?? false,
+    );
   }
 
   /// Tracks the currently focused thread so incoming realtime messages keep its
@@ -741,6 +1263,8 @@ class MessagesRepository extends ChangeNotifier {
       _threads = loadedThreads;
       _requests = loadedRequests;
       _messages = loadedMessages;
+      _lastSyncedAt = DateTime.now().toUtc();
+      _schedulePersistCache();
       notifyListeners();
     } catch (e) {
       debugPrint(
@@ -975,7 +1499,7 @@ class MessagesRepository extends ChangeNotifier {
       _realtimeRetryTimer = null;
       if (_resolveUserId().isNotEmpty) {
         _subscribeRealtime();
-        unawaited(fetchFromSupabase());
+        unawaited(syncIncremental());
       }
     });
   }
@@ -1063,7 +1587,7 @@ class MessagesRepository extends ChangeNotifier {
             _realtimeRetryTimer?.cancel();
             _realtimeRetryTimer = null;
             if (wasReconnect) {
-              unawaited(fetchFromSupabase());
+              unawaited(syncIncremental());
             }
           } else if (status == RealtimeSubscribeStatus.channelError ||
               status == RealtimeSubscribeStatus.timedOut ||
@@ -1129,10 +1653,11 @@ class MessagesRepository extends ChangeNotifier {
         at: newMsg.sentAt,
         incrementUnread: !fromMe && _activeThreadId != threadId,
       );
+      _schedulePersistCache();
       notifyListeners();
     } else {
       notifyListeners();
-      unawaited(fetchFromSupabase());
+      unawaited(_fetchSingleThread(threadId));
     }
   }
 
@@ -1192,7 +1717,12 @@ class MessagesRepository extends ChangeNotifier {
   void _handleRealtimeThreadChange(PostgresChangePayload payload) {
     try {
       if (payload.eventType == PostgresChangeEvent.insert) {
-        unawaited(fetchFromSupabase());
+        final newId = payload.newRecord['id']?.toString();
+        if (newId != null && newId.isNotEmpty) {
+          unawaited(_fetchSingleThread(newId));
+        } else {
+          unawaited(syncIncremental());
+        }
         return;
       }
       if (payload.eventType == PostgresChangeEvent.update) {
@@ -1206,11 +1736,12 @@ class MessagesRepository extends ChangeNotifier {
             archived: row['is_archived'] as bool? ?? _threads[idx].archived,
             isRequest: row['is_request'] as bool? ?? _threads[idx].isRequest,
           );
+          _schedulePersistCache();
           notifyListeners();
         } else {
           final rIdx = _requests.indexWhere((t) => t.id == threadId);
           if (rIdx == -1) {
-            unawaited(fetchFromSupabase());
+            unawaited(_fetchSingleThread(threadId));
           } else {
             _requests[rIdx] = _requests[rIdx].copyWith(
               pinned: row['is_pinned'] as bool? ?? _requests[rIdx].pinned,
@@ -1218,6 +1749,7 @@ class MessagesRepository extends ChangeNotifier {
               isRequest:
                   row['is_request'] as bool? ?? _requests[rIdx].isRequest,
             );
+            _schedulePersistCache();
             notifyListeners();
           }
         }
@@ -1227,6 +1759,7 @@ class MessagesRepository extends ChangeNotifier {
           _threads.removeWhere((t) => t.id == oldId);
           _requests.removeWhere((t) => t.id == oldId);
           _messages.remove(oldId);
+          _schedulePersistCache();
           notifyListeners();
         }
       }
@@ -1242,12 +1775,50 @@ class MessagesRepository extends ChangeNotifier {
     final uid = row['user_id']?.toString();
     final tid = row['thread_id']?.toString();
     if (uid == _resolveUserId() || (tid != null && threadById(tid) != null)) {
-      unawaited(fetchFromSupabase());
+      if (tid != null && tid.isNotEmpty && threadById(tid) == null) {
+        unawaited(_fetchSingleThread(tid));
+      } else {
+        unawaited(syncIncremental());
+      }
     }
   }
 
   void _handleRealtimeReactionChange(PostgresChangePayload payload) {
-    unawaited(fetchFromSupabase());
+    try {
+      final bool isDelete = payload.eventType == PostgresChangeEvent.delete;
+      final row = isDelete ? payload.oldRecord : payload.newRecord;
+      final msgId = row['message_id']?.toString();
+      final emoji = row['emoji']?.toString();
+      final rUserId = row['user_id']?.toString();
+      if (msgId == null || msgId.isEmpty || emoji == null || emoji.isEmpty) {
+        return;
+      }
+      final currentUserId = _resolveUserId();
+      // Local user reactions are already applied optimistically.
+      if (rUserId != null && rUserId == currentUserId) return;
+
+      for (final list in _messages.values) {
+        final idx = list.indexWhere((m) => m.id == msgId);
+        if (idx == -1) continue;
+        final m = list[idx];
+        final nextReactions = Map<String, int>.from(m.reactions);
+        if (isDelete) {
+          final nextCount = (nextReactions[emoji] ?? 1) - 1;
+          if (nextCount <= 0) {
+            nextReactions.remove(emoji);
+          } else {
+            nextReactions[emoji] = nextCount;
+          }
+        } else {
+          nextReactions[emoji] = (nextReactions[emoji] ?? 0) + 1;
+        }
+        list[idx] = m.copyWith(reactions: nextReactions);
+        notifyListeners();
+        return;
+      }
+    } catch (e) {
+      debugPrint('[MessagesRepository] realtime reaction error: $e');
+    }
   }
 
   final Random _rng = Random(7);
@@ -2815,6 +3386,7 @@ class MessagesRepository extends ChangeNotifier {
     }
     _realtimeRetryTimer?.cancel();
     _realtimeRetryTimer = null;
+    _persistCacheScheduled = false;
     for (final Timer t in _pending) {
       t.cancel();
     }

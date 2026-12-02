@@ -43,6 +43,11 @@ class _FakeAuthRepository extends AuthRepository {
     required String handle,
     required String email,
     required String password,
+    bool acceptedTerms = false,
+    bool acceptedPrivacyPolicy = false,
+    String? termsVersion,
+    String? privacyPolicyVersion,
+    DateTime? dateOfBirth,
     String? referralCode,
     String? adminKey,
   }) async {

@@ -122,7 +122,7 @@ class CommunityShareSheet extends StatefulWidget {
     VoidCallback? onShared,
   }) {
     final CommunityRepository resolvedRepo =
-        repository ?? CommunityRepository();
+        CommunityRepositoryScope.resolve(repository);
     return showModalBottomSheet<void>(
       context: context,
       sheetAnimationStyle: UiDialog.sheetAnimationStyle(context),
@@ -176,7 +176,8 @@ class CommunityShareSheet extends StatefulWidget {
 class _CommunityShareSheetState extends State<CommunityShareSheet> {
   bool _linkCopied = false;
 
-  CommunityRepository get _repo => widget.repository ?? CommunityRepository();
+  CommunityRepository get _repo =>
+      CommunityRepositoryScope.resolve(widget.repository);
 
   void _recordShare() {
     _repo.recordShare(widget.post.id);

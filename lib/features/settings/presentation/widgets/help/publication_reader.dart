@@ -31,11 +31,43 @@ class PublicationReader extends StatefulWidget {
     );
   }
 
+  /// Opens a right-side legal review overlay (leaving the signup form visible on
+  /// the left on desktop) with a switcher between Terms of Service and Privacy
+  /// Policy (DPDP Act, 2023) plus one-tap affirmative acceptance buttons.
+  static Future<void> openLegalConsentOverlay(
+    BuildContext context, {
+    required String initialDocumentId,
+    required bool termsAccepted,
+    required bool privacyAccepted,
+    required VoidCallback onAcceptTerms,
+    required VoidCallback onAcceptPrivacy,
+  }) {
+    final normalizedInitial =
+        initialDocumentId == 'terms' ? 'terms' : 'privacy';
+    return showSettingsSideSheet<void>(
+      context,
+      title: 'Legal & DPDP Act, 2023 Review',
+      subtitle:
+          'Review Terms of Service and Privacy Policy before creating your account',
+      desktopWidthRatio: 0.50,
+      maxWidth: 760,
+      minDesktopWidth: 500,
+      child: _LegalConsentOverlayBody(
+        initialDocumentId: normalizedInitial,
+        initialTermsAccepted: termsAccepted,
+        initialPrivacyAccepted: privacyAccepted,
+        onAcceptTerms: onAcceptTerms,
+        onAcceptPrivacy: onAcceptPrivacy,
+      ),
+    );
+  }
+
   static ({String title, String subtitle}) _metadataForId(String id) {
     const meta = <String, ({String title, String subtitle})>{
       'privacy': (
-        title: 'Privacy Policy',
-        subtitle: 'Data governance, telemetry, and privacy commitments',
+        title: 'Privacy Policy & DPDP Act Notice',
+        subtitle:
+            'DPDP Act, 2023 data governance, consent rights, and privacy commitments',
       ),
       'terms': (
         title: 'Terms of Service',
@@ -288,7 +320,7 @@ class _PublicationReaderState extends State<PublicationReader> {
                   ),
                   SizedBox(height: context.sp(theme.spacing.xxs)),
                   Text(
-                    'For compliance inquiries, data privacy requests, or formal notices, contact us at support@alphajournal.com.',
+                    'For compliance inquiries, DPDP Act, 2023 data principal requests, or formal notices, contact us at support@alphajournal.in.',
                     style: context.uiText.caption.copyWith(
                       color: colors.foregroundMuted,
                       height: 1.5,
@@ -357,6 +389,189 @@ class _PublicationReaderState extends State<PublicationReader> {
         ),
       ],
       child: _buildBody(context),
+    );
+  }
+}
+
+class _LegalConsentOverlayBody extends StatefulWidget {
+  const _LegalConsentOverlayBody({
+    required this.initialDocumentId,
+    required this.initialTermsAccepted,
+    required this.initialPrivacyAccepted,
+    required this.onAcceptTerms,
+    required this.onAcceptPrivacy,
+  });
+
+  final String initialDocumentId;
+  final bool initialTermsAccepted;
+  final bool initialPrivacyAccepted;
+  final VoidCallback onAcceptTerms;
+  final VoidCallback onAcceptPrivacy;
+
+  @override
+  State<_LegalConsentOverlayBody> createState() =>
+      _LegalConsentOverlayBodyState();
+}
+
+class _LegalConsentOverlayBodyState extends State<_LegalConsentOverlayBody> {
+  late String _activeDocId;
+  late bool _termsAccepted;
+  late bool _privacyAccepted;
+
+  @override
+  void initState() {
+    super.initState();
+    _activeDocId = widget.initialDocumentId;
+    _termsAccepted = widget.initialTermsAccepted;
+    _privacyAccepted = widget.initialPrivacyAccepted;
+  }
+
+  bool get _isTerms => _activeDocId == 'terms';
+  bool get _isCurrentAccepted => _isTerms ? _termsAccepted : _privacyAccepted;
+
+  void _handleAcceptCurrent() {
+    if (_isTerms) {
+      if (!_termsAccepted) {
+        setState(() => _termsAccepted = true);
+        widget.onAcceptTerms();
+      }
+      if (!_privacyAccepted) {
+        setState(() => _activeDocId = 'privacy');
+      } else {
+        Navigator.of(context).pop();
+      }
+    } else {
+      if (!_privacyAccepted) {
+        setState(() => _privacyAccepted = true);
+        widget.onAcceptPrivacy();
+      }
+      if (!_termsAccepted) {
+        setState(() => _activeDocId = 'terms');
+      } else {
+        Navigator.of(context).pop();
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.ui;
+    final colors = theme.colors;
+    final hPad = context.sp(theme.spacing.lg);
+    final vPad = context.sp(theme.spacing.sm);
+
+    return Column(
+      key: const ValueKey<String>('legal-consent-right-overlay'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Document switcher bar
+        Container(
+          padding: EdgeInsets.symmetric(horizontal: hPad, vertical: vPad),
+          decoration: BoxDecoration(
+            color: colors.surfaceMuted.withValues(alpha: 0.45),
+            border: Border(
+              bottom: BorderSide(
+                color: colors.border,
+                width: theme.borders.hairline,
+              ),
+            ),
+          ),
+          child: UiToggleGroup<String>(
+            key: const ValueKey<String>('legal-overlay-doc-switcher'),
+            expand: true,
+            value: _activeDocId,
+            options: <UiToggleOption<String>>[
+              UiToggleOption<String>(
+                value: 'terms',
+                label: _termsAccepted ? 'Terms ✓' : 'Terms',
+                icon: Icons.gavel_rounded,
+              ),
+              UiToggleOption<String>(
+                value: 'privacy',
+                label: _privacyAccepted ? 'Privacy & DPDP ✓' : 'Privacy & DPDP',
+                icon: Icons.verified_user_outlined,
+              ),
+            ],
+            onChanged: (next) => setState(() => _activeDocId = next),
+          ),
+        ),
+
+        // Scrollable legal document body
+        Expanded(
+          child: PublicationReader(
+            key: ValueKey<String>('legal-overlay-reader-$_activeDocId'),
+            documentId: _activeDocId,
+            embedded: true,
+          ),
+        ),
+
+        // Sticky DPDP Act consent acceptance footer
+        Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: hPad,
+            vertical: context.sp(theme.spacing.md),
+          ),
+          decoration: BoxDecoration(
+            color: colors.surface,
+            border: Border(
+              top: BorderSide(
+                color: colors.border,
+                width: theme.borders.hairline,
+              ),
+            ),
+          ),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: context.sp(theme.spacing.sm),
+            runSpacing: context.sp(theme.spacing.sm),
+            children: [
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: context.sp(theme.spacing.xs),
+                runSpacing: context.sp(theme.spacing.xxs),
+                children: [
+                  UiBadge(
+                    label: _isCurrentAccepted
+                        ? 'Accepted'
+                        : 'Consent Required',
+                    intent: _isCurrentAccepted
+                        ? UiIntent.bullish
+                        : UiIntent.warning,
+                    size: UiSize.xs,
+                    variant: UiBadgeVariant.soft,
+                  ),
+                  Text(
+                    'Revocable anytime in Settings',
+                    style: context.uiText.caption.copyWith(
+                      color: colors.foregroundMuted,
+                    ),
+                  ),
+                ],
+              ),
+              UiButton(
+                key: ValueKey<String>('legal-overlay-accept-$_activeDocId'),
+                label: _isCurrentAccepted
+                    ? (_termsAccepted && _privacyAccepted
+                          ? 'Done'
+                          : (_isTerms
+                                ? 'Review Privacy Policy'
+                                : 'Review Terms of Service'))
+                    : (_isTerms
+                          ? 'Accept Terms of Service'
+                          : 'Accept Privacy Policy'),
+                leadingIcon: _isCurrentAccepted
+                    ? Icons.check_circle_outline_rounded
+                    : Icons.check_rounded,
+                variant: UiVariant.primary,
+                intent: UiIntent.primary,
+                size: UiSize.sm,
+                onPressed: _handleAcceptCurrent,
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

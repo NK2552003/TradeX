@@ -1,9 +1,12 @@
 import '../../widgets/help/cookie_preferences_dialog.dart';
+import '../../widgets/help/publication_reader.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
+import 'package:alphajournal/core/privacy/legal_consent_record.dart';
+import 'package:alphajournal/core/privacy/legal_consent_repository.dart';
 import 'package:alphajournal/core/utils/file_download.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/settings/data/repositories/privacy_repository.dart';
@@ -18,11 +21,13 @@ class PrivacySettingsPage extends StatefulWidget {
     super.key,
     this.userRole = UserRole.customer,
     this.repository,
+    this.legalConsentRepository,
     this.onAccountDeleted,
   });
 
   final UserRole userRole;
   final PrivacyRepository? repository;
+  final LegalConsentRepository? legalConsentRepository;
   final VoidCallback? onAccountDeleted;
 
   @override
@@ -31,7 +36,9 @@ class PrivacySettingsPage extends StatefulWidget {
 
 class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
   late final PrivacyRepository _repo;
+  late final LegalConsentRepository _legalConsentRepo;
   PrivacySettingsModel _settings = const PrivacySettingsModel();
+  LegalConsentSummary _legalConsent = const LegalConsentSummary();
   DataExportRequest? _exportRequest;
   bool _loading = true;
   bool _requestingExport = false;
@@ -41,6 +48,8 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
   void initState() {
     super.initState();
     _repo = widget.repository ?? PrivacyRepositoryImpl();
+    _legalConsentRepo =
+        widget.legalConsentRepository ?? LegalConsentRepositoryImpl.instance;
     _loadPrivacyData();
   }
 
@@ -49,10 +58,12 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
     try {
       final s = await _repo.getPrivacySettings();
       final exp = await _repo.getDataExportStatus();
+      final consent = await _legalConsentRepo.getConsentSummary();
       if (mounted) {
         setState(() {
           _settings = s;
           _exportRequest = exp;
+          _legalConsent = consent;
           _loading = false;
         });
       }
@@ -354,6 +365,248 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
     );
   }
 
+  String _formatConsentTimestamp(DateTime dt) {
+    final local = dt.toLocal();
+    final hh = local.hour.toString().padLeft(2, '0');
+    final mm = local.minute.toString().padLeft(2, '0');
+    return '${AppTokens.shortDate(local)} at $hh:$mm';
+  }
+
+  void _showRevokeConsentDialog({required String initiatedByConsentType}) {
+    if (widget.userRole == UserRole.userAdmin) {
+      UiToast.show(
+        context,
+        title: 'Administrator Protection',
+        message:
+            'Another administrator must demote your role before revoking consent and deleting this account.',
+        intent: UiIntent.warning,
+      );
+      return;
+    }
+
+    final confirmController = TextEditingController();
+    String purgeCondition = 'immediate_purge';
+    bool exportBeforeDelete = false;
+    bool isSubmitting = false;
+    String? submitError;
+
+    final String initiatedLabel =
+        initiatedByConsentType == LegalConsentConstants.termsConsentType
+        ? 'Terms of Service'
+        : 'Privacy Policy & DPDP Act Notice';
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          final isMatch =
+              confirmController.text.trim().toUpperCase() == 'REVOKE';
+          final spacing = context.sp(context.ui.spacing.sm);
+
+          return UiDialog(
+            title: 'Revoke Consent & Delete Account',
+            content: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.52,
+              ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    UiCallout(
+                      title: 'DPDP Act, 2023 — Right to Withdraw Consent',
+                      message:
+                          'You are withdrawing your consent to the $initiatedLabel. Because accepting both the Terms of Service and Privacy Policy is required to operate an AlphaJournal account, revoking consent immediately locks your account, halts processing, and initiates permanent account deletion and data erasure.',
+                      intent: UiIntent.danger,
+                    ),
+                    SizedBox(height: spacing * 1.25),
+                    UiField(
+                      label: 'Account deletion timing',
+                      child: UiRadioCardGroup<String>(
+                        value: purgeCondition,
+                        desktopColumns: 1,
+                        tabletColumns: 1,
+                        mobileColumns: 1,
+                        onChanged: (v) =>
+                            setDialogState(() => purgeCondition = v),
+                        options: const [
+                          UiOption<String>(
+                            value: 'immediate_purge',
+                            label: 'Immediate lock & review queue',
+                            description:
+                                'Lock account now and queue for permanent erasure upon administrator verification.',
+                            icon: Icons.delete_forever_rounded,
+                          ),
+                          UiOption<String>(
+                            value: 'after_30_day_grace',
+                            label: '30-day grace period before erasure',
+                            description:
+                                'Lock account now and schedule permanent erasure after 30 days.',
+                            icon: Icons.timer_outlined,
+                          ),
+                        ],
+                      ),
+                    ),
+                    SizedBox(height: spacing),
+                    UiCheckbox(
+                      value: exportBeforeDelete,
+                      onChanged: (v) =>
+                          setDialogState(() => exportBeforeDelete = v),
+                      label: 'Mark that I want a data archive record noted',
+                    ),
+                    SizedBox(height: spacing * 1.25),
+                    UiField(
+                      label: 'Type "REVOKE" to withdraw consent & delete account',
+                      child: UiInput(
+                        key: const ValueKey<String>(
+                          'revoke-consent-confirm-input',
+                        ),
+                        hintText: 'REVOKE',
+                        onChanged: (val) {
+                          setDialogState(() {
+                            confirmController.text = val;
+                          });
+                        },
+                      ),
+                    ),
+                    if (submitError != null) ...[
+                      SizedBox(height: spacing),
+                      UiCallout(
+                        title: 'Could not revoke consent',
+                        message: submitError!,
+                        intent: UiIntent.danger,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              UiButton(
+                label: 'Cancel',
+                variant: UiVariant.outline,
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+              UiButton(
+                key: const ValueKey<String>('confirm-revoke-consent-button'),
+                label: 'Revoke & Delete Account',
+                intent: UiIntent.danger,
+                variant: UiVariant.destructive,
+                loading: isSubmitting,
+                disabled: !isMatch,
+                onPressed: () async {
+                  setDialogState(() {
+                    isSubmitting = true;
+                    submitError = null;
+                  });
+                  try {
+                    final result = await _legalConsentRepo
+                        .revokeConsentAndDeleteAccount(
+                          consentTypes: const <String>[
+                            LegalConsentConstants.termsConsentType,
+                            LegalConsentConstants.privacyConsentType,
+                          ],
+                          reason:
+                              'Revoked $initiatedLabel under DPDP Act, 2023 Section 6(4)',
+                          dataPurgeCondition: purgeCondition,
+                          exportBeforeDelete: exportBeforeDelete,
+                          userRole: widget.userRole.dbValue,
+                        );
+                    final refreshed =
+                        await _legalConsentRepo.getConsentSummary();
+                    if (ctx.mounted) {
+                      Navigator.of(ctx).pop();
+                    }
+                    if (mounted) {
+                      setState(() => _legalConsent = refreshed);
+                      UiToast.show(
+                        this.context,
+                        title: 'Consent Revoked — Account Deletion Submitted',
+                        message: result.deletionRequest.status == 'grace_period'
+                            ? 'Your consent has been revoked and your account is locked for erasure after ${AppTokens.shortDate(result.deletionRequest.scheduledPurgeAt)}.'
+                            : 'Your consent has been revoked and your account is locked for permanent erasure.',
+                        intent: UiIntent.warning,
+                      );
+                      widget.onAccountDeleted?.call();
+                    }
+                  } catch (error) {
+                    if (ctx.mounted) {
+                      setDialogState(() {
+                        isSubmitting = false;
+                        submitError = error.toString().replaceFirst(
+                          'Bad state: ',
+                          '',
+                        );
+                      });
+                    }
+                  }
+                },
+              ),
+            ],
+          );
+        },
+      ),
+    ).whenComplete(confirmController.dispose);
+  }
+
+  Widget _buildLegalConsentCard({
+    required Key revokeButtonKey,
+    required String title,
+    required String documentId,
+    required String consentType,
+    required IconData icon,
+    required LegalConsentItem? item,
+    required String fallbackVersion,
+  }) {
+    final bool isRevoked = item?.isRevoked ?? false;
+    final String version = (item?.documentVersion.isNotEmpty ?? false)
+        ? item!.documentVersion
+        : fallbackVersion;
+    final String description = isRevoked
+        ? 'Revoked on ${_formatConsentTimestamp(item!.revokedAt ?? item.acceptedAt)} · Account deletion initiated ($version).'
+        : (item != null
+              ? 'Accepted on ${_formatConsentTimestamp(item.acceptedAt)} · $version · Revoking deletes your account.'
+              : 'Active under $version · Revoking consent initiates account deletion under DPDP Act, 2023.');
+
+    return AppSettingCard(
+      title: title,
+      description: description,
+      icon: icon,
+      control: Wrap(
+        spacing: context.sp(context.ui.spacing.xs),
+        runSpacing: context.sp(context.ui.spacing.xs),
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          UiBadge(
+            label: isRevoked ? 'Revoked' : 'Accepted',
+            intent: isRevoked ? UiIntent.danger : UiIntent.bullish,
+            size: UiSize.xs,
+            variant: UiBadgeVariant.soft,
+          ),
+          UiButton(
+            label: 'View',
+            variant: UiVariant.outline,
+            size: UiSize.sm,
+            onPressed: () => PublicationReader.open(context, documentId),
+          ),
+          if (!isRevoked)
+            UiButton(
+              key: revokeButtonKey,
+              label: 'Revoke',
+              variant: UiVariant.outline,
+              intent: UiIntent.danger,
+              size: UiSize.sm,
+              disabled: widget.userRole == UserRole.userAdmin,
+              onPressed: () => _showRevokeConsentDialog(
+                initiatedByConsentType: consentType,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.ui;
@@ -385,6 +638,37 @@ class _PrivacySettingsPageState extends State<PrivacySettingsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // DPDP Act, 2023 Legal Agreements & Consent Withdrawal Section
+              AppSettingsSectionBlock(
+                title: 'Legal Agreements & DPDP Act, 2023 Consent',
+                description:
+                    'Review when you accepted our Terms of Service and Privacy Policy. Under Section 6(4) of the DPDP Act, 2023, you may revoke consent at any time — revoking mandatory consent deletes your account and erases your data.',
+                children: [
+                  _buildLegalConsentCard(
+                    revokeButtonKey: const ValueKey<String>(
+                      'privacy-revoke-terms-button',
+                    ),
+                    title: 'Terms of Service',
+                    documentId: 'terms',
+                    consentType: LegalConsentConstants.termsConsentType,
+                    icon: Icons.gavel_rounded,
+                    item: _legalConsent.termsConsent,
+                    fallbackVersion: LegalConsentConstants.termsVersion,
+                  ),
+                  _buildLegalConsentCard(
+                    revokeButtonKey: const ValueKey<String>(
+                      'privacy-revoke-policy-button',
+                    ),
+                    title: 'Privacy Policy & DPDP Act Notice',
+                    documentId: 'privacy',
+                    consentType: LegalConsentConstants.privacyConsentType,
+                    icon: Icons.verified_user_outlined,
+                    item: _legalConsent.privacyConsent,
+                    fallbackVersion: LegalConsentConstants.privacyVersion,
+                  ),
+                ],
+              ),
+              SizedBox(height: context.sp(theme.spacing.lg)),
               AppSettingCard(
                 title: 'Cookie and advertising preferences',
                 description:

@@ -1,7 +1,9 @@
+import 'dart:async' show unawaited;
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/core/utils/zip_archive_builder.dart';
 import 'package:alphajournal/features/auth/data/services/supabase_auth_backend_service.dart';
@@ -110,14 +112,17 @@ class PrivacyRepositoryImpl implements PrivacyRepository {
     requestedAt: DateTime.now(),
   );
 
+  static const String _privacySyncThrottleKey = 'privacy_settings_sync';
+  static const Duration _privacySyncFreshWindow = Duration(minutes: 30);
+
   @override
   Future<PrivacySettingsModel> getPrivacySettings() async {
-    final profile = await ProfileSettingsRepositoryImpl.instance.getProfile();
-    var merged = _settings.copyWith(
-      publicJournals: profile.publicJournals,
-      publicStatsEnabled: profile.publicStats,
-    );
     final localMsgPrivacy = await _loadLocalPrivacyCache();
+    final cachedProf = ProfileSettingsRepositoryImpl.instance.cachedProfile;
+    var merged = _settings.copyWith(
+      publicJournals: cachedProf.publicJournals,
+      publicStatsEnabled: cachedProf.publicStats,
+    );
     if (localMsgPrivacy != null) {
       merged = merged.copyWith(
         messagePermission:
@@ -144,12 +149,29 @@ class PrivacyRepositoryImpl implements PrivacyRepository {
         final targetUserId = _resolveUserId();
         if (targetUserId.isEmpty) return _settings;
 
+        if (localMsgPrivacy != null &&
+            await StaleCacheStore.isThrottleWindowActive(
+              _privacySyncThrottleKey,
+              _privacySyncFreshWindow,
+              actor: targetUserId,
+            )) {
+          return _settings;
+        }
+
+        final profile = await ProfileSettingsRepositoryImpl.instance
+            .getProfile();
         final res = await client
             .from('profiles')
             .select('notification_settings')
             .eq('id', targetUserId)
             .maybeSingle();
 
+        unawaited(
+          StaleCacheStore.markThrottleWindow(
+            _privacySyncThrottleKey,
+            actor: targetUserId,
+          ),
+        );
         if (res != null) {
           final notif = res['notification_settings'] is Map
               ? Map<String, dynamic>.from(res['notification_settings'] as Map)
