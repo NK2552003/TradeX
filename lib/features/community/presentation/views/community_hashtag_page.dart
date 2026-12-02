@@ -1,16 +1,17 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/presentation/views/community_post_detail_view.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_composer_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_design.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_feed_list.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_trader_card.dart';
 
-/// Clean, overlay-friendly drill-in view for `#tag` and `$TICKER` topics.
+/// Threads-grade Topic & Sub-Community Hub for topics (`topic:Price Action`),
+/// `#hashtags`, and `$TICKER` discussions.
 class CommunityHashtagPage extends StatefulWidget {
   const CommunityHashtagPage({
     super.key,
@@ -40,14 +41,25 @@ class CommunityHashtagPage extends StatefulWidget {
 class _CommunityHashtagPageState extends State<CommunityHashtagPage>
     with SingleTickerProviderStateMixin {
   late final TabController _tabController;
-  bool _isFollowingTag = false;
+  bool _joining = false;
   late List<CommunityPost> _posts;
 
-  static const String _followedTopicsPrefKey = 'community_followed_topics_v1';
-  static const List<String> _tabs = <String>['Top Posts', 'Latest', 'Traders'];
+  static const List<String> _tabs = <String>['Top', 'Recent', 'Traders'];
 
-  String get _topicKey =>
-      widget.tag.trim().replaceAll(RegExp(r'^[#$]'), '').toLowerCase();
+  bool get _isExplicitTopic =>
+      widget.tag.trim().toLowerCase().startsWith('topic:');
+  bool get _isTicker => widget.tag.trim().startsWith(r'$');
+
+  String get _cleanTopicName {
+    final raw = widget.tag.trim();
+    if (_isExplicitTopic) {
+      return raw.substring(6).trim();
+    }
+    return raw.replaceFirst(RegExp(r'^[#$]+'), '').trim();
+  }
+
+  CommunityTopic get _resolvedTopic =>
+      widget.repository.resolveTopic(_cleanTopicName);
 
   @override
   void initState() {
@@ -59,41 +71,7 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
         }
       });
     _loadData();
-    _loadTopicFollowState();
     widget.repository.addListener(_onRepoChanged);
-  }
-
-  Future<void> _loadTopicFollowState() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getStringList(_followedTopicsPrefKey) ?? const [];
-      if (mounted) {
-        setState(() => _isFollowingTag = saved.contains(_topicKey));
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _toggleTopicFollow(String displayTag) async {
-    final bool next = !_isFollowingTag;
-    setState(() => _isFollowingTag = next);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final List<String> saved = List<String>.of(
-        prefs.getStringList(_followedTopicsPrefKey) ?? const [],
-      );
-      if (next) {
-        if (!saved.contains(_topicKey)) saved.add(_topicKey);
-      } else {
-        saved.remove(_topicKey);
-      }
-      await prefs.setStringList(_followedTopicsPrefKey, saved);
-    } catch (_) {}
-    if (!mounted) return;
-    UiToast.show(
-      context,
-      title: next ? 'Following Topic' : 'Unfollowed',
-      message: next ? 'Following $displayTag updates' : 'Unfollowed $displayTag',
-    );
   }
 
   @override
@@ -110,8 +88,58 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
   }
 
   void _loadData() {
-    final clean = widget.tag.replaceAll('#', '').replaceAll(r'$', '');
-    _posts = widget.repository.fetchHashtagPosts(clean);
+    final clean = _cleanTopicName;
+    if (clean.isEmpty) {
+      _posts = const <CommunityPost>[];
+      return;
+    }
+    _posts = widget.repository.fetchTopicPosts(clean);
+  }
+
+  Future<void> _toggleJoin() async {
+    if (_joining) return;
+    final topic = _resolvedTopic;
+    final bool wasJoined = widget.repository.isTopicJoined(topic.slug);
+    setState(() => _joining = true);
+    try {
+      final ok = await widget.repository.toggleJoinTopic(topic);
+      if (!mounted) return;
+      if (ok) {
+        UiToast.show(
+          context,
+          title: wasJoined ? 'Left topic' : 'Joined ${topic.name}',
+          message: wasJoined
+              ? 'Removed ${topic.name} from your joined topics.'
+              : 'You are now a member of ${topic.name}.',
+          intent: wasJoined ? UiIntent.neutral : UiIntent.success,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _joining = false);
+    }
+  }
+
+  Future<void> _openTopicComposer(CommunityTopic topic) async {
+    final author = widget.currentUser ?? widget.repository.currentAuthor;
+    await UiDialog.show<void>(
+      context,
+      maxWidth: 620,
+      child: SingleChildScrollView(
+        child: CommunityComposerCard(
+          author: author,
+          repository: widget.repository,
+          initialTopic: topic.name,
+          hintText: 'Post about ${topic.name}…',
+          onPostCreated: () {
+            if (mounted) {
+              Navigator.of(context).maybePop();
+              setState(_loadData);
+            }
+          },
+          onClose: () => Navigator.of(context).maybePop(),
+        ),
+      ),
+    );
   }
 
   List<CommunityPost> _postsForTab(int index) {
@@ -143,14 +171,16 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
     final colors = theme.colors;
-    final bool isTicker = widget.tag.startsWith(r'$');
-    final String displayTag =
-        widget.tag.startsWith('#') || isTicker ? widget.tag : '#${widget.tag}';
+    final topic = _resolvedTopic;
+    final bool isJoined = widget.repository.isTopicJoined(topic.slug);
     final int postCount = _posts.length;
     final int traderCount = _uniqueTraders.length;
-    final String statsLine =
-        '$postCount ${postCount == 1 ? 'discussion' : 'discussions'} · '
-        '$traderCount ${traderCount == 1 ? 'trader' : 'traders'}';
+    final String displayTitle = _isTicker
+        ? '\$${_cleanTopicName.toUpperCase()}'
+        : topic.name;
+    final String statsLine = topic.membersCount > 0
+        ? '${uiCompactNumber(topic.membersCount)} ${topic.membersCount == 1 ? 'member' : 'members'} · $postCount ${postCount == 1 ? 'post' : 'posts'}'
+        : '$postCount ${postCount == 1 ? 'discussion' : 'discussions'} · $traderCount ${traderCount == 1 ? 'trader' : 'traders'}';
 
     if (widget.repository.isLoading && widget.repository.forYouPosts.isEmpty) {
       return Material(
@@ -167,33 +197,35 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              // Compact topic stats & Follow action bar (no duplicate title)
+              // Threads-style Topic Hub Header (Screenshot 3)
               Padding(
                 padding: EdgeInsets.fromLTRB(
                   context.sp(theme.spacing.md),
-                  context.sp(theme.spacing.xs),
+                  context.sp(theme.spacing.sm),
                   context.sp(theme.spacing.md),
                   context.sp(theme.spacing.sm),
                 ),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: <Widget>[
                     Container(
-                      width: 34,
-                      height: 34,
+                      width: context.sz(42),
+                      height: context.sz(42),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: colors.primary.withValues(alpha: 0.12),
+                        color: colors.surfaceMuted,
                         borderRadius: context.radius(theme.radii.md),
                         border: Border.all(
-                          color: colors.primary.withValues(alpha: 0.25),
+                          color: colors.border.withValues(alpha: 0.7),
+                          width: theme.borders.hairline,
                         ),
                       ),
                       child: Text(
-                        isTicker ? r'$' : '#',
-                        style: context.uiText.bodyStrong.copyWith(
-                          color: colors.primary,
-                          fontSize: 16,
+                        _isTicker ? r'$' : topic.emoji,
+                        style: TextStyle(
+                          fontSize: _isTicker ? 18 : 20,
                           fontWeight: FontWeight.w800,
+                          color: colors.primary,
                         ),
                       ),
                     ),
@@ -204,21 +236,22 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
                           Text(
-                            isTicker ? 'Ticker Topic' : 'Community Topic',
-                            style: context.uiText.caption.copyWith(
-                              color: colors.foregroundSubtle,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
+                            displayTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: context.uiText.heading.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: colors.foreground,
                             ),
                           ),
-                          const SizedBox(height: 1),
+                          const SizedBox(height: 2),
                           Text(
                             statsLine,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: context.uiText.caption.copyWith(
                               color: colors.foregroundMuted,
-                              fontSize: 12.5,
+                              fontSize: context.fs(12.5),
                             ),
                           ),
                         ],
@@ -226,23 +259,20 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
                     ),
                     SizedBox(width: context.sp(theme.spacing.sm)),
                     UiButton(
-                      label: _isFollowingTag ? 'Following' : 'Follow',
-                      leadingIcon: _isFollowingTag
-                          ? Icons.check_rounded
-                          : Icons.bookmark_add_outlined,
-                      variant: _isFollowingTag
-                          ? UiVariant.outline
-                          : UiVariant.soft,
-                      intent: UiIntent.primary,
+                      key: const ValueKey<String>('topic-hub-join-btn'),
+                      label: isJoined ? 'Joined' : 'Join',
+                      leadingIcon: isJoined ? Icons.check_rounded : null,
+                      variant: isJoined ? UiVariant.outline : UiVariant.primary,
                       size: UiSize.sm,
                       rounded: true,
-                      onPressed: () => _toggleTopicFollow(displayTag),
+                      loading: _joining,
+                      onPressed: _toggleJoin,
                     ),
                   ],
                 ),
               ),
 
-              // Unified pill tab bar matching Community Feed / Explore / Network
+              // Unified pill tab bar (Top / Recent / Traders)
               Padding(
                 padding: EdgeInsets.fromLTRB(
                   context.sp(theme.spacing.md),
@@ -255,18 +285,83 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
                   selectedIndex: _tabController.index,
                   expandTabs: true,
                   onChanged: (int i) {
-                    _tabController.animateTo(i);
+                    _tabController.index = i;
                     setState(() {});
                   },
                 ),
               ),
 
-              const UiDivider(spacing: 0),
+              // Inline "Post about <Topic>..." composer bar (Screenshot 3)
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  context.sp(theme.spacing.sm),
+                  0,
+                  context.sp(theme.spacing.sm),
+                  context.sp(theme.spacing.xs),
+                ),
+                child: Semantics(
+                  button: true,
+                  label: 'Post about $displayTitle',
+                  child: InkWell(
+                    key: const ValueKey<String>('topic-hub-composer-trigger'),
+                    borderRadius: context.radius(theme.radii.lg),
+                    onTap: () => _openTopicComposer(topic),
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 52),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: context.sp(theme.spacing.md),
+                        vertical: context.sp(theme.spacing.xs) + 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.surface,
+                        borderRadius: context.radius(theme.radii.lg),
+                        border: Border.all(
+                          color: colors.border.withValues(alpha: 0.72),
+                          width: theme.borders.hairline,
+                        ),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          UiAvatar(
+                            name:
+                                (widget.currentUser ??
+                                        widget.repository.currentAuthor)
+                                    .displayName,
+                            imageUrl:
+                                (widget.currentUser ??
+                                        widget.repository.currentAuthor)
+                                    .avatarUrl,
+                            size: UiSize.sm,
+                          ),
+                          SizedBox(width: context.sp(theme.spacing.sm)),
+                          Expanded(
+                            child: Text(
+                              'Post about $displayTitle...',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.uiText.body.copyWith(
+                                color: colors.foregroundMuted,
+                              ),
+                            ),
+                          ),
+                          UiButton(
+                            label: 'Post',
+                            variant: UiVariant.outline,
+                            size: UiSize.xs,
+                            rounded: true,
+                            onPressed: () => _openTopicComposer(topic),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
 
               // Tab content
               Expanded(
-                child: TabBarView(
-                  controller: _tabController,
+                child: IndexedStack(
+                  index: _tabController.index,
                   children: <Widget>[
                     _buildPostsList(_postsForTab(0)),
                     _buildPostsList(_postsForTab(1)),
@@ -320,10 +415,11 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
         title: 'No traders for this topic yet',
       );
     }
+    final UiTheme theme = context.ui;
     return ListView.separated(
-      padding: EdgeInsets.all(context.sp(16)),
+      padding: EdgeInsets.all(context.sp(theme.spacing.md)),
       itemCount: authors.length,
-      separatorBuilder: (_, _) => SizedBox(height: context.sp(12)),
+      separatorBuilder: (_, _) => const UiDivider(spacing: 0),
       itemBuilder: (ctx, idx) {
         final rawAuthor = authors[idx];
         final bool isSelf = rawAuthor.id.isNotEmpty && rawAuthor.id == myId;
@@ -331,12 +427,15 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
         final CommunityAuthor author = rawAuthor.copyWith(
           isFollowing: liveFollowing,
         );
-        return CommunityTraderCard(
-          trader: author,
-          onTap: () => widget.onAuthorTap?.call(author),
-          onFollow: isSelf
-              ? null
-              : () => widget.repository.toggleFollow(author.id),
+        return Padding(
+          padding: EdgeInsets.symmetric(vertical: ctx.sp(theme.spacing.sm)),
+          child: CommunityTraderRow(
+            trader: author,
+            onTap: () => widget.onAuthorTap?.call(author),
+            onFollow: isSelf
+                ? null
+                : () => widget.repository.toggleFollow(author.id),
+          ),
         );
       },
     );

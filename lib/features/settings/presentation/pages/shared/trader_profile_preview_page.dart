@@ -14,7 +14,9 @@ import 'package:alphajournal/features/strategies/ui/strategy_detail_screen.dart'
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_composer_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_space_history.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_trader_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_post_card.dart'
     as community;
 import 'package:alphajournal/features/journal/data/journal_repository.dart';
@@ -93,6 +95,8 @@ class TraderProfilePreviewPage extends StatefulWidget {
     this.onOpenRef,
     this.onDirectMessage,
     this.onEditProfile,
+    this.onExploreNetwork,
+    this.onCreatePost,
     this.isCurrentUser = false,
     this.forceTraderView = false,
     this.subscriptionTier,
@@ -137,6 +141,8 @@ class TraderProfilePreviewPage extends StatefulWidget {
   final ValueChanged<AppLinkRef>? onOpenRef;
   final void Function(AppTrader trader)? onDirectMessage;
   final VoidCallback? onEditProfile;
+  final VoidCallback? onExploreNetwork;
+  final VoidCallback? onCreatePost;
   final bool isCurrentUser;
   final bool forceTraderView;
 
@@ -2289,6 +2295,25 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
               SizedBox(height: context.sp(theme.spacing.md)),
 
               // ---------------------------------------------------------------
+              // Finish Your Profile Checklist (Self Profile Only)
+              // ---------------------------------------------------------------
+              if (isViewingSelf)
+                _buildFinishYourProfileSection(
+                  context,
+                  theme,
+                  isMobile: isMobile,
+                  followingCount: effectiveFollowing,
+                  postsCount: effectivePosts,
+                  hasAvatar:
+                      effectiveAvatarUrl != null &&
+                      effectiveAvatarUrl.trim().isNotEmpty,
+                  hasBio:
+                      (widget.bio?.trim().isNotEmpty == true) ||
+                      (_liveBio?.trim().isNotEmpty == true) ||
+                      (widget.author?.bio?.trim().isNotEmpty == true),
+                ),
+
+              // ---------------------------------------------------------------
               // Rich Interactive Navigation Tabs
               // ---------------------------------------------------------------
               UiTabs(
@@ -2303,6 +2328,364 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
       ),
     );
   }
+
+  Widget _buildFinishYourProfileSection(
+    BuildContext context,
+    UiTheme theme, {
+    required bool isMobile,
+    required int followingCount,
+    required int postsCount,
+    required bool hasAvatar,
+    required bool hasBio,
+  }) {
+    final List<_ProfileChecklistTask> tasks = <_ProfileChecklistTask>[
+      _ProfileChecklistTask(
+        id: 'follow',
+        icon: Icons.group_add_outlined,
+        title: 'Follow 5 profiles',
+        subtitle: 'Fill your feed with threads that interest you.',
+        ctaLabel: 'See profiles',
+        completed: followingCount >= 5,
+        onAction: () {
+          if (widget.onExploreNetwork != null) {
+            widget.onExploreNetwork!();
+            return;
+          }
+          final repo = widget.repository;
+          if (repo != null) {
+            _showFollowSuggestionsDialog(context, repo);
+          } else {
+            UiToast.info(
+              context,
+              title: 'Discover traders',
+              message: 'Open the Community Network tab to follow traders.',
+            );
+          }
+        },
+      ),
+      _ProfileChecklistTask(
+        id: 'create_post',
+        icon: Icons.edit_note_rounded,
+        title: 'Create thread',
+        subtitle: "Say what's on your mind or share a recent highlight.",
+        ctaLabel: 'Create',
+        completed: postsCount >= 1,
+        onAction: () {
+          if (widget.onCreatePost != null) {
+            widget.onCreatePost!();
+            return;
+          }
+          final repo = widget.repository;
+          if (repo != null) {
+            UiDialog.show<void>(
+              context,
+              maxWidth: 620,
+              child: SingleChildScrollView(
+                child: CommunityComposerCard(
+                  author: widget.author ?? repo.currentAuthor,
+                  repository: repo,
+                  onPostCreated: () {
+                    if (mounted) {
+                      Navigator.of(context).maybePop();
+                      setState(() {});
+                    }
+                  },
+                  onClose: () => Navigator.of(context).maybePop(),
+                ),
+              ),
+            );
+          } else {
+            UiToast.info(
+              context,
+              title: 'Create a thread',
+              message: 'Open the Community Feed to share your first post.',
+            );
+          }
+        },
+      ),
+      _ProfileChecklistTask(
+        id: 'avatar',
+        icon: Icons.add_a_photo_outlined,
+        title: 'Add profile photo',
+        subtitle: 'Make it easier for people to recognize you.',
+        ctaLabel: 'Add photo',
+        completed: hasAvatar,
+        onAction: () {
+          if (widget.onEditProfile != null) {
+            widget.onEditProfile!();
+          } else {
+            UiToast.info(
+              context,
+              title: 'Profile photo',
+              message: 'Open Profile Settings to upload your avatar.',
+            );
+          }
+        },
+      ),
+      _ProfileChecklistTask(
+        id: 'bio',
+        icon: Icons.badge_outlined,
+        title: 'Add trading bio',
+        subtitle: 'Share your markets, strategy, and risk edge.',
+        ctaLabel: 'Add bio',
+        completed: hasBio,
+        onAction: () {
+          if (widget.onEditProfile != null) {
+            widget.onEditProfile!();
+          } else {
+            UiToast.info(
+              context,
+              title: 'Trading bio',
+              message: 'Open Profile Settings to write your trader bio.',
+            );
+          }
+        },
+      ),
+    ];
+
+    final int remaining = tasks.where((t) => !t.completed).length;
+    if (remaining == 0) {
+      return const SizedBox.shrink();
+    }
+
+    final colors = theme.colors;
+    final double cardWidth = context.sz(isMobile ? 196 : 212);
+    final double cardHeight = context.sz(222);
+
+    return Padding(
+      key: const ValueKey<String>('finish-your-profile-section'),
+      padding: EdgeInsets.fromLTRB(
+        context.sp(theme.spacing.md),
+        0,
+        context.sp(theme.spacing.md),
+        context.sp(theme.spacing.md),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  'Finish your profile',
+                  style: context.uiText.bodyStrong.copyWith(
+                    fontWeight: FontWeight.w700,
+                    fontSize: context.fs(15),
+                    color: colors.foreground,
+                  ),
+                ),
+              ),
+              Text(
+                '$remaining left',
+                style: context.uiText.caption.copyWith(
+                  color: colors.foregroundMuted,
+                  fontSize: context.fs(13),
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: context.sp(theme.spacing.sm)),
+          SizedBox(
+            height: cardHeight,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              itemCount: tasks.length,
+              separatorBuilder: (_, _) =>
+                  SizedBox(width: context.sp(theme.spacing.sm)),
+              itemBuilder: (BuildContext ctx, int index) {
+                final task = tasks[index];
+                return SizedBox(
+                  width: cardWidth,
+                  child: Container(
+                    padding: EdgeInsets.all(ctx.sp(theme.spacing.md)),
+                    decoration: BoxDecoration(
+                      color: colors.surfaceMuted.withValues(alpha: 0.45),
+                      borderRadius: ctx.radius(theme.radii.lg),
+                      border: Border.all(
+                        color: colors.border.withValues(alpha: 0.65),
+                        width: theme.borders.hairline,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: <Widget>[
+                        Container(
+                          width: ctx.sz(54),
+                          height: ctx.sz(54),
+                          decoration: BoxDecoration(
+                            color: colors.surface,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: colors.border.withValues(alpha: 0.5),
+                              width: theme.borders.hairline,
+                            ),
+                          ),
+                          child: Icon(
+                            task.completed ? Icons.check_rounded : task.icon,
+                            size: ctx.sz(24),
+                            color: colors.foreground,
+                          ),
+                        ),
+                        SizedBox(height: ctx.sp(theme.spacing.sm)),
+                        Text(
+                          task.title,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: ctx.uiText.bodyStrong.copyWith(
+                            fontWeight: FontWeight.w700,
+                            fontSize: ctx.fs(14),
+                            color: colors.foreground,
+                          ),
+                        ),
+                        SizedBox(height: ctx.sp(theme.spacing.xxs) + 2),
+                        Text(
+                          task.subtitle,
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: ctx.uiText.caption.copyWith(
+                            color: colors.foregroundMuted,
+                            fontSize: ctx.fs(12),
+                            height: 1.35,
+                          ),
+                        ),
+                        const Spacer(),
+                        Semantics(
+                          button: true,
+                          label: task.completed
+                              ? '${task.title} done'
+                              : task.ctaLabel,
+                          child: Material(
+                            color: task.completed
+                                ? Colors.transparent
+                                : colors.foreground,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: ctx.radius(theme.radii.md),
+                              side: BorderSide(
+                                color: task.completed
+                                    ? colors.border.withValues(alpha: 0.78)
+                                    : colors.foreground,
+                                width: theme.borders.hairline,
+                              ),
+                            ),
+                            child: InkWell(
+                              borderRadius: ctx.radius(theme.radii.md),
+                              onTap: task.completed ? null : task.onAction,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minHeight: 38,
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    task.completed ? 'Done' : task.ctaLabel,
+                                    style: ctx.uiText.caption.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: ctx.fs(13),
+                                      color: task.completed
+                                          ? colors.foregroundSubtle
+                                          : colors.background,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showFollowSuggestionsDialog(
+    BuildContext context,
+    CommunityRepository repo,
+  ) async {
+    final candidates = repo.suggestedTraders
+        .where((t) => t.id != repo.currentAuthor.id)
+        .take(8)
+        .toList();
+    await UiDialog.show<void>(
+      context,
+      maxWidth: 540,
+      child: ListenableBuilder(
+        listenable: repo,
+        builder: (BuildContext ctx, Widget? _) {
+          return UiDialog(
+            title: 'Follow suggestions',
+            description:
+                'Follow traders to build a sharper, personalized AlphaJournal feed.',
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 380),
+              child: candidates.isEmpty
+                  ? const UiEmptyState(
+                      icon: Icons.people_outline_rounded,
+                      title: 'No suggested traders right now',
+                    )
+                  : ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: candidates.length,
+                      separatorBuilder: (_, _) => const UiDivider(spacing: 0),
+                      itemBuilder: (_, int i) {
+                        final trader = candidates[i];
+                        final liveTrader = trader.copyWith(
+                          isFollowing: repo.isFollowing(trader.id),
+                        );
+                        return Padding(
+                          padding: EdgeInsets.symmetric(
+                            vertical: ctx.sp(ctx.ui.spacing.sm),
+                          ),
+                          child: CommunityTraderRow(
+                            trader: liveTrader,
+                            showBio: true,
+                            onFollow: () => repo.toggleFollow(trader.id),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            actions: <Widget>[
+              UiButton(
+                label: 'Done',
+                variant: UiVariant.outline,
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _ProfileChecklistTask {
+  const _ProfileChecklistTask({
+    required this.id,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.ctaLabel,
+    required this.completed,
+    required this.onAction,
+  });
+
+  final String id;
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final String ctaLabel;
+  final bool completed;
+  final VoidCallback onAction;
 }
 
 // ---------------------------------------------------------------------------

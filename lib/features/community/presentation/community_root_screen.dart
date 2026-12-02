@@ -29,6 +29,7 @@ import 'package:alphajournal/features/community/presentation/widgets/community_d
 import 'package:alphajournal/features/community/presentation/widgets/community_sidebar_widgets.dart';
 import 'package:alphajournal/features/journal/data/journal_repository.dart';
 import 'package:alphajournal/features/settings/data/repositories/profile_settings_repository.dart';
+import 'package:alphajournal/features/settings/presentation/pages/shared/profile_settings_page.dart';
 import 'package:alphajournal/features/settings/presentation/widgets/settings_side_sheet.dart';
 
 /// The signed-in community shell — three-tier responsive Twitter/X layout.
@@ -686,8 +687,11 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
   }
 
   void _openHashtagPage(String tag) {
+    final displayTitle = tag.trim().toLowerCase().startsWith('topic:')
+        ? tag.trim().substring(6).trim()
+        : tag.trim();
     _openSubpage(
-      title: tag,
+      title: displayTitle,
       page: CommunityHashtagPage(
         tag: tag,
         repository: _repo,
@@ -902,6 +906,16 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
       onBack: null,
       onPostTap: _openPostDetail,
       onOpenRef: _openLinkedFeature,
+      onExploreNetwork: () => _tabController.animateTo(2),
+      onCreatePost: () => _showComposer(),
+      onEditProfile: () {
+        showSettingsSideSheet<void>(
+          context,
+          title: 'Edit Profile',
+          subtitle: 'Update your trader photo, handle, and bio',
+          child: ProfileSettingsPage(communityRepository: _repo),
+        );
+      },
     ),
     // 4 — Bookmarks (tablet/desktop only; not in mobile bottom nav)
     CommunityBookmarksView(

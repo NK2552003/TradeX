@@ -13,6 +13,8 @@ class CommunityAuthorHeader extends StatelessWidget {
     super.key,
     required this.author,
     required this.createdAt,
+    this.topic,
+    this.onTopicTap,
     this.showAvatar = true,
     this.avatarSize = UiSize.md,
     this.onAuthorTap,
@@ -28,6 +30,8 @@ class CommunityAuthorHeader extends StatelessWidget {
 
   final CommunityAuthor author;
   final DateTime createdAt;
+  final CommunityTopic? topic;
+  final VoidCallback? onTopicTap;
   final bool showAvatar;
   final UiSize avatarSize;
   final ValueChanged<CommunityAuthor>? onAuthorTap;
@@ -114,6 +118,43 @@ class CommunityAuthorHeader extends StatelessWidget {
     );
   }
 
+  Widget _buildTopicBreadcrumb(BuildContext context, UiTheme theme) {
+    final activeTopic = topic;
+    if (activeTopic == null) return const SizedBox.shrink();
+    final label = '${activeTopic.emoji} ${activeTopic.name}';
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Icon(
+          Icons.chevron_right_rounded,
+          size: context.sz(14),
+          color: theme.colors.foregroundSubtle,
+        ),
+        Semantics(
+          button: true,
+          label: 'Topic ${activeTopic.name}',
+          child: InkWell(
+            borderRadius: context.radius(theme.radii.sm),
+            onTap: onTopicTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.uiText.bodyStrong.copyWith(
+                  color: theme.colors.primary,
+                  fontWeight: FontWeight.w600,
+                  fontSize: context.fs(13),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildInlineMeta(
     BuildContext context,
     UiTheme theme,
@@ -142,6 +183,7 @@ class CommunityAuthorHeader extends StatelessWidget {
             color: verifiedColor,
             size: context.sz(15),
           ),
+        if (topic != null) _buildTopicBreadcrumb(context, theme),
         if (author.userRole != UserRole.customer)
           UiBadge(
             label: author.roleBadgeText,
@@ -158,7 +200,7 @@ class CommunityAuthorHeader extends StatelessWidget {
             variant: UiBadgeVariant.soft,
             size: UiSize.xs,
           ),
-        if (cleanHandle.isNotEmpty)
+        if (topic == null && cleanHandle.isNotEmpty)
           Text(
             author.displayHandle,
             style: context.uiText.caption.copyWith(
@@ -166,7 +208,7 @@ class CommunityAuthorHeader extends StatelessWidget {
             ),
           ),
         Text(
-          '· $timeAgo',
+          topic != null ? timeAgo : '· $timeAgo',
           style: context.uiText.caption.copyWith(
             color: theme.colors.foregroundMuted,
           ),
@@ -186,33 +228,31 @@ class CommunityAuthorHeader extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        Row(
-          mainAxisSize: MainAxisSize.min,
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 4,
+          runSpacing: 2,
           children: <Widget>[
-            Flexible(
-              child: GestureDetector(
-                onTap: onAuthorTap == null ? null : () => onAuthorTap!(author),
-                child: Text(
-                  _displayName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.uiText.bodyStrong.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: theme.colors.foreground,
-                  ),
+            GestureDetector(
+              onTap: onAuthorTap == null ? null : () => onAuthorTap!(author),
+              child: Text(
+                _displayName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.uiText.bodyStrong.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: theme.colors.foreground,
                 ),
               ),
             ),
-            if (author.verified) ...<Widget>[
-              const SizedBox(width: 4),
+            if (author.verified)
               Icon(
                 Icons.verified_rounded,
                 color: verifiedColor,
                 size: context.sz(14),
               ),
-            ],
-            if (author.userRole != UserRole.customer) ...<Widget>[
-              const SizedBox(width: 4),
+            if (topic != null) _buildTopicBreadcrumb(context, theme),
+            if (author.userRole != UserRole.customer)
               UiBadge(
                 label: author.roleBadgeText,
                 intent: author.userRole == UserRole.userAdmin
@@ -221,9 +261,7 @@ class CommunityAuthorHeader extends StatelessWidget {
                 variant: UiBadgeVariant.solid,
                 size: UiSize.xs,
               ),
-            ],
-            if (author.winRate != null) ...<Widget>[
-              const SizedBox(width: 4),
+            if (author.winRate != null)
               UiBadge(
                 label: '${author.winRate!.toStringAsFixed(0)}% Win',
                 intent: author.winRate! >= 60
@@ -232,7 +270,6 @@ class CommunityAuthorHeader extends StatelessWidget {
                 variant: UiBadgeVariant.soft,
                 size: UiSize.xs,
               ),
-            ],
           ],
         ),
         const SizedBox(height: 2),

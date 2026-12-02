@@ -51,9 +51,19 @@ class StaleCacheStore {
   static const String throttlePrefix = 'aj_throttle_v1:';
   static const String recentIdsPrefix = 'aj_recent_ids_v1:';
 
-  /// Default per-entry cap (~420 KB) so browser `localStorage` stays comfortably
-  /// within the 5 MB origin quota across all cached namespaces.
-  static const int defaultMaxBytes = 420 * 1024;
+  /// Default per-entry cap (640 KB) so browser `localStorage` stays comfortably
+  /// within the 5 MB origin quota across all cached namespaces while giving
+  /// rich feed & thread snapshots headroom.
+  static const int defaultMaxBytes = 640 * 1024;
+
+  /// Estimates the UTF-8 byte length of [data] once JSON-encoded.
+  static int estimateEncodedBytes(Object? data) {
+    try {
+      return utf8.encode(jsonEncode(data)).length;
+    } catch (_) {
+      return 0;
+    }
+  }
 
   static String _normalizeActor(String actor) {
     final String clean = actor.trim();

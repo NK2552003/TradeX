@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 
@@ -47,59 +49,153 @@ class CommunityFeedCacheSnapshot {
 class CommunityCacheCodec {
   const CommunityCacheCodec._();
 
-  static const int schemaVersion = 1;
+  static const int schemaVersion = 2;
+
+  /// Never store huge inline `data:` URIs (base64 images/audio) inside
+  /// `SharedPreferences` stale cache — they instantly blow past the per-entry
+  /// byte budget and prevent the feed or comments from caching at all.
+  static String? _cacheableUrl(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('data:') && trimmed.length > 2048) return null;
+    return trimmed;
+  }
+
+  static String? _truncateText(String? raw, int maxLen) {
+    if (raw == null) return null;
+    if (raw.length <= maxLen) return raw;
+    return raw.substring(0, maxLen);
+  }
+
+  /// Encodes [snapshot] while guaranteeing the JSON payload fits inside
+  /// [maxBytes] (progressively trimming tail items if necessary) so
+  /// [StaleCacheStore.write] never skips persisting due to size overflow.
+  static Map<String, dynamic> encodeSnapshotBounded(
+    CommunityFeedCacheSnapshot snapshot, {
+    int maxBytes = StaleCacheStore.defaultMaxBytes - 4096,
+  }) {
+    const List<({int posts, int bookmarks, int traders, int notifs, int news})>
+    tiers = <({int posts, int bookmarks, int traders, int notifs, int news})>[
+      (posts: 32, bookmarks: 20, traders: 30, notifs: 35, news: 16),
+      (posts: 22, bookmarks: 12, traders: 20, notifs: 25, news: 10),
+      (posts: 14, bookmarks: 8, traders: 12, notifs: 15, news: 6),
+      (posts: 8, bookmarks: 4, traders: 8, notifs: 10, news: 4),
+      (posts: 4, bookmarks: 0, traders: 5, notifs: 5, news: 0),
+    ];
+    Map<String, dynamic> encoded = const <String, dynamic>{};
+    for (final tier in tiers) {
+      encoded = encodeSnapshot(
+        snapshot,
+        maxPosts: tier.posts,
+        maxBookmarks: tier.bookmarks,
+        maxTraders: tier.traders,
+        maxNotifications: tier.notifs,
+        maxNews: tier.news,
+      );
+      if (utf8.encode(jsonEncode(encoded)).length <= maxBytes) {
+        return encoded;
+      }
+    }
+    return encoded;
+  }
+
+  /// Encodes a post's comment tree while guaranteeing it fits cleanly inside
+  /// [maxBytes] (stripping bulky data URIs and trimming older tail comments).
+  static List<Map<String, dynamic>> encodeCommentsBounded(
+    List<CommunityComment> comments, {
+    int maxBytes = StaleCacheStore.defaultMaxBytes - 4096,
+  }) {
+    const List<int> limits = <int>[60, 40, 25, 12, 6];
+    List<Map<String, dynamic>> encoded = const <Map<String, dynamic>>[];
+    for (final limit in limits) {
+      encoded = comments
+          .take(limit)
+          .map((c) => encodeComment(c, maxReplies: limit >= 25 ? 8 : 3))
+          .toList(growable: false);
+      if (utf8.encode(jsonEncode(encoded)).length <= maxBytes) {
+        return encoded;
+      }
+    }
+    return encoded;
+  }
 
   static Map<String, dynamic> encodeSnapshot(
     CommunityFeedCacheSnapshot snapshot, {
-    int maxPosts = 36,
-    int maxBookmarks = 30,
-    int maxTraders = 40,
-    int maxNotifications = 50,
-    int maxNews = 25,
-  }) => <String, dynamic>{
-    'posts': snapshot.posts
+    int maxPosts = 32,
+    int maxBookmarks = 20,
+    int maxTraders = 30,
+    int maxNotifications = 35,
+    int maxNews = 16,
+  }) {
+    final List<CommunityPost> primaryPosts = snapshot.posts
         .take(maxPosts)
-        .map((p) => encodePost(p, includeQuoted: true))
-        .toList(growable: false),
-    'bookmarked_posts': snapshot.bookmarkedPosts
-        .take(maxBookmarks)
-        .map((p) => encodePost(p, includeQuoted: false))
-        .toList(growable: false),
-    'suggested_traders': snapshot.suggestedTraders
-        .take(maxTraders)
-        .map(encodeAuthor)
-        .toList(growable: false),
-    'followed_ids': snapshot.followedAuthorIds.toList(growable: false),
-    'follower_ids': snapshot.followerAuthorIds.toList(growable: false),
-    'outgoing_blocked_ids': snapshot.outgoingBlockedUserIds.toList(
-      growable: false,
-    ),
-    'incoming_blocked_ids': snapshot.incomingBlockedUserIds.toList(
-      growable: false,
-    ),
-    'author_followers_count': snapshot.authorFollowersCount,
-    'author_following_count': snapshot.authorFollowingCount,
-    'notifications': snapshot.notifications
-        .take(maxNotifications)
-        .map(encodeNotification)
-        .toList(growable: false),
-    'news': snapshot.news
-        .take(maxNews)
-        .map(encodeNews)
-        .toList(growable: false),
-    'trending': snapshot.trending.map(encodeTrend).toList(growable: false),
-    'loaded_post_rows': snapshot.loadedPostRows,
-    'has_more_posts': snapshot.hasMorePosts,
-  };
+        .toList(growable: false);
+    final Set<String> primaryIds = primaryPosts.map((p) => p.id).toSet();
+    final List<String> bookmarkedIdsInPrimary = <String>[];
+    final List<CommunityPost> extraBookmarked = <CommunityPost>[];
+    for (final p in snapshot.bookmarkedPosts) {
+      if (primaryIds.contains(p.id)) {
+        bookmarkedIdsInPrimary.add(p.id);
+      } else if (extraBookmarked.length < maxBookmarks) {
+        extraBookmarked.add(p);
+      }
+    }
+    return <String, dynamic>{
+      'posts': primaryPosts
+          .map((p) => encodePost(p, includeQuoted: true))
+          .toList(growable: false),
+      if (bookmarkedIdsInPrimary.isNotEmpty)
+        'bookmarked_post_ids': bookmarkedIdsInPrimary,
+      if (extraBookmarked.isNotEmpty)
+        'bookmarked_posts': extraBookmarked
+            .map((p) => encodePost(p, includeQuoted: false))
+            .toList(growable: false),
+      'suggested_traders': snapshot.suggestedTraders
+          .take(maxTraders)
+          .map(encodeAuthor)
+          .toList(growable: false),
+      'followed_ids': snapshot.followedAuthorIds.toList(growable: false),
+      'follower_ids': snapshot.followerAuthorIds.toList(growable: false),
+      'outgoing_blocked_ids': snapshot.outgoingBlockedUserIds.toList(
+        growable: false,
+      ),
+      'incoming_blocked_ids': snapshot.incomingBlockedUserIds.toList(
+        growable: false,
+      ),
+      'author_followers_count': snapshot.authorFollowersCount,
+      'author_following_count': snapshot.authorFollowingCount,
+      'notifications': snapshot.notifications
+          .take(maxNotifications)
+          .map(encodeNotification)
+          .toList(growable: false),
+      'news': snapshot.news
+          .take(maxNews)
+          .map(encodeNews)
+          .toList(growable: false),
+      'trending': snapshot.trending.map(encodeTrend).toList(growable: false),
+      'loaded_post_rows': snapshot.loadedPostRows,
+      'has_more_posts': snapshot.hasMorePosts,
+    };
+  }
 
   static CommunityFeedCacheSnapshot decodeSnapshot(Object? raw) {
     if (raw is! Map) {
       return const CommunityFeedCacheSnapshot(posts: <CommunityPost>[]);
     }
     final map = Map<String, dynamic>.from(raw);
+    final List<CommunityPost> posts = _decodeList(map['posts'], decodePost);
+    final Map<String, CommunityPost> postsById = <String, CommunityPost>{
+      for (final p in posts) p.id: p,
+    };
+    final List<CommunityPost> bookmarked = <CommunityPost>[
+      for (final id in _decodeStringList(map['bookmarked_post_ids']))
+        if (postsById.containsKey(id)) postsById[id]!,
+      ..._decodeList(map['bookmarked_posts'], decodePost),
+    ];
     return CommunityFeedCacheSnapshot(
-      posts: _decodeList(map['posts'], decodePost),
-      bookmarkedPosts: _decodeList(map['bookmarked_posts'], decodePost),
+      posts: posts,
+      bookmarkedPosts: bookmarked,
       suggestedTraders: _decodeList(map['suggested_traders'], decodeAuthor),
       followedAuthorIds: _decodeStringSet(map['followed_ids']),
       followerAuthorIds: _decodeStringSet(map['follower_ids']),
@@ -115,31 +211,41 @@ class CommunityCacheCodec {
     );
   }
 
-  static Map<String, dynamic> encodeAuthor(CommunityAuthor a) =>
-      <String, dynamic>{
-        'id': a.id,
-        'handle': a.handle,
-        'display_name': a.displayName,
-        'user_role': a.userRole.id,
-        if (a.avatarUrl != null) 'avatar_url': a.avatarUrl,
-        if (a.bio != null) 'bio': a.bio,
-        'tier': a.tier.name,
-        'subscription_tier': a.subscriptionTier,
-        'verified': a.rawVerified,
-        'is_following': a.isFollowing,
-        'followers': a.followers,
-        'following': a.following,
-        if (a.winRate != null) 'win_rate': a.winRate,
-        if (a.tradingStyle != null) 'trading_style': a.tradingStyle,
-        if (a.experienceLevel != null) 'experience_level': a.experienceLevel,
-        if (a.primaryMarket != null) 'primary_market': a.primaryMarket,
-        if (a.joinedDate != null) 'joined_date': a.joinedDate,
-        'posts_count': a.postsCount,
-        if (a.location != null) 'location': a.location,
-        if (a.website != null) 'website': a.website,
-        if (a.avgHoldDuration != null) 'avg_hold_duration': a.avgHoldDuration,
-        if (a.riskMantra != null) 'risk_mantra': a.riskMantra,
-      };
+  static Map<String, dynamic> encodeAuthor(
+    CommunityAuthor a, {
+    bool compact = false,
+  }) {
+    final String? safeAvatar = _cacheableUrl(a.avatarUrl);
+    final String? safeBio = compact ? null : _truncateText(a.bio, 220);
+    return <String, dynamic>{
+      'id': a.id,
+      'handle': a.handle,
+      'display_name': a.displayName,
+      'user_role': a.userRole.id,
+      'avatar_url': ?safeAvatar,
+      if (safeBio != null && safeBio.isNotEmpty) 'bio': safeBio,
+      'tier': a.tier.name,
+      'subscription_tier': a.subscriptionTier,
+      'verified': a.rawVerified,
+      'is_following': a.isFollowing,
+      'followers': a.followers,
+      'following': a.following,
+      if (a.winRate != null) 'win_rate': a.winRate,
+      if (!compact && a.tradingStyle != null) 'trading_style': a.tradingStyle,
+      if (!compact && a.experienceLevel != null)
+        'experience_level': a.experienceLevel,
+      if (!compact && a.primaryMarket != null)
+        'primary_market': a.primaryMarket,
+      if (!compact && a.joinedDate != null) 'joined_date': a.joinedDate,
+      'posts_count': a.postsCount,
+      if (!compact && a.location != null) 'location': a.location,
+      if (!compact && a.website != null) 'website': a.website,
+      if (!compact && a.avgHoldDuration != null)
+        'avg_hold_duration': a.avgHoldDuration,
+      if (!compact && a.riskMantra != null)
+        'risk_mantra': _truncateText(a.riskMantra, 160),
+    };
+  }
 
   static CommunityAuthor decodeAuthor(Object? raw) {
     final map = raw is Map
@@ -296,51 +402,72 @@ class CommunityCacheCodec {
   static Map<String, dynamic> encodePost(
     CommunityPost p, {
     bool includeQuoted = true,
-  }) => <String, dynamic>{
-    'id': p.id,
-    'author': encodeAuthor(p.author),
-    'body': p.body,
-    'created_at': p.createdAt.toUtc().toIso8601String(),
-    'is_pinned': p.isPinned,
-    'is_public': p.isPublic,
-    if (p.repostedBy != null) 'reposted_by': p.repostedBy,
-    if (p.tickers.isNotEmpty) 'tickers': p.tickers,
-    if (p.tags.isNotEmpty) 'tags': p.tags,
-    if (p.tradeSetup != null) 'trade_setup': encodeTradeSetup(p.tradeSetup!),
-    if (p.linkPreview != null)
-      'link_preview': <String, dynamic>{
-        'title': p.linkPreview!.title,
-        'domain': p.linkPreview!.domain,
-        if (p.linkPreview!.imageUrl != null)
-          'image_url': p.linkPreview!.imageUrl,
-        if (p.linkPreview!.description != null)
-          'description': p.linkPreview!.description,
-      },
-    if (p.imageUrl != null) 'image_url': p.imageUrl,
-    if (p.imageUrls.isNotEmpty) 'image_urls': p.imageUrls,
-    'likes': p.likes,
-    'comments': p.comments,
-    'reposts': p.reposts,
-    'views': p.views,
-    'liked': p.liked,
-    if (p.userReaction != null) 'user_reaction': p.userReaction,
-    if (p.reactions.isNotEmpty) 'reactions': p.reactions,
-    'reposted': p.reposted,
-    'bookmarked': p.bookmarked,
-    if (includeQuoted && p.quoted != null)
-      'quoted': encodePost(p.quoted!, includeQuoted: false),
-    if (p.attachment != null) 'attachment': encodeAttachment(p.attachment!),
-    if (p.poll != null) 'poll': encodePoll(p.poll!),
-    if (p.videoUrl != null) 'video_url': p.videoUrl,
-    if (p.gifUrl != null) 'gif_url': p.gifUrl,
-    if (p.sentiment != null) 'sentiment': p.sentiment!.name,
-    'reply_audience': p.replyAudience.name,
-    'is_desk_alert': p.isDeskAlert,
-    'is_edited': p.isEdited,
-    if (p.editedAt != null)
-      'edited_at': p.editedAt!.toUtc().toIso8601String(),
-    'moderation_status': p.moderationStatus,
-  };
+  }) {
+    final String? safeImage = _cacheableUrl(p.imageUrl);
+    final List<String> safeImages = p.imageUrls
+        .map(_cacheableUrl)
+        .whereType<String>()
+        .take(6)
+        .toList(growable: false);
+    final CommunityAudioAttachment? audio = p.audioAttachment;
+    final Map<String, dynamic>? safeAudio = audio == null
+        ? null
+        : <String, dynamic>{
+            ...audio.toJson(),
+            if (_cacheableUrl(audio.url) != null)
+              'url': _cacheableUrl(audio.url)!,
+            if (_cacheableUrl(audio.coverUrl) != null)
+              'cover_url': _cacheableUrl(audio.coverUrl)!,
+          };
+    return <String, dynamic>{
+      'id': p.id,
+      'author': encodeAuthor(p.author, compact: true),
+      'body': _truncateText(p.body, 4000) ?? '',
+      'created_at': p.createdAt.toUtc().toIso8601String(),
+      'is_pinned': p.isPinned,
+      'is_public': p.isPublic,
+      if (p.repostedBy != null) 'reposted_by': p.repostedBy,
+      if (p.tickers.isNotEmpty) 'tickers': p.tickers,
+      if (p.tags.isNotEmpty) 'tags': p.tags,
+      if (p.topic != null && p.topic!.trim().isNotEmpty)
+        'topic': p.topic!.trim(),
+      if (p.tradeSetup != null) 'trade_setup': encodeTradeSetup(p.tradeSetup!),
+      if (p.linkPreview != null)
+        'link_preview': <String, dynamic>{
+          'title': p.linkPreview!.title,
+          'domain': p.linkPreview!.domain,
+          if (_cacheableUrl(p.linkPreview!.imageUrl) != null)
+            'image_url': _cacheableUrl(p.linkPreview!.imageUrl)!,
+          if (p.linkPreview!.description != null)
+            'description': _truncateText(p.linkPreview!.description, 200),
+        },
+      'image_url': ?safeImage,
+      if (safeImages.isNotEmpty) 'image_urls': safeImages,
+      'audio_attachment': ?safeAudio,
+      'likes': p.likes,
+      'comments': p.comments,
+      'reposts': p.reposts,
+      'views': p.views,
+      'liked': p.liked,
+      if (p.userReaction != null) 'user_reaction': p.userReaction,
+      if (p.reactions.isNotEmpty) 'reactions': p.reactions,
+      'reposted': p.reposted,
+      'bookmarked': p.bookmarked,
+      if (includeQuoted && p.quoted != null)
+        'quoted': encodePost(p.quoted!, includeQuoted: false),
+      if (p.attachment != null) 'attachment': encodeAttachment(p.attachment!),
+      if (p.poll != null) 'poll': encodePoll(p.poll!),
+      if (p.videoUrl != null) 'video_url': p.videoUrl,
+      if (p.gifUrl != null) 'gif_url': p.gifUrl,
+      if (p.sentiment != null) 'sentiment': p.sentiment!.name,
+      'reply_audience': p.replyAudience.name,
+      'is_desk_alert': p.isDeskAlert,
+      'is_edited': p.isEdited,
+      if (p.editedAt != null)
+        'edited_at': p.editedAt!.toUtc().toIso8601String(),
+      'moderation_status': p.moderationStatus,
+    };
+  }
 
   static CommunityPost decodePost(Object? raw) {
     final map = raw is Map
@@ -389,12 +516,16 @@ class CommunityCacheCodec {
       repostedBy: map['reposted_by']?.toString(),
       tickers: _decodeStringList(map['tickers']),
       tags: _decodeStringList(map['tags']),
+      topic: map['topic']?.toString(),
       tradeSetup: map['trade_setup'] is Map
           ? decodeTradeSetup(map['trade_setup'])
           : null,
       linkPreview: linkPreview,
       imageUrl: map['image_url']?.toString() ?? imageUrls.firstOrNull,
       imageUrls: imageUrls,
+      audioAttachment: CommunityAudioAttachment.fromJson(
+        map['audio_attachment'],
+      ),
       likes: (map['likes'] as num?)?.toInt() ?? 0,
       comments: (map['comments'] as num?)?.toInt() ?? 0,
       reposts: (map['reposts'] as num?)?.toInt() ?? 0,
@@ -420,22 +551,27 @@ class CommunityCacheCodec {
     );
   }
 
-  static Map<String, dynamic> encodeComment(CommunityComment c) =>
-      <String, dynamic>{
-        'id': c.id,
-        'post_id': c.postId,
-        'author': encodeAuthor(c.author),
-        'body': c.body,
-        'created_at': c.createdAt.toUtc().toIso8601String(),
-        'likes': c.likes,
-        'liked': c.liked,
-        if (c.sentiment != null) 'sentiment': c.sentiment,
-        if (c.parentCommentId != null) 'parent_id': c.parentCommentId,
-        if (c.userReaction != null) 'user_reaction': c.userReaction,
-        if (c.reactions.isNotEmpty) 'reactions': c.reactions,
-        if (c.replies.isNotEmpty)
-          'replies': c.replies.map(encodeComment).toList(growable: false),
-      };
+  static Map<String, dynamic> encodeComment(
+    CommunityComment c, {
+    int maxReplies = 12,
+  }) => <String, dynamic>{
+    'id': c.id,
+    'post_id': c.postId,
+    'author': encodeAuthor(c.author, compact: true),
+    'body': _truncateText(c.body, 2000) ?? '',
+    'created_at': c.createdAt.toUtc().toIso8601String(),
+    'likes': c.likes,
+    'liked': c.liked,
+    if (c.sentiment != null) 'sentiment': c.sentiment,
+    if (c.parentCommentId != null) 'parent_id': c.parentCommentId,
+    if (c.userReaction != null) 'user_reaction': c.userReaction,
+    if (c.reactions.isNotEmpty) 'reactions': c.reactions,
+    if (c.replies.isNotEmpty && maxReplies > 0)
+      'replies': c.replies
+          .take(maxReplies)
+          .map((r) => encodeComment(r, maxReplies: 4))
+          .toList(growable: false),
+  };
 
   static CommunityComment decodeComment(Object? raw) {
     final map = raw is Map

@@ -250,6 +250,240 @@ class CommunityLinkPreview {
 }
 
 // ---------------------------------------------------------------------------
+// Audio Attachment
+// ---------------------------------------------------------------------------
+
+/// Audio clip / track / trader voice note attached to a community post.
+@immutable
+class CommunityAudioAttachment {
+  const CommunityAudioAttachment({
+    required this.url,
+    required this.title,
+    this.artist,
+    this.coverUrl,
+    this.durationSeconds,
+    this.highlightText,
+    this.lyrics,
+  });
+
+  final String url;
+  final String title;
+  final String? artist;
+  final String? coverUrl;
+  final int? durationSeconds;
+
+  /// Optional highlighted line / takeaway shown in the expanded Threads-style card.
+  final String? highlightText;
+
+  /// Optional multi-line lyrics or voice transcript snippet.
+  final List<String>? lyrics;
+
+  bool get hasExpandedNote =>
+      (highlightText?.trim().isNotEmpty ?? false) ||
+      (lyrics != null && lyrics!.any((l) => l.trim().isNotEmpty));
+
+  String get formattedDuration {
+    final int? sec = durationSeconds;
+    if (sec == null || sec <= 0) return '';
+    final int mins = sec ~/ 60;
+    final int rem = sec % 60;
+    return '$mins:${rem.toString().padLeft(2, '0')}';
+  }
+
+  CommunityAudioAttachment copyWith({
+    String? url,
+    String? title,
+    String? artist,
+    String? coverUrl,
+    int? durationSeconds,
+    String? highlightText,
+    List<String>? lyrics,
+  }) => CommunityAudioAttachment(
+    url: url ?? this.url,
+    title: title ?? this.title,
+    artist: artist ?? this.artist,
+    coverUrl: coverUrl ?? this.coverUrl,
+    durationSeconds: durationSeconds ?? this.durationSeconds,
+    highlightText: highlightText ?? this.highlightText,
+    lyrics: lyrics ?? this.lyrics,
+  );
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'url': url,
+    'title': title,
+    if (artist != null && artist!.trim().isNotEmpty) 'artist': artist!.trim(),
+    if (coverUrl != null && coverUrl!.trim().isNotEmpty)
+      'cover_url': coverUrl!.trim(),
+    if (durationSeconds != null && durationSeconds! > 0)
+      'duration_seconds': durationSeconds,
+    if (highlightText != null && highlightText!.trim().isNotEmpty)
+      'highlight_text': highlightText!.trim(),
+    if (lyrics != null && lyrics!.isNotEmpty) 'lyrics': lyrics,
+  };
+
+  static CommunityAudioAttachment? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final map = Map<String, dynamic>.from(raw);
+    final url = map['url']?.toString().trim() ?? '';
+    final title = map['title']?.toString().trim() ?? '';
+    if (url.isEmpty && title.isEmpty) return null;
+    final rawLyrics = map['lyrics'];
+    final List<String>? lyrics = rawLyrics is List
+        ? rawLyrics
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList(growable: false)
+        : null;
+    return CommunityAudioAttachment(
+      url: url,
+      title: title.isEmpty ? 'Audio clip' : title,
+      artist: map['artist']?.toString().trim(),
+      coverUrl: map['cover_url']?.toString().trim(),
+      durationSeconds: (map['duration_seconds'] as num?)?.toInt(),
+      highlightText: map['highlight_text']?.toString().trim(),
+      lyrics: (lyrics != null && lyrics.isNotEmpty) ? lyrics : null,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Community Topic / Sub-Community
+// ---------------------------------------------------------------------------
+
+/// A topical hub that posts can belong to (displayed as `author > icon Topic`).
+@immutable
+class CommunityTopic {
+  const CommunityTopic({
+    required this.slug,
+    required this.name,
+    this.emoji = '📈',
+    this.description = '',
+    this.membersCount = 0,
+    this.postsCount = 0,
+    this.isJoined = false,
+  });
+
+  final String slug;
+  final String name;
+  final String emoji;
+  final String description;
+  final int membersCount;
+  final int postsCount;
+  final bool isJoined;
+
+  CommunityTopic copyWith({
+    String? name,
+    String? emoji,
+    String? description,
+    int? membersCount,
+    int? postsCount,
+    bool? isJoined,
+  }) => CommunityTopic(
+    slug: slug,
+    name: name ?? this.name,
+    emoji: emoji ?? this.emoji,
+    description: description ?? this.description,
+    membersCount: membersCount ?? this.membersCount,
+    postsCount: postsCount ?? this.postsCount,
+    isJoined: isJoined ?? this.isJoined,
+  );
+
+  static String normalizeSlug(String raw) {
+    final cleaned = raw
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'^[#$]+'), '')
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    return cleaned.isEmpty ? 'general' : cleaned;
+  }
+
+  static const List<CommunityTopic> curatedDefaults = <CommunityTopic>[
+    CommunityTopic(
+      slug: 'price-action',
+      name: 'Price Action',
+      emoji: '📈',
+      description: 'Breakouts, market structure, liquidity sweeps, and chart setups.',
+    ),
+    CommunityTopic(
+      slug: 'options-fno',
+      name: 'Options & F&O',
+      emoji: '⚡',
+      description: 'Index options, Greeks, hedging, spreads, and expiry flows.',
+    ),
+    CommunityTopic(
+      slug: 'crypto-desk',
+      name: 'Crypto Desk',
+      emoji: '🪙',
+      description: 'BTC, ETH, on-chain flows, perpetuals, and digital asset setups.',
+    ),
+    CommunityTopic(
+      slug: 'macro-fx',
+      name: 'Macro & FX',
+      emoji: '🌍',
+      description: 'Central banks, yields, commodities, currencies, and global indices.',
+    ),
+    CommunityTopic(
+      slug: 'earnings-fundamentals',
+      name: 'Earnings & Research',
+      emoji: '📊',
+      description: 'Quarterly results, valuation models, sector rotation, and deep dives.',
+    ),
+    CommunityTopic(
+      slug: 'quant-algo',
+      name: 'Quant & Algo',
+      emoji: '🤖',
+      description: 'Systematic strategies, backtests, expectancy, and automation.',
+    ),
+    CommunityTopic(
+      slug: 'trading-psychology',
+      name: 'Trading Psychology',
+      emoji: '🧠',
+      description: 'Discipline, drawdown recovery, journaling habits, and risk mindset.',
+    ),
+    CommunityTopic(
+      slug: 'ai-threads',
+      name: 'AI & Market Tech',
+      emoji: '✨',
+      description: 'AI workflows, Copilot prompts, research tooling, and market data.',
+    ),
+    CommunityTopic(
+      slug: 'market-news',
+      name: 'Market News',
+      emoji: '📰',
+      description: 'Breaking headlines, catalyst summaries, and live session commentary.',
+    ),
+  ];
+
+  static CommunityTopic resolve(
+    String raw, {
+    Iterable<CommunityTopic>? available,
+  }) {
+    final trimmed = raw.trim();
+    final slug = normalizeSlug(trimmed);
+    if (available != null) {
+      for (final t in available) {
+        if (t.slug == slug || t.name.toLowerCase() == trimmed.toLowerCase()) {
+          return t;
+        }
+      }
+    }
+    for (final t in curatedDefaults) {
+      if (t.slug == slug || t.name.toLowerCase() == trimmed.toLowerCase()) {
+        return t;
+      }
+    }
+    final cleanName = trimmed.replaceAll(RegExp(r'^[#$]+'), '').trim();
+    return CommunityTopic(
+      slug: slug,
+      name: cleanName.isEmpty ? 'General' : cleanName,
+      emoji: '💬',
+      description: 'Community discussions and trade ideas around $cleanName.',
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Enums & Sentiment
 // ---------------------------------------------------------------------------
 
@@ -506,10 +740,12 @@ class CommunityPost {
     this.repostedBy,
     this.tickers = const <String>[],
     this.tags = const <String>[],
+    this.topic,
     this.tradeSetup,
     this.linkPreview,
     this.imageUrl,
     this.imageUrls = const <String>[],
+    this.audioAttachment,
     this.likes = 0,
     this.comments = 0,
     this.reposts = 0,
@@ -545,10 +781,16 @@ class CommunityPost {
 
   final List<String> tickers;
   final List<String> tags;
+
+  /// Optional topical community hub this post belongs to (e.g. `Price Action`).
+  final String? topic;
   final CommunityTradeSetup? tradeSetup;
   final CommunityLinkPreview? linkPreview;
   final String? imageUrl;
   final List<String> imageUrls;
+
+  /// Optional attached audio clip / music track / trader voice note.
+  final CommunityAudioAttachment? audioAttachment;
   final int likes;
   final int comments;
   final int reposts;
@@ -651,12 +893,16 @@ class CommunityPost {
     List<String>? imageUrls,
     List<String>? tickers,
     List<String>? tags,
+    String? topic,
+    bool clearTopic = false,
     CommunityTradeSetup? tradeSetup,
     bool clearTradeSetup = false,
     CommunityPost? quoted,
     bool clearQuoted = false,
     String? videoUrl,
     bool clearVideoUrl = false,
+    CommunityAudioAttachment? audioAttachment,
+    bool clearAudioAttachment = false,
     String? moderationStatus,
   }) => CommunityPost(
     id: id,
@@ -669,12 +915,16 @@ class CommunityPost {
     tickers: tickers ?? this.tickers,
 
     tags: tags ?? this.tags,
+    topic: clearTopic ? null : (topic ?? this.topic),
     tradeSetup: clearTradeSetup ? null : (tradeSetup ?? this.tradeSetup),
     linkPreview: linkPreview,
     imageUrl: imageUrls == null
         ? imageUrl
         : (imageUrls.isEmpty ? null : imageUrls.first),
     imageUrls: imageUrls ?? this.imageUrls,
+    audioAttachment: clearAudioAttachment
+        ? null
+        : (audioAttachment ?? this.audioAttachment),
     likes: likes ?? this.likes,
     comments: comments ?? this.comments,
     reposts: reposts ?? this.reposts,

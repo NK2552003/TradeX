@@ -1,0 +1,567 @@
+import 'dart:convert';
+
+import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/cache/stale_cache_store.dart';
+import 'package:alphajournal/features/auth/models/auth_user_role.dart';
+import 'package:alphajournal/features/community/data/community_cache_codec.dart';
+import 'package:alphajournal/features/community/data/community_repository.dart';
+import 'package:alphajournal/features/community/models/community_models.dart';
+import 'package:alphajournal/features/community/presentation/views/community_follow_view.dart';
+import 'package:alphajournal/features/community/presentation/views/community_hashtag_page.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_audio_attachment_card.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_composer_card.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_feed_list.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_sidebar_widgets.dart';
+import 'package:alphajournal/features/settings/presentation/pages/shared/trader_profile_preview_page.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+CommunityAuthor _author(
+  String id,
+  String name,
+  String handle, {
+  String? bio,
+  String? avatarUrl,
+  int followers = 1240,
+  int following = 48,
+  bool isFollowing = false,
+  bool verified = true,
+}) => CommunityAuthor(
+  id: id,
+  handle: handle,
+  displayName: name,
+  userRole: UserRole.customer,
+  bio: bio,
+  avatarUrl: avatarUrl,
+  followers: followers,
+  following: following,
+  isFollowing: isFollowing,
+  verified: verified,
+  subscriptionTier: verified ? 'pro' : 'free',
+);
+
+Widget _wrap(
+  Widget child, {
+  double width = 1280,
+  double height = 900,
+  double textScale = 1.0,
+}) {
+  return MaterialApp(
+    theme: ThemeData.dark(useMaterial3: true),
+    home: MediaQuery(
+      data: MediaQueryData(
+        size: Size(width, height),
+        textScaler: TextScaler.linear(textScale),
+      ),
+      child: UiThemeScope(
+        theme: UiTheme.dark(),
+        child: Scaffold(body: child),
+      ),
+    ),
+  );
+}
+
+void main() {
+  setUp(() async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    await StaleCacheStore.clearAll();
+  });
+
+  group('StaleCacheStore bounded payload protection', () {
+    test(
+      'CommunityCacheCodec strips oversized inline data URIs and fits within StaleCacheStore cap',
+      () async {
+        final hugeDataUri = 'data:image/png;base64,${'A' * 120000}';
+        final author = _author(
+          '11111111-1111-4111-8111-111111111111',
+          'Nitish',
+          'nitish_trades',
+          avatarUrl: hugeDataUri,
+          bio: 'B' * 800,
+        );
+        final posts = List<CommunityPost>.generate(
+          25,
+          (i) => CommunityPost(
+            id: 'post-$i',
+            author: author,
+            body: 'Setup #$i with full macro breakdown ${'X' * 1200}',
+            createdAt: DateTime.utc(2026, 12, 2, 10, i),
+            topic: 'Price Action',
+            imageUrls: <String>[
+              hugeDataUri,
+              'https://cdn.alphajournal.in/img_$i.webp',
+            ],
+            audioAttachment: const CommunityAudioAttachment(
+              url: 'https://cdn.alphajournal.in/brief.mp3',
+              title: 'Opening Bell Brief',
+              artist: 'AlphaJournal Desk',
+              durationSeconds: 95,
+              highlightText: 'Wait for VWAP reclaim above 24,500.',
+              lyrics: <String>['Volume confirms on 5m close.'],
+            ),
+            likes: 14,
+            comments: 4,
+          ),
+        );
+
+        final snapshot = CommunityFeedCacheSnapshot(
+          posts: posts,
+          bookmarkedPosts: posts.take(10).toList(),
+          suggestedTraders: <CommunityAuthor>[author],
+          followedAuthorIds: const <String>{},
+          followerAuthorIds: const <String>{},
+          outgoingBlockedUserIds: const <String>{},
+          incomingBlockedUserIds: const <String>{},
+          notifications: const <CommunityNotificationItem>[],
+          news: const <CommunityNewsItem>[],
+          trending: const <CommunityTrendItem>[],
+          hasMorePosts: true,
+        );
+
+        final bounded = CommunityCacheCodec.encodeSnapshotBounded(
+          snapshot,
+          maxBytes: 120 * 1024,
+        );
+
+        final rawBytes = utf8.encode(jsonEncode(bounded)).length;
+        expect(rawBytes, lessThanOrEqualTo(120 * 1024));
+
+        final wrote = await StaleCacheStore.write(
+          'community_feed',
+          actor: 'user-1',
+          data: bounded,
+          version: CommunityCacheCodec.schemaVersion,
+          maxBytes: 128 * 1024,
+        );
+        expect(wrote, isTrue);
+
+        final entry = await StaleCacheStore.read<CommunityFeedCacheSnapshot?>(
+          'community_feed',
+          actor: 'user-1',
+          expectedVersion: CommunityCacheCodec.schemaVersion,
+          decode: CommunityCacheCodec.decodeSnapshot,
+        );
+        expect(entry, isNotNull);
+        final decoded = entry!.data;
+        expect(decoded, isNotNull);
+        expect(decoded!.posts, isNotEmpty);
+        expect(decoded.posts.first.topic, 'Price Action');
+        expect(decoded.posts.first.audioAttachment?.title, 'Opening Bell Brief');
+        // Oversized data: URI was stripped while HTTPS CDN URL survived!
+        expect(
+          decoded.posts.first.imageUrls,
+          contains('https://cdn.alphajournal.in/img_0.webp'),
+        );
+        expect(
+          decoded.posts.first.imageUrls.any((u) => u.startsWith('data:')),
+          isFalse,
+        );
+      },
+    );
+
+    test(
+      'encodeCommentsBounded shrinks oversized thread payloads to fit cache cap',
+      () async {
+        final hugeDataUri = 'data:image/jpeg;base64,${'Z' * 160000}';
+        final author = _author(
+          '22222222-2222-4222-8222-222222222222',
+          'Priya',
+          'priya_opt',
+          avatarUrl: hugeDataUri,
+        );
+        final comments = List<CommunityComment>.generate(
+          60,
+          (i) => CommunityComment(
+            id: 'c-$i',
+            postId: 'test-post',
+            author: author,
+            body: 'Comment $i ${'detail ' * 120}',
+            createdAt: DateTime.utc(2026, 12, 2, 11, i % 60),
+          ),
+        );
+
+        final bounded = CommunityCacheCodec.encodeCommentsBounded(
+          comments,
+          maxBytes: 24 * 1024,
+        );
+        expect(
+          utf8.encode(jsonEncode(bounded)).length,
+          lessThanOrEqualTo(24 * 1024),
+        );
+        final wrote = await StaleCacheStore.write(
+          'community_comments:test-post',
+          actor: 'user-1',
+          data: bounded,
+          version: CommunityCacheCodec.schemaVersion,
+          maxBytes: 28 * 1024,
+        );
+        expect(wrote, isTrue);
+
+        final entry = await StaleCacheStore.read<List<CommunityComment>>(
+          'community_comments:test-post',
+          actor: 'user-1',
+          expectedVersion: CommunityCacheCodec.schemaVersion,
+          decode: (raw) => raw is List
+              ? raw.map(CommunityCacheCodec.decodeComment).toList()
+              : const <CommunityComment>[],
+        );
+        expect(entry, isNotNull);
+        expect(entry!.data, isNotEmpty);
+      },
+    );
+  });
+
+  group('Audio attachments, horizontal image carousel, and outlined feed frame', () {
+    testWidgets(
+      'renders audio pill, horizontal carousel for 3 images, topic header, outlined frame, and replies-only footer',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 900));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final author = _author(
+          '11111111-1111-4111-8111-111111111111',
+          'Aarav Mehta',
+          'aarav_trades',
+        );
+        final post = CommunityPost(
+          id: 'post-threads-1',
+          author: author,
+          body: 'Breaking out above weekly resistance on volume.',
+          createdAt: DateTime.now().subtract(const Duration(hours: 2)),
+          topic: 'Price Action',
+          imageUrls: const <String>[
+            'https://example.com/chart1.png',
+            'https://example.com/chart2.png',
+            'https://example.com/chart3.png',
+          ],
+          audioAttachment: const CommunityAudioAttachment(
+            url: 'https://example.com/audio.mp3',
+            title: 'Opening Bell Notes',
+            artist: 'Aarav Desk',
+            durationSeconds: 74,
+            highlightText: 'Wait for clean 15m retest before sizing in.',
+            lyrics: <String>['Risk 0.5R below session VWAP.'],
+          ),
+          likes: 42,
+          comments: 7,
+        );
+        final repo = CommunityRepository(autoFetch: false);
+        addTearDown(repo.dispose);
+        repo.seedFeedForTesting(posts: <CommunityPost>[post]);
+
+        String? tappedTag;
+        await tester.pumpWidget(
+          _wrap(
+            CommunityFeedList(
+              posts: <CommunityPost>[post],
+              repository: repo,
+              currentUser: author,
+              onTagTap: (tag) => tappedTag = tag,
+            ),
+          ),
+        );
+        await tester.pump();
+
+        // Outlined inner feed frame present
+        expect(
+          find.byKey(const ValueKey<String>('community-feed-inner-frame')),
+          findsOneWidget,
+        );
+
+        // Topic breadcrumb rendered & tappable
+        expect(find.textContaining('Price Action'), findsOneWidget);
+        await tester.tap(find.textContaining('Price Action'));
+        await tester.pump();
+        expect(tappedTag, 'topic:Price Action');
+
+        // Compact audio pill rendered
+        expect(find.byType(CommunityAudioAttachmentCard), findsOneWidget);
+        expect(find.textContaining('Opening Bell Notes'), findsOneWidget);
+
+        // Horizontal image carousel rendered for 3 images
+        final carouselFinder = find.byKey(
+          const ValueKey<String>('community-image-carousel'),
+        );
+        expect(carouselFinder, findsOneWidget);
+        final listView = tester.widget<ListView>(carouselFinder);
+        expect(listView.scrollDirection, Axis.horizontal);
+        expect(find.text('1/3'), findsOneWidget);
+
+        // Reply footer shows replies count ONLY (no duplicate likes!)
+        expect(find.text('7 replies'), findsOneWidget);
+        expect(find.textContaining('7 replies ·'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'expanded audio preview card renders highlighted quote and lyrics lines',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          _wrap(
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: CommunityAudioAttachmentCard(
+                compact: false,
+                audio: CommunityAudioAttachment(
+                  url: 'https://example.com/fear.mp3',
+                  title: 'Market Psychology Brief',
+                  artist: 'AlphaJournal Desk',
+                  highlightText: 'Discipline outperforms prediction every cycle.',
+                  lyrics: <String>[
+                    'Protect downside first.',
+                    'Let winners compound.',
+                  ],
+                ),
+              ),
+            ),
+            width: 500,
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('Market Psychology Brief'), findsOneWidget);
+        expect(find.text('AlphaJournal Desk'), findsOneWidget);
+        expect(
+          find.text('Discipline outperforms prediction every cycle.'),
+          findsOneWidget,
+        );
+        expect(find.text('Protect downside first.'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'composer exposes Community or topic selector pill and Attach audio button',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(900, 900));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final author = _author(
+          '11111111-1111-4111-8111-111111111111',
+          'Nitish',
+          'nitish.2432',
+        );
+        final repo = CommunityRepository(autoFetch: false);
+        addTearDown(repo.dispose);
+
+        await tester.pumpWidget(
+          _wrap(
+            SingleChildScrollView(
+              child: CommunityComposerCard(author: author, repository: repo),
+            ),
+            width: 900,
+            height: 900,
+          ),
+        );
+        await tester.pump();
+
+        expect(find.text('Community or topic'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey<String>('composer-attach-audio-btn')),
+          findsOneWidget,
+        );
+
+        // Open topic picker dialog and select a curated topic
+        await tester.tap(
+          find.byKey(const ValueKey<String>('composer-topic-picker-pill')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Choose community or topic'), findsOneWidget);
+        expect(find.text('Price Action'), findsOneWidget);
+
+        await tester.tap(find.text('Price Action'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Price Action'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Topic Hub, Follow Suggestions, and Profile Checklist', () {
+    testWidgets(
+      'CommunityHashtagPage renders Topic Hub with Join toggle and Post about trigger',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(900, 860));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final author = _author(
+          '11111111-1111-4111-8111-111111111111',
+          'Aarav',
+          'aarav_trades',
+        );
+        final post = CommunityPost(
+          id: 'p-topic-1',
+          author: author,
+          body: 'Clean breakout setup on NIFTY.',
+          createdAt: DateTime.now(),
+          topic: 'Price Action',
+        );
+        final repo = CommunityRepository(autoFetch: false);
+        addTearDown(repo.dispose);
+        repo.seedFeedForTesting(posts: <CommunityPost>[post]);
+
+        await tester.pumpWidget(
+          _wrap(
+            CommunityHashtagPage(
+              tag: 'topic:Price Action',
+              repository: repo,
+              currentUser: author,
+            ),
+            width: 900,
+            height: 860,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Price Action'), findsOneWidget);
+        expect(find.text('Top'), findsOneWidget);
+        expect(find.text('Recent'), findsOneWidget);
+        expect(find.text('Traders'), findsOneWidget);
+        expect(find.text('Post about Price Action...'), findsOneWidget);
+        expect(find.text('Join'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const ValueKey<String>('topic-hub-join-btn')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Joined'), findsOneWidget);
+        expect(repo.isTopicJoined('price-action'), isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Follow Suggestions cards render Threads-style rows in both FollowView and right sidebar',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 860));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final t1 = _author(
+          't1-id',
+          'Marques Brownlee',
+          'mkbhd',
+          bio: 'Macro & tech momentum analysis.',
+          followers: 1700000,
+        );
+        final repo = CommunityRepository(autoFetch: false);
+        addTearDown(repo.dispose);
+        repo.seedFeedForTesting(
+          posts: <CommunityPost>[
+            CommunityPost(
+              id: 'p-1',
+              author: t1,
+              body: 'Hello market',
+              createdAt: DateTime.now(),
+            ),
+          ],
+          suggestedTraders: <CommunityAuthor>[t1],
+        );
+
+        await tester.pumpWidget(
+          _wrap(
+            Row(
+              children: <Widget>[
+                Expanded(child: CommunityFollowView(repository: repo)),
+                SizedBox(
+                  width: 340,
+                  child: SingleChildScrollView(
+                    child: CommunityWhoToFollowCard(
+                      traders: <CommunityAuthor>[t1],
+                      onFollow: (_) {},
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            width: 1280,
+            height: 860,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Follow suggestions'), findsAtLeastNWidgets(2));
+        expect(find.text('mkbhd'), findsAtLeastNWidgets(2));
+        expect(find.text('Marques Brownlee'), findsAtLeastNWidgets(2));
+        expect(
+          find.text('Macro & tech momentum analysis.'),
+          findsAtLeastNWidgets(2),
+        );
+        expect(find.text('1.7M followers'), findsAtLeastNWidgets(2));
+        expect(find.text('Follow'), findsAtLeastNWidgets(2));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'TraderProfilePreviewPage renders Finish your profile checklist with remaining count and Done states',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(1024, 900));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final me = _author(
+          'me-1',
+          'Nitish Kumar',
+          'nitish.2432',
+          avatarUrl: 'https://example.com/avatar.png',
+          bio: '',
+          following: 2,
+        );
+        final repo = CommunityRepository(autoFetch: false);
+        addTearDown(repo.dispose);
+        repo.seedFeedForTesting(
+          posts: <CommunityPost>[
+            CommunityPost(
+              id: 'my-post-1',
+              author: me,
+              body: 'First thread!',
+              createdAt: DateTime.now(),
+            ),
+          ],
+        );
+
+        bool exploreTapped = false;
+        await tester.pumpWidget(
+          _wrap(
+            TraderProfilePreviewPage(
+              displayName: me.displayName,
+              handle: me.handle,
+              userRole: UserRole.customer,
+              avatarUrl: me.avatarUrl,
+              bio: '',
+              author: me,
+              repository: repo,
+              isCurrentUser: true,
+              onExploreNetwork: () => exploreTapped = true,
+            ),
+            width: 1024,
+            height: 900,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey<String>('finish-your-profile-section')),
+          findsOneWidget,
+        );
+        expect(find.text('Finish your profile'), findsOneWidget);
+        // Avatar + 1 post done; follow 5 + bio remaining => "2 left"
+        expect(find.text('2 left'), findsOneWidget);
+        expect(find.text('Follow 5 profiles'), findsOneWidget);
+        expect(find.text('See profiles'), findsOneWidget);
+        expect(find.text('Create thread'), findsOneWidget);
+        expect(find.text('Add profile photo'), findsOneWidget);
+        expect(find.text('Done'), findsNWidgets(2));
+
+        await tester.tap(find.text('See profiles'));
+        await tester.pump();
+        expect(exploreTapped, isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+}

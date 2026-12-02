@@ -214,7 +214,13 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
           (t.tradingStyle?.toLowerCase().contains(q) ?? false);
     }).toList();
 
-    return _buildTraderList(traders, isMobile, theme, topPadding: topPadding);
+    return _buildTraderList(
+      traders,
+      isMobile,
+      theme,
+      topPadding: topPadding,
+      sectionTitle: 'Follow suggestions',
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -256,7 +262,12 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
       );
     }
 
-    return _buildTraderList(traders, isMobile, theme, topPadding: topPadding);
+    return _buildTraderList(
+      traders,
+      isMobile,
+      theme,
+      topPadding: topPadding,
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -286,7 +297,12 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
             : 'People who follow your profile will appear here.',
       );
     }
-    return _buildTraderList(traders, isMobile, theme, topPadding: topPadding);
+    return _buildTraderList(
+      traders,
+      isMobile,
+      theme,
+      topPadding: topPadding,
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -426,6 +442,7 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
     bool isMobile,
     UiTheme theme, {
     double topPadding = 0,
+    String? sectionTitle,
   }) {
     final double effectiveTop = topPadding;
     if (traders.isEmpty) {
@@ -446,109 +463,91 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
       );
     }
 
-    Widget content;
-    if (isMobile) {
-      content = ListView.separated(
-        padding: EdgeInsets.fromLTRB(
-          context.sp(theme.spacing.sm),
-          effectiveTop + context.sp(theme.spacing.xs),
-          context.sp(theme.spacing.sm),
-          context.sp(theme.spacing.md),
-        ),
-        itemCount: traders.length,
-        separatorBuilder: (_, _) => Padding(
-          padding: EdgeInsets.symmetric(vertical: context.sp(theme.spacing.xs)),
-          child: UiDivider(),
-        ),
-        itemBuilder: (BuildContext context, int index) {
-          final trader = traders[index];
-          return CommunityTraderRow(
-            trader: trader,
-            onTap: () => widget.onAuthorTap?.call(trader),
-            onFollow: () => widget.repository.toggleFollow(trader.id),
-          );
-        },
-      );
-    } else {
-      content = LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          final int crossAxisCount = constraints.maxWidth > 600 ? 2 : 1;
+    final colors = theme.colors;
+    final double frameRadius = context.sz(20);
+    final BorderSide side = BorderSide(
+      color: colors.border.withValues(alpha: 0.72),
+      width: theme.borders.hairline,
+    );
+    final double hPad = context.sp(
+      isMobile ? theme.spacing.xs : theme.spacing.md,
+    );
 
-          if (crossAxisCount == 1) {
-            return ListView.separated(
-              padding: EdgeInsets.fromLTRB(
-                context.sp(theme.spacing.md),
-                effectiveTop + context.sp(theme.spacing.xs),
-                context.sp(theme.spacing.md),
-                context.sp(theme.spacing.md),
-              ),
-              itemCount: traders.length,
-              separatorBuilder: (_, _) =>
-                  SizedBox(height: context.sp(theme.spacing.sm)),
-              itemBuilder: (BuildContext context, int index) {
-                final trader = traders[index];
-                return CommunityTraderCard(
-                  trader: trader,
-                  onTap: () => widget.onAuthorTap?.call(trader),
-                  onFollow: () => widget.repository.toggleFollow(trader.id),
-                );
-              },
-            );
-          }
-
-          return ListView.builder(
+    final Widget content = ListView.builder(
+      padding: EdgeInsets.fromLTRB(
+        hPad,
+        effectiveTop + context.sp(theme.spacing.xs),
+        hPad,
+        context.sp(theme.spacing.lg),
+      ),
+      itemCount: traders.length + (sectionTitle != null ? 1 : 0),
+      itemBuilder: (BuildContext ctx, int rawIndex) {
+        if (sectionTitle != null && rawIndex == 0) {
+          return Padding(
             padding: EdgeInsets.fromLTRB(
-              context.sp(theme.spacing.md),
-              effectiveTop + context.sp(theme.spacing.xs),
-              context.sp(theme.spacing.md),
-              context.sp(theme.spacing.md),
+              ctx.sp(theme.spacing.xs),
+              ctx.sp(theme.spacing.xs),
+              ctx.sp(theme.spacing.xs),
+              ctx.sp(theme.spacing.sm),
             ),
-            itemCount: (traders.length + 1) ~/ 2,
-            itemBuilder: (BuildContext context, int rowIndex) {
-              final first = traders[rowIndex * 2];
-              final secondIndex = rowIndex * 2 + 1;
-              return Padding(
-                padding: EdgeInsets.only(bottom: context.sp(theme.spacing.sm)),
-                child: IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: CommunityTraderCard(
-                          trader: first,
-                          onTap: () => widget.onAuthorTap?.call(first),
-                          onFollow: () =>
-                              widget.repository.toggleFollow(first.id),
-                        ),
-                      ),
-                      SizedBox(width: context.sp(theme.spacing.sm)),
-                      Expanded(
-                        child: secondIndex < traders.length
-                            ? CommunityTraderCard(
-                                trader: traders[secondIndex],
-                                onTap: () => widget.onAuthorTap?.call(
-                                  traders[secondIndex],
-                                ),
-                                onFollow: () => widget.repository.toggleFollow(
-                                  traders[secondIndex].id,
-                                ),
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
+            child: Text(
+              sectionTitle,
+              style: ctx.uiText.bodyStrong.copyWith(
+                color: colors.foregroundMuted,
+                fontWeight: FontWeight.w600,
+                fontSize: ctx.fs(14),
+              ),
+            ),
           );
-        },
-      );
-    }
+        }
+        final int index = sectionTitle != null ? rawIndex - 1 : rawIndex;
+        final trader = traders[index];
+        final bool isFirst = index == 0;
+        final bool isLast = index == traders.length - 1;
+        final bool isSelf =
+            trader.id.isNotEmpty &&
+            trader.id == widget.repository.currentAuthor.id;
+        final BorderRadius itemRadius = BorderRadius.vertical(
+          top: isFirst ? Radius.circular(frameRadius) : Radius.zero,
+          bottom: isLast ? Radius.circular(frameRadius) : Radius.zero,
+        );
+
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.surface,
+            borderRadius: itemRadius,
+            border: Border(
+              left: side,
+              right: side,
+              top: isFirst ? side : BorderSide.none,
+              bottom: isLast ? side : BorderSide.none,
+            ),
+          ),
+          child: ClipRRect(
+            borderRadius: itemRadius,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (!isFirst) const UiDivider(spacing: 0),
+                CommunityTraderCard(
+                  trader: trader,
+                  borderless: true,
+                  onTap: () => widget.onAuthorTap?.call(trader),
+                  onFollow: isSelf
+                      ? null
+                      : () => widget.repository.toggleFollow(trader.id),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
 
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: context.sz(700)),
+        constraints: BoxConstraints(maxWidth: context.sz(680)),
         child: content,
       ),
     );

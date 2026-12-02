@@ -222,7 +222,8 @@ void main() {
           );
           await tester.pumpAndSettle();
 
-          expect(find.text('3 replies · 12 likes'), findsOneWidget);
+          expect(find.text('3 replies'), findsOneWidget);
+          expect(find.textContaining('3 replies · '), findsNothing);
           expect(
             find.text('Start a post, share a setup, or ask the community...'),
             findsOneWidget,

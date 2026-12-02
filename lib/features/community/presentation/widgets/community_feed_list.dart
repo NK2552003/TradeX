@@ -21,6 +21,7 @@ class CommunityFeedList extends StatelessWidget {
     this.currentUser,
     this.isLoading = false,
     this.showAdvertisements = false,
+    this.framed = true,
     this.onPostTap,
     this.onLike,
     this.onRepost,
@@ -41,6 +42,10 @@ class CommunityFeedList extends StatelessWidget {
   final CommunityAuthor? currentUser;
   final bool isLoading;
   final bool showAdvertisements;
+
+  /// Wraps the feed column inside a sleek Threads-style rounded outlined inner
+  /// frame while preserving full lazy virtualization.
+  final bool framed;
   final ValueChanged<CommunityPost>? onPostTap;
   final ValueChanged<String>? onLike;
   final ValueChanged<String>? onRepost;
@@ -240,9 +245,24 @@ class CommunityFeedList extends StatelessWidget {
             previewContentReady: true,
           );
         }
-        return Column(
+        final bool isFirst = index == 0;
+        final bool isLast = index == posts.length - 1;
+        final UiTheme itemTheme = ctx.ui;
+        final Color frameBorderColor = itemTheme.colors.border.withValues(
+          alpha: 0.72,
+        );
+        final double frameRadius = ctx.sz(20);
+        final double horizontalInset = framed
+            ? ctx.sp(
+                ctx.uiRes.isMobile
+                    ? itemTheme.spacing.xs
+                    : itemTheme.spacing.sm,
+              )
+            : 0.0;
+
+        Widget postEntry = Column(
           children: [
-            if (index > 0) const UiDivider(spacing: 0),
+            if (!isFirst) const UiDivider(spacing: 0),
             CommunityPostCard(
               key: ValueKey<String>(post.id),
               post: post,
@@ -259,7 +279,50 @@ class CommunityFeedList extends StatelessWidget {
               onQuote: onQuote,
             ),
             if (adSlot != null) ...[const UiDivider(spacing: 0), adSlot],
-            if (index == posts.length - 1 && footer != null) footer,
+          ],
+        );
+
+        if (framed) {
+          final BorderRadius itemRadius = BorderRadius.vertical(
+            top: isFirst ? Radius.circular(frameRadius) : Radius.zero,
+            bottom: isLast ? Radius.circular(frameRadius) : Radius.zero,
+          );
+          final BorderSide side = BorderSide(
+            color: frameBorderColor,
+            width: itemTheme.borders.hairline,
+          );
+          postEntry = Padding(
+            padding: EdgeInsets.only(
+              left: horizontalInset,
+              right: horizontalInset,
+              top: isFirst ? ctx.sp(itemTheme.spacing.xs) : 0,
+            ),
+            child: DecoratedBox(
+              key: isFirst
+                  ? const ValueKey<String>('community-feed-inner-frame')
+                  : null,
+              decoration: BoxDecoration(
+                color: itemTheme.colors.surface,
+                borderRadius: itemRadius,
+                border: Border(
+                  left: side,
+                  right: side,
+                  top: isFirst ? side : BorderSide.none,
+                  bottom: isLast ? side : BorderSide.none,
+                ),
+              ),
+              child: ClipRRect(
+                borderRadius: itemRadius,
+                child: postEntry,
+              ),
+            ),
+          );
+        }
+
+        return Column(
+          children: <Widget>[
+            postEntry,
+            if (isLast && footer != null) footer,
           ],
         );
       },

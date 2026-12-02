@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:crypto/crypto.dart';
 import 'package:alphajournal/core/utils/attachment_compression_service.dart';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart' hide CommunityPostCard;
 // ignore: unnecessary_import
@@ -18,6 +19,7 @@ import '../../data/community_writing_assistant.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_attachment_picker.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_attachment_tile.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_audio_attachment_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_composer_pickers.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_mention_autocomplete.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_post_card.dart';
@@ -65,6 +67,7 @@ class CommunityComposerCard extends StatefulWidget {
     this.onPostCreated,
     this.quotedPost,
     this.postToEdit,
+    this.initialTopic,
     this.onClose,
     this.compact = false,
     this.isDrawerTile = false,
@@ -81,6 +84,7 @@ class CommunityComposerCard extends StatefulWidget {
   final VoidCallback? onPostCreated;
   final CommunityPost? quotedPost;
   final CommunityPost? postToEdit;
+  final String? initialTopic;
   final VoidCallback? onClose;
 
   /// When true the textarea starts at 1 row.
@@ -124,6 +128,15 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
 
   // ---- Attached Video (YouTube, Vimeo, Dailymotion, Twitch, MP4/WebM) ------
   String? _videoUrl;
+
+  // ---- Community Topic / Sub-community tag ---------------------------------
+  String? _selectedTopic;
+
+  // ---- Attached Audio Clip (MP3, M4A, WAV, AAC, OGG, WebM) -----------------
+  CommunityAudioAttachment? _audioAttachment;
+  Uint8List? _pendingAudioBytes;
+  String? _pendingAudioFilename;
+  String? _uploadedAudioUrl;
 
   CommunityPost? get _effectiveQuotedPost =>
       _linkedQuotedPost ?? widget.quotedPost;
@@ -242,6 +255,9 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
   void initState() {
     super.initState();
     _activeMode = widget.initialMode;
+    if (widget.initialTopic != null && widget.initialTopic!.trim().isNotEmpty) {
+      _selectedTopic = widget.initialTopic!.trim();
+    }
     _initFromPostToEdit();
     _bodyCtrl.addListener(_onBodyChanged);
     _setupEntryCtrl.addListener(_onSetupPricesChanged);
@@ -279,6 +295,8 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
     _attachment = p.attachment;
     _linkedQuotedPost = p.quoted;
     _videoUrl = p.videoUrl;
+    _selectedTopic = p.topic ?? _selectedTopic;
+    _audioAttachment = p.audioAttachment;
     _sentiment = p.sentiment;
     _replyAudience = p.replyAudience;
     _scheduledFor = p.scheduledFor;
@@ -975,6 +993,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
       createdAt: original?.createdAt ?? (_scheduledFor ?? DateTime.now()),
       tickers: List<String>.unmodifiable(previewTickers),
       tags: List<String>.unmodifiable(previewTags),
+      topic: _selectedTopic,
       tradeSetup: _buildTradeSetup,
       attachment: _attachment,
       poll: _buildPoll,
@@ -984,6 +1003,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
       imageUrls: List<String>.unmodifiable(_imageUrls),
       imageUrl: _imageUrls.isNotEmpty ? _imageUrls.first : null,
       videoUrl: _videoUrl,
+      audioAttachment: _audioAttachment,
       scheduledFor: _scheduledFor,
       likes: original?.likes ?? 0,
       comments: original?.comments ?? 0,
@@ -1008,6 +1028,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
     final bool hasAttachment = _attachment != null;
     final bool hasQuotedPost = _effectiveQuotedPost != null;
     final bool hasVideo = _videoUrl != null && _videoUrl!.trim().isNotEmpty;
+    final bool hasAudio = _audioAttachment != null;
 
     if (body.isEmpty &&
         !hasSetup &&
@@ -1015,7 +1036,8 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         !hasImages &&
         !hasAttachment &&
         !hasQuotedPost &&
-        !hasVideo) {
+        !hasVideo &&
+        !hasAudio) {
       UiToast.show(
         context,
         title: 'Empty Post',
@@ -1166,6 +1188,20 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         );
       }
       final imageUrls = await _uploadPreparedImages();
+      CommunityAudioAttachment? finalAudio = _audioAttachment;
+      if (finalAudio != null &&
+          _pendingAudioBytes != null &&
+          _pendingAudioBytes!.isNotEmpty) {
+        final uploadedUrl =
+            _uploadedAudioUrl ??
+            await widget.repository.uploadAudioAttachment(
+              postId: _uploadBatchId,
+              bytes: _pendingAudioBytes!,
+              filename: _pendingAudioFilename ?? 'audio_clip.mp3',
+            );
+        _uploadedAudioUrl = uploadedUrl;
+        finalAudio = finalAudio.copyWith(url: uploadedUrl);
+      }
 
       try {
         if (widget.postToEdit != null) {
@@ -1175,6 +1211,8 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
             finalBody,
             tickers: List<String>.unmodifiable(allTickers),
             tags: List<String>.unmodifiable(allTags),
+            topic: _selectedTopic,
+            clearTopic: _selectedTopic == null && p.topic != null,
             tradeSetup: _buildTradeSetup,
             clearTradeSetup:
                 _activeMode != ComposerMode.tradeSetup && p.tradeSetup != null,
@@ -1188,6 +1226,9 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
             clearQuoted: _effectiveQuotedPost == null && p.quoted != null,
             videoUrl: _videoUrl,
             clearVideoUrl: _videoUrl == null && p.videoUrl != null,
+            audioAttachment: finalAudio,
+            clearAudioAttachment:
+                finalAudio == null && p.audioAttachment != null,
             replyAudience: _replyAudience,
             imageUrls: imageUrls,
           );
@@ -1213,6 +1254,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
           body: finalBody,
           tickers: List<String>.unmodifiable(allTickers),
           tags: List<String>.unmodifiable(allTags),
+          topic: _selectedTopic,
           tradeSetup: _buildTradeSetup,
           attachment: _attachment,
           poll: _buildPoll,
@@ -1223,6 +1265,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
           imageUrl: imageUrls.isNotEmpty ? imageUrls.first : null,
           imageUrls: imageUrls,
           videoUrl: _videoUrl,
+          audioAttachment: finalAudio,
           author: widget.author,
         );
       } catch (postSaveError) {
@@ -1263,6 +1306,11 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         _attachment = null;
         _linkedQuotedPost = null;
         _videoUrl = null;
+        _selectedTopic = widget.initialTopic;
+        _audioAttachment = null;
+        _pendingAudioBytes = null;
+        _pendingAudioFilename = null;
+        _uploadedAudioUrl = null;
         _sentiment = null;
         _timeframe = null;
         _conviction = null;
@@ -1497,6 +1545,11 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
   // ---------------------------------------------------------------------------
 
   Widget _buildIdentityHeader(UiTheme theme, bool isMobile) {
+    final resolvedTopic =
+        _selectedTopic != null && _selectedTopic!.trim().isNotEmpty
+            ? widget.repository.resolveTopic(_selectedTopic!)
+            : null;
+    final colors = theme.colors;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1510,12 +1563,104 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                widget.author.displayName,
-                style: context.uiText.bodyStrong,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+              Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    widget.author.cleanHandle.isNotEmpty
+                        ? widget.author.cleanHandle
+                        : widget.author.displayName,
+                    style: context.uiText.bodyStrong.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: context.sz(16),
+                    color: colors.foregroundSubtle,
+                  ),
+                  Semantics(
+                    button: true,
+                    label: resolvedTopic != null
+                        ? 'Selected topic ${resolvedTopic.name}. Tap to change topic.'
+                        : 'Select community or topic',
+                    child: InkWell(
+                      key: const ValueKey<String>('composer-topic-picker-pill'),
+                      borderRadius: context.radius(theme.radii.pill),
+                      onTap: _submitting ? null : _showTopicPickerDialog,
+                      child: Container(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: context.sp(theme.spacing.xs) + 4,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: resolvedTopic != null
+                              ? colors.primary.withValues(alpha: 0.14)
+                              : colors.surfaceMuted,
+                          borderRadius: context.radius(theme.radii.pill),
+                          border: Border.all(
+                            color: resolvedTopic != null
+                                ? colors.primary.withValues(alpha: 0.4)
+                                : colors.border.withValues(alpha: 0.7),
+                            width: theme.borders.hairline,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            if (resolvedTopic == null) ...<Widget>[
+                              Icon(
+                                Icons.add_rounded,
+                                size: context.sz(14),
+                                color: colors.foregroundMuted,
+                              ),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  'Community or topic',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.uiText.caption.copyWith(
+                                    color: colors.foregroundMuted,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ] else ...<Widget>[
+                              Flexible(
+                                child: Text(
+                                  '${resolvedTopic.emoji} ${resolvedTopic.name}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: context.uiText.caption.copyWith(
+                                    color: colors.primary,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              GestureDetector(
+                                onTap: () =>
+                                    setState(() => _selectedTopic = null),
+                                child: Icon(
+                                  Icons.close_rounded,
+                                  size: context.sz(13),
+                                  color: colors.primary,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
+              SizedBox(height: context.sp(theme.spacing.xxs)),
               Wrap(
                 spacing: context.sp(theme.spacing.xs),
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -1845,6 +1990,18 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
 
         // Active Badges Row: Sentiment, Conviction, Tickers, Tags
         _buildActiveBadgesRow(theme, spacingXs),
+
+        // Attached audio clip preview (Threads-style cover / lyrics card)
+        if (_audioAttachment != null) ...<Widget>[
+          SizedBox(height: spacingSm),
+          CommunityAudioAttachmentCard(
+            audio: _audioAttachment!,
+            compact: false,
+            localBytes: _pendingAudioBytes,
+            onEdit: _submitting ? null : _openAudioPicker,
+            onRemove: _submitting ? null : _removeAudioAttachment,
+          ),
+        ],
 
         // Attached video preview (YouTube, Vimeo, Dailymotion, Twitch, MP4/WebM)
         if (_videoUrl != null && _videoUrl!.trim().isNotEmpty) ...<Widget>[
@@ -2989,6 +3146,8 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         _attachment != null ||
         _linkedQuotedPost != null ||
         _videoUrl != null ||
+        _audioAttachment != null ||
+        _selectedTopic != null ||
         _sentiment != null ||
         _timeframe != null ||
         _conviction != null ||
@@ -3279,7 +3438,18 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
           onPressed: _submitting ? null : _showLinkPostPicker,
         ),
 
-        // 7. Attach Video (YouTube, Vimeo, Dailymotion, Twitch, MP4/WebM)
+        // 7. Attach Audio (MP3, M4A, WAV, AAC, OGG, WebM)
+        UiIconButton(
+          key: const ValueKey<String>('composer-attach-audio-btn'),
+          icon: Icons.graphic_eq_rounded,
+          tooltip: _audioAttachment != null ? 'Edit audio' : 'Attach audio',
+          size: UiSize.sm,
+          variant: _audioAttachment != null ? UiVariant.soft : UiVariant.ghost,
+          intent: _audioAttachment != null ? UiIntent.primary : null,
+          onPressed: _submitting ? null : _openAudioPicker,
+        ),
+
+        // 8. Attach Video (YouTube, Vimeo, Dailymotion, Twitch, MP4/WebM)
         UiIconButton(
           icon: Icons.smart_display_outlined,
           tooltip: _videoUrl != null ? 'Change video' : 'Attach video',
@@ -3365,6 +3535,11 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
                       _attachment = null;
                       _linkedQuotedPost = null;
                       _videoUrl = null;
+                      _audioAttachment = null;
+                      _pendingAudioBytes = null;
+                      _pendingAudioFilename = null;
+                      _uploadedAudioUrl = null;
+                      _selectedTopic = null;
                       _sentiment = null;
                       _timeframe = null;
                       _conviction = null;
@@ -3379,14 +3554,23 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: <Widget>[
-            Expanded(child: leftMetaControls),
-            SizedBox(width: gapSm),
-            rightUtilityControls,
-          ],
-        ),
+        if (isMobile)
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: gapXs,
+            runSpacing: gapXs,
+            children: <Widget>[leftMetaControls, rightUtilityControls],
+          )
+        else
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              Expanded(child: leftMetaControls),
+              SizedBox(width: gapSm),
+              rightUtilityControls,
+            ],
+          ),
         SizedBox(height: gapSm),
         // Full-width centered Post / Publish Button
         UiButton(
@@ -3412,6 +3596,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
                       _imageUrls.isEmpty &&
                       _effectiveQuotedPost == null &&
                       _videoUrl == null &&
+                      _audioAttachment == null &&
                       _activeMode != ComposerMode.poll &&
                       _activeMode != ComposerMode.tradeSetup)
               ? null
@@ -3419,6 +3604,256 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         ),
       ],
     );
+  }
+
+  Future<void> _openAudioPicker() async {
+    final result = await showCommunityAudioAttachDialog(
+      context,
+      initialAudio: _audioAttachment,
+      initialBytes: _pendingAudioBytes,
+      initialFilename: _pendingAudioFilename,
+      defaultArtist: widget.author.displayName,
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      _audioAttachment = result.attachment;
+      _pendingAudioBytes = result.bytes;
+      _pendingAudioFilename = result.filename;
+      if (result.bytes != null) {
+        _uploadedAudioUrl = null;
+      }
+    });
+  }
+
+  void _removeAudioAttachment() {
+    if (_submitting) return;
+    final uploaded = _uploadedAudioUrl;
+    if (uploaded != null && uploaded.isNotEmpty) {
+      unawaited(widget.repository.discardUnusedAttachments(<String>[uploaded]));
+    }
+    setState(() {
+      _audioAttachment = null;
+      _pendingAudioBytes = null;
+      _pendingAudioFilename = null;
+      _uploadedAudioUrl = null;
+    });
+  }
+
+  Future<void> _showTopicPickerDialog() async {
+    final searchCtrl = TextEditingController();
+    final List<CommunityTopic> allTopics = widget.repository.topics;
+
+    final String? picked = await UiDialog.show<String>(
+      context,
+      maxWidth: 520,
+      child: StatefulBuilder(
+        builder: (BuildContext ctx, StateSetter setDialogState) {
+          final UiTheme theme = ctx.ui;
+          final colors = theme.colors;
+          final String q = searchCtrl.text.trim();
+          final String qLower = q.toLowerCase();
+          final List<CommunityTopic> filtered = qLower.isEmpty
+              ? allTopics
+              : allTopics.where((t) {
+                  return t.name.toLowerCase().contains(qLower) ||
+                      t.slug.contains(qLower) ||
+                      t.description.toLowerCase().contains(qLower);
+                }).toList();
+          final bool exactMatch = filtered.any(
+            (t) =>
+                t.name.toLowerCase() == qLower ||
+                t.slug == CommunityTopic.normalizeSlug(q),
+          );
+
+          return UiDialog(
+            title: 'Choose community or topic',
+            description:
+                'Tag your thread with a trading topic so interested traders can discover and join it.',
+            content: SizedBox(
+              width: double.maxFinite,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  UiInput(
+                    controller: searchCtrl,
+                    autofocus: true,
+                    leadingIcon: Icons.search_rounded,
+                    hintText: 'Search topics or type a new topic…',
+                    onChanged: (_) => setDialogState(() {}),
+                  ),
+                  SizedBox(height: ctx.sp(theme.spacing.sm)),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 320),
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: <Widget>[
+                        if (q.isNotEmpty && !exactMatch) ...<Widget>[
+                          InkWell(
+                            borderRadius: ctx.radius(theme.radii.md),
+                            onTap: () => Navigator.of(ctx).pop(q),
+                            child: Container(
+                              padding: EdgeInsets.all(ctx.sp(theme.spacing.sm)),
+                              decoration: BoxDecoration(
+                                color: colors.primary.withValues(alpha: 0.1),
+                                borderRadius: ctx.radius(theme.radii.md),
+                                border: Border.all(
+                                  color: colors.primary.withValues(alpha: 0.35),
+                                ),
+                              ),
+                              child: Row(
+                                children: <Widget>[
+                                  Icon(
+                                    Icons.add_circle_outline_rounded,
+                                    size: 18,
+                                    color: colors.primary,
+                                  ),
+                                  SizedBox(width: ctx.sp(theme.spacing.xs)),
+                                  Expanded(
+                                    child: Text(
+                                      'Create topic "$q"',
+                                      style: ctx.uiText.bodyStrong.copyWith(
+                                        color: colors.primary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          SizedBox(height: ctx.sp(theme.spacing.xs)),
+                        ],
+                        for (final topic in filtered) ...<Widget>[
+                          Builder(
+                            builder: (_) {
+                              final isSelected =
+                                  _selectedTopic != null &&
+                                  CommunityTopic.normalizeSlug(
+                                        _selectedTopic!,
+                                      ) ==
+                                      topic.slug;
+                              return InkWell(
+                                borderRadius: ctx.radius(theme.radii.md),
+                                onTap: () => Navigator.of(ctx).pop(topic.name),
+                                child: Container(
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: ctx.sp(theme.spacing.sm),
+                                    vertical: ctx.sp(theme.spacing.xs) + 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: isSelected
+                                        ? colors.primary.withValues(alpha: 0.1)
+                                        : Colors.transparent,
+                                    borderRadius: ctx.radius(theme.radii.md),
+                                  ),
+                                  child: Row(
+                                    children: <Widget>[
+                                      Container(
+                                        width: 34,
+                                        height: 34,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: colors.surfaceMuted,
+                                          borderRadius:
+                                              ctx.radius(theme.radii.md),
+                                        ),
+                                        child: Text(
+                                          topic.emoji,
+                                          style: const TextStyle(fontSize: 16),
+                                        ),
+                                      ),
+                                      SizedBox(width: ctx.sp(theme.spacing.sm)),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: <Widget>[
+                                            Text(
+                                              topic.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: ctx.uiText.bodyStrong
+                                                  .copyWith(
+                                                    color: colors.foreground,
+                                                  ),
+                                            ),
+                                            if (topic.description
+                                                .trim()
+                                                .isNotEmpty)
+                                              Text(
+                                                topic.description,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: ctx.uiText.caption
+                                                    .copyWith(
+                                                      color: colors
+                                                          .foregroundMuted,
+                                                    ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (topic.membersCount > 0) ...<Widget>[
+                                        SizedBox(
+                                          width: ctx.sp(theme.spacing.xs),
+                                        ),
+                                        Text(
+                                          '${uiCompactNumber(topic.membersCount)} members',
+                                          style: ctx.uiText.caption.copyWith(
+                                            color: colors.foregroundSubtle,
+                                            fontSize: ctx.fs(11),
+                                          ),
+                                        ),
+                                      ],
+                                      if (isSelected) ...<Widget>[
+                                        SizedBox(
+                                          width: ctx.sp(theme.spacing.xs),
+                                        ),
+                                        Icon(
+                                          Icons.check_circle_rounded,
+                                          size: 18,
+                                          color: colors.primary,
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: <Widget>[
+              if (_selectedTopic != null)
+                UiButton(
+                  label: 'Remove Topic',
+                  variant: UiVariant.ghost,
+                  intent: UiIntent.danger,
+                  onPressed: () {
+                    setState(() => _selectedTopic = null);
+                    Navigator.of(ctx).pop();
+                  },
+                ),
+              UiButton(
+                label: 'Cancel',
+                variant: UiVariant.outline,
+                onPressed: () => Navigator.of(ctx).pop(),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    searchCtrl.dispose();
+    if (picked != null && picked.trim().isNotEmpty && mounted) {
+      setState(() => _selectedTopic = picked.trim());
+    }
   }
 
   Future<void> _showTagTraderPicker() async {

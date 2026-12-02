@@ -4,6 +4,7 @@ export 'community_advisor_disclosure_sheet.dart';
 export 'community_article_sheet.dart';
 export 'community_attachment_picker.dart';
 export 'community_attachment_tile.dart';
+export 'community_audio_attachment_card.dart';
 export 'community_author_header.dart';
 export 'community_author_popover.dart';
 export 'community_bookmark_folder_dialog.dart';

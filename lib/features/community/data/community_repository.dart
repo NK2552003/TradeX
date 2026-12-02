@@ -158,6 +158,191 @@ class CommunityRepository extends ChangeNotifier {
   }
   RealtimeChannel? get realtimeChannel => _realtimeChannel;
 
+  // -------------------------------------------------------------------------
+  // Community Topics & Real Memberships
+  // -------------------------------------------------------------------------
+  final Map<String, CommunityTopic> _topicsBySlug = <String, CommunityTopic>{
+    for (final t in CommunityTopic.curatedDefaults) t.slug: t,
+  };
+  final Set<String> _joinedTopicSlugs = <String>{};
+  bool _topicsLoadedFromRemote = false;
+
+  List<CommunityTopic> get topics {
+    final Map<String, int> postCounts = <String, int>{};
+    for (final p in _forYouPosts) {
+      final raw = p.topic?.trim();
+      if (raw != null && raw.isNotEmpty) {
+        final slug = CommunityTopic.normalizeSlug(raw);
+        postCounts[slug] = (postCounts[slug] ?? 0) + 1;
+      }
+    }
+    return _topicsBySlug.values
+        .map(
+          (t) => t.copyWith(
+            postsCount: postCounts[t.slug] ?? t.postsCount,
+            isJoined: _joinedTopicSlugs.contains(t.slug),
+          ),
+        )
+        .toList(growable: false);
+  }
+
+  Set<String> get joinedTopicSlugs => Set<String>.unmodifiable(_joinedTopicSlugs);
+
+  bool isTopicJoined(String slugOrName) =>
+      _joinedTopicSlugs.contains(CommunityTopic.normalizeSlug(slugOrName));
+
+  CommunityTopic resolveTopic(String slugOrName) {
+    final base = CommunityTopic.resolve(
+      slugOrName,
+      available: _topicsBySlug.values,
+    );
+    final int postCount = fetchTopicPosts(base.name).length;
+    return base.copyWith(
+      postsCount: postCount > base.postsCount ? postCount : base.postsCount,
+      isJoined: _joinedTopicSlugs.contains(base.slug),
+    );
+  }
+
+  List<CommunityPost> fetchTopicPosts(String topicNameOrSlug) {
+    final targetSlug = CommunityTopic.normalizeSlug(topicNameOrSlug);
+    final targetLower = topicNameOrSlug
+        .trim()
+        .replaceAll(RegExp(r'^[#$]+'), '')
+        .toLowerCase();
+    if (targetLower.isEmpty) return const <CommunityPost>[];
+    return _forYouPosts
+        .where((p) {
+          final pTopic = p.topic?.trim();
+          if (pTopic != null && pTopic.isNotEmpty) {
+            if (CommunityTopic.normalizeSlug(pTopic) == targetSlug ||
+                pTopic.toLowerCase() == targetLower) {
+              return true;
+            }
+          }
+          return p.tags.any(
+            (t) =>
+                CommunityTopic.normalizeSlug(t) == targetSlug ||
+                t.toLowerCase() == targetLower,
+          );
+        })
+        .toList(growable: false);
+  }
+
+  Future<void> fetchTopicsFromSupabase({bool force = false}) async {
+    if (_disposed || !SupabaseConfig.isConfigured) return;
+    if (_topicsLoadedFromRemote && !force) return;
+    try {
+      final client = SupabaseConfig.client!;
+      final dynamic rows = await client
+          .from('community_topics')
+          .select('slug, name, emoji, description, members_count')
+          .order('members_count', ascending: false)
+          .limit(60);
+      if (rows is List) {
+        for (final item in rows.whereType<Map>()) {
+          final map = Map<String, dynamic>.from(item);
+          final slug = map['slug']?.toString().trim() ?? '';
+          final name = map['name']?.toString().trim() ?? '';
+          if (slug.isEmpty || name.isEmpty) continue;
+          _topicsBySlug[slug] = CommunityTopic(
+            slug: slug,
+            name: name,
+            emoji: map['emoji']?.toString().trim().isNotEmpty == true
+                ? map['emoji'].toString().trim()
+                : '💬',
+            description: map['description']?.toString() ?? '',
+            membersCount: (map['members_count'] as num?)?.toInt() ?? 0,
+            isJoined: _joinedTopicSlugs.contains(slug),
+          );
+        }
+      }
+      final String actor = _resolveUserId();
+      if (_isUuid(actor)) {
+        final dynamic memberRows = await client
+            .from('community_topic_memberships')
+            .select('topic_slug')
+            .eq('user_id', actor);
+        if (memberRows is List) {
+          _joinedTopicSlugs
+            ..clear()
+            ..addAll(
+              memberRows
+                  .whereType<Map>()
+                  .map((m) => m['topic_slug']?.toString().trim() ?? '')
+                  .where((s) => s.isNotEmpty),
+            );
+        }
+      }
+      _topicsLoadedFromRemote = true;
+      if (!_disposed) notifyListeners();
+    } catch (e) {
+      debugPrint('[CommunityRepository] fetchTopicsFromSupabase skipped: $e');
+    }
+  }
+
+  Future<bool> toggleJoinTopic(CommunityTopic topic) async {
+    final String slug = CommunityTopic.normalizeSlug(topic.slug);
+    final bool wasJoined = _joinedTopicSlugs.contains(slug);
+    final CommunityTopic existing =
+        _topicsBySlug[slug] ?? topic.copyWith(isJoined: wasJoined);
+
+    void apply(bool joined) {
+      if (joined) {
+        _joinedTopicSlugs.add(slug);
+      } else {
+        _joinedTopicSlugs.remove(slug);
+      }
+      final int delta = joined == wasJoined ? 0 : (joined ? 1 : -1);
+      final int nextMembers = (existing.membersCount + delta).clamp(0, 9999999);
+      _topicsBySlug[slug] = existing.copyWith(
+        membersCount: nextMembers,
+        isJoined: joined,
+      );
+      if (!_disposed) notifyListeners();
+    }
+
+    apply(!wasJoined);
+
+    if (!SupabaseConfig.isConfigured) {
+      return !wasJoined;
+    }
+    final client = SupabaseConfig.client!;
+    final String? actor = client.auth.currentUser?.id;
+    if (actor == null || !_isUuid(actor)) {
+      return !wasJoined;
+    }
+    try {
+      // Ensure custom topic exists in public.community_topics before joining.
+      try {
+        await client.from('community_topics').upsert({
+          'slug': slug,
+          'name': existing.name,
+          'emoji': existing.emoji,
+          'description': existing.description,
+          'created_by': actor,
+        }, onConflict: 'slug', ignoreDuplicates: true);
+      } catch (_) {}
+
+      if (wasJoined) {
+        await client
+            .from('community_topic_memberships')
+            .delete()
+            .eq('topic_slug', slug)
+            .eq('user_id', actor);
+      } else {
+        await client.from('community_topic_memberships').upsert({
+          'topic_slug': slug,
+          'user_id': actor,
+        }, onConflict: 'topic_slug,user_id');
+      }
+      return !wasJoined;
+    } catch (e) {
+      debugPrint('[CommunityRepository] toggleJoinTopic error: $e');
+      apply(wasJoined);
+      return wasJoined;
+    }
+  }
+
   /// Suppresses self-triggered realtime refetches briefly after local mutations.
   void suppressRealtimeEcho([Duration duration = const Duration(seconds: 3)]) {
     _suppressRealtimeUntil = DateTime.now().add(duration);
@@ -356,7 +541,7 @@ class CommunityRepository extends ChangeNotifier {
     return StaleCacheStore.write(
       _feedCacheNamespace,
       actor: actor,
-      data: CommunityCacheCodec.encodeSnapshot(snapshot),
+      data: CommunityCacheCodec.encodeSnapshotBounded(snapshot),
       watermark: watermark,
       version: CommunityCacheCodec.schemaVersion,
     );
@@ -372,6 +557,7 @@ class CommunityRepository extends ChangeNotifier {
     if (SupabaseConfig.isConfigured) {
       _initRealtime();
       subscribeToRealtimeNotifications();
+      unawaited(fetchTopicsFromSupabase());
       if (hydrated && _forYouPosts.isNotEmpty) {
         // Stale-while-revalidate: keep showing the cached feed immediately,
         // surface any newly published posts via the "X new posts" pill instead
@@ -758,7 +944,11 @@ class CommunityRepository extends ChangeNotifier {
           usedRpc = true;
         }
       } on PostgrestException catch (error) {
-        if (error.code != 'PGRST202' && error.code != '42883') rethrow;
+        if (error.code != 'PGRST202' &&
+            error.code != '42883' &&
+            error.code != '42P01') {
+          rethrow;
+        }
       }
 
       if (!usedRpc) {
@@ -1187,9 +1377,7 @@ class CommunityRepository extends ChangeNotifier {
         StaleCacheStore.write(
           '$_commentsCacheNamespacePrefix$postId',
           actor: actor,
-          data: tree
-              .map(CommunityCacheCodec.encodeComment)
-              .toList(growable: false),
+          data: CommunityCacheCodec.encodeCommentsBounded(tree),
           watermark: newestCommentAt,
         ),
       );
@@ -1457,9 +1645,7 @@ class CommunityRepository extends ChangeNotifier {
           StaleCacheStore.write(
             '$_commentsCacheNamespacePrefix$cleanId',
             actor: _resolveUserId(),
-            data: tree
-                .map(CommunityCacheCodec.encodeComment)
-                .toList(growable: false),
+            data: CommunityCacheCodec.encodeCommentsBounded(tree),
           ),
         );
       }
@@ -1657,7 +1843,7 @@ class CommunityRepository extends ChangeNotifier {
   String? refreshError;
 
   static const String _postSelectColumns =
-      'id, author_id, body, created_at, is_pinned, is_public, tickers, tags, '
+      'id, author_id, body, created_at, is_pinned, is_public, tickers, tags, topic, '
       'likes_count, comments_count, reposts_count, views_count, moderation_status, '
       'profiles!community_posts_author_id_fkey(id, handle, display_name, avatar_url, bio, role, experience_level, trading_style, location, website, avg_hold_duration, primary_market, top_strategy, risk_mantra, verified, win_rate, followers_count, following_count, posts_count, subscription_tier), '
       'community_post_trade_setups(ticker, side, entry, stop_loss, target1), '
@@ -1869,6 +2055,7 @@ class CommunityRepository extends ChangeNotifier {
 
       final List<String> imageUrls = <String>[];
       AppWritingPostAttachment? attachment;
+      CommunityAudioAttachment? audioAttachment;
       final attachmentsList = row['community_post_attachments'];
       if (attachmentsList != null && attachmentsList is List) {
         for (final attItem in attachmentsList) {
@@ -1894,6 +2081,13 @@ class CommunityRepository extends ChangeNotifier {
                 imageUrls.add(img);
               }
             }
+          } else if (kind == 'audio') {
+            audioAttachment = _parseAudioAttachmentRow(
+              client: client,
+              url: url,
+              title: title,
+              refId: refId,
+            );
           } else if (kind == 'note' ||
               kind == 'journal' ||
               kind == 'strategy' ||
@@ -2004,9 +2198,13 @@ class CommunityRepository extends ChangeNotifier {
           tags:
               (row['tags'] as List?)?.map((e) => e.toString()).toList() ??
               const [],
+          topic: row['topic']?.toString().trim().isNotEmpty == true
+              ? row['topic'].toString().trim()
+              : null,
           tradeSetup: setup,
           imageUrl: imageUrls.isNotEmpty ? imageUrls.first : null,
           imageUrls: imageUrls,
+          audioAttachment: audioAttachment,
           videoUrl: parsedBody.videoUrl,
           attachment: attachment,
           poll: poll,
@@ -4735,9 +4933,7 @@ class CommunityRepository extends ChangeNotifier {
       StaleCacheStore.write(
         '$_commentsCacheNamespacePrefix$postId',
         actor: _resolveUserId(),
-        data: existing
-            .map(CommunityCacheCodec.encodeComment)
-            .toList(growable: false),
+        data: CommunityCacheCodec.encodeCommentsBounded(existing),
         watermark: DateTime.now().toUtc(),
       ),
     );
@@ -5052,6 +5248,59 @@ class CommunityRepository extends ChangeNotifier {
     }
   }
 
+  CommunityAudioAttachment? _parseAudioAttachmentRow({
+    required SupabaseClient client,
+    String? url,
+    String title = '',
+    String refId = '',
+  }) {
+    Map<String, dynamic> meta = <String, dynamic>{};
+    if (refId.trim().startsWith('{')) {
+      try {
+        final decoded = jsonDecode(refId);
+        if (decoded is Map<String, dynamic>) {
+          meta = decoded;
+        }
+      } catch (_) {}
+    }
+    var resolvedUrl = (url ?? meta['url']?.toString() ?? '').trim();
+    if (resolvedUrl.isEmpty) return null;
+    if (SupabaseConfig.isConfigured && !resolvedUrl.startsWith('data:')) {
+      try {
+        resolvedUrl = SupabaseStorageEgress.resolvePublicCdnUrl(
+          client: client,
+          bucket: SupabaseStorageEgress.communityAttachments.bucketId,
+          ref: resolvedUrl,
+        );
+      } catch (_) {}
+    }
+    final resolvedTitle = title.trim().isNotEmpty
+        ? title.trim()
+        : (meta['title']?.toString().trim() ?? '');
+    final rawLyrics = meta['lyrics'];
+    final List<String>? lyrics = rawLyrics is List
+        ? rawLyrics
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList(growable: false)
+        : (rawLyrics is String && rawLyrics.trim().isNotEmpty
+              ? rawLyrics
+                    .split('\n')
+                    .map((e) => e.trim())
+                    .where((e) => e.isNotEmpty)
+                    .toList(growable: false)
+              : null);
+    return CommunityAudioAttachment(
+      url: resolvedUrl,
+      title: resolvedTitle.isEmpty ? 'Audio clip' : resolvedTitle,
+      artist: meta['artist']?.toString(),
+      coverUrl: meta['cover_url']?.toString(),
+      durationSeconds: (meta['duration_seconds'] as num?)?.toInt(),
+      highlightText: meta['highlight_text']?.toString(),
+      lyrics: (lyrics != null && lyrics.isNotEmpty) ? lyrics : null,
+    );
+  }
+
   /// @backend POST /api/v1/community/posts
   /// Body: Post create schema
   /// Returns: CommunityPost JSON
@@ -5059,10 +5308,12 @@ class CommunityRepository extends ChangeNotifier {
     required String body,
     List<String> tickers = const <String>[],
     List<String> tags = const <String>[],
+    String? topic,
     CommunityTradeSetup? tradeSetup,
     String? imageUrl,
     List<String> imageUrls = const <String>[],
     String? videoUrl,
+    CommunityAudioAttachment? audioAttachment,
     AppWritingPostAttachment? attachment,
     CommunityPoll? poll,
     CommunityPost? quoted,
@@ -5086,6 +5337,8 @@ class CommunityRepository extends ChangeNotifier {
     final newId = SupabaseConfig.isConfigured
         ? const Uuid().v4()
         : 'post_${DateTime.now().millisecondsSinceEpoch}';
+    final normalizedTopic =
+        topic != null && topic.trim().isNotEmpty ? topic.trim() : null;
     final post = CommunityPost(
       id: newId,
       author: author,
@@ -5093,12 +5346,14 @@ class CommunityRepository extends ChangeNotifier {
       createdAt: DateTime.now(),
       tickers: tickers,
       tags: tags,
+      topic: normalizedTopic,
       tradeSetup: tradeSetup,
       imageUrl: imageUrl,
       imageUrls: imageUrls.isNotEmpty
           ? imageUrls
           : (imageUrl != null ? <String>[imageUrl] : const <String>[]),
       videoUrl: videoUrl,
+      audioAttachment: audioAttachment,
       attachment: attachment,
       poll: poll,
       quoted: quoted,
@@ -5254,6 +5509,66 @@ class CommunityRepository extends ChangeNotifier {
     }
     RecordAccess.requireService();
     return file?.path ?? filename ?? '';
+  }
+
+  /// Uploads an audio attachment (.mp3, .m4a, .wav, .aac, .ogg, .webm) to
+  /// `community-attachments` and returns its Smart CDN public URL.
+  Future<String> uploadAudioAttachment({
+    required String postId,
+    required Uint8List bytes,
+    required String filename,
+    String? mimeType,
+  }) async {
+    if (bytes.isEmpty) {
+      throw ArgumentError('Audio file is empty.');
+    }
+    if (bytes.length > 20 * 1024 * 1024) {
+      throw StateError('Audio files must be 20 MB or smaller.');
+    }
+    final String lower = filename.toLowerCase();
+    final String ext = lower.contains('.') ? lower.split('.').last : 'mp3';
+    final String resolvedMime = mimeType ??
+        switch (ext) {
+          'mp3' => 'audio/mpeg',
+          'm4a' || 'mp4' => 'audio/mp4',
+          'aac' => 'audio/aac',
+          'wav' => 'audio/wav',
+          'ogg' => 'audio/ogg',
+          'webm' => 'audio/webm',
+          'flac' => 'audio/flac',
+          _ => 'audio/mpeg',
+        };
+    if (SupabaseConfig.isConfigured) {
+      final client = SupabaseConfig.client!;
+      final actor = client.auth.currentUser?.id;
+      if (actor == null) throw StateError('Sign in to upload an audio clip.');
+      final cleanName = '${sha256.convert(bytes)}.$ext';
+      final storagePath = '$actor/$postId/$cleanName';
+      try {
+        await client.storage
+            .from('community-attachments')
+            .uploadBinary(
+              storagePath,
+              bytes,
+              fileOptions: FileOptions(
+                contentType: resolvedMime,
+                cacheControl: SupabaseStorageEgress
+                    .communityAttachments
+                    .uploadCacheControl,
+                upsert: false,
+              ),
+            );
+      } on StorageException catch (error) {
+        if (error.statusCode != '409' && error.error != 'Duplicate') rethrow;
+      }
+      return SupabaseStorageEgress.resolvePublicCdnUrl(
+        client: client,
+        bucket: SupabaseStorageEgress.communityAttachments.bucketId,
+        ref: storagePath,
+      );
+    }
+    RecordAccess.requireService();
+    return 'data:$resolvedMime;base64,${base64Encode(bytes)}';
   }
 
   /// Removes this user's staged uploads only when no post references them.
@@ -5478,6 +5793,8 @@ class CommunityRepository extends ChangeNotifier {
     String newBody, {
     List<String>? tickers,
     List<String>? tags,
+    String? topic,
+    bool clearTopic = false,
     CommunityTradeSetup? tradeSetup,
     bool clearTradeSetup = false,
     AppWritingPostAttachment? attachment,
@@ -5490,6 +5807,8 @@ class CommunityRepository extends ChangeNotifier {
     bool clearQuoted = false,
     String? videoUrl,
     bool clearVideoUrl = false,
+    CommunityAudioAttachment? audioAttachment,
+    bool clearAudioAttachment = false,
     CommunityReplyAudience? replyAudience,
     List<String>? imageUrls,
   }) async {
@@ -5525,18 +5844,35 @@ class CommunityRepository extends ChangeNotifier {
       await (() async {
         try {
           final client = SupabaseConfig.client!;
-          await client
-              .from('community_posts')
-              .update({
-                'body': persistedBody,
-                'tickers': ?tickers,
-                'tags': ?tags,
-                'updated_at': DateTime.now().toIso8601String(),
-              })
-              .eq('id', postId)
-              .eq('author_id', actor)
-              .select('id')
-              .single();
+          final updatePayload = <String, dynamic>{
+            'body': persistedBody,
+            'tickers': ?tickers,
+            'tags': ?tags,
+            if (clearTopic)
+              'topic': null
+            else if (topic != null)
+              'topic': topic.trim().isEmpty ? null : topic.trim(),
+            'updated_at': DateTime.now().toIso8601String(),
+          };
+          try {
+            await client
+                .from('community_posts')
+                .update(updatePayload)
+                .eq('id', postId)
+                .eq('author_id', actor)
+                .select('id')
+                .single();
+          } catch (_) {
+            final fallback = Map<String, dynamic>.of(updatePayload)
+              ..remove('topic');
+            await client
+                .from('community_posts')
+                .update(fallback)
+                .eq('id', postId)
+                .eq('author_id', actor)
+                .select('id')
+                .single();
+          }
 
           if (tradeSetup != null) {
             final entry = double.tryParse(tradeSetup.entry);
@@ -5598,6 +5934,27 @@ class CommunityRepository extends ChangeNotifier {
                   .eq('kind', 'image')
                   .inFilter('id', removedIds);
             }
+          }
+          if (audioAttachment != null &&
+              audioAttachment.url.trim().isNotEmpty) {
+            await client
+                .from('community_post_attachments')
+                .delete()
+                .eq('post_id', postId)
+                .eq('kind', 'audio');
+            await client.from('community_post_attachments').insert({
+              'post_id': postId,
+              'kind': 'audio',
+              'url': audioAttachment.url.trim(),
+              'title': audioAttachment.title.trim(),
+              'ref_id': jsonEncode(audioAttachment.toJson()),
+            });
+          } else if (clearAudioAttachment) {
+            await client
+                .from('community_post_attachments')
+                .delete()
+                .eq('post_id', postId)
+                .eq('kind', 'audio');
           }
           if (attachment != null) {
             await client
@@ -5674,6 +6031,8 @@ class CommunityRepository extends ChangeNotifier {
       newBody,
       tickers: tickers,
       tags: tags,
+      topic: topic,
+      clearTopic: clearTopic,
       tradeSetup: tradeSetup,
       clearTradeSetup: clearTradeSetup,
       attachment: attachment,
@@ -5686,6 +6045,8 @@ class CommunityRepository extends ChangeNotifier {
       clearQuoted: clearQuoted,
       videoUrl: videoUrl,
       clearVideoUrl: clearVideoUrl,
+      audioAttachment: audioAttachment,
+      clearAudioAttachment: clearAudioAttachment,
       replyAudience: replyAudience,
       imageUrls: imageUrls,
     );
@@ -5695,6 +6056,8 @@ class CommunityRepository extends ChangeNotifier {
       newBody,
       tickers: tickers,
       tags: tags,
+      topic: topic,
+      clearTopic: clearTopic,
       tradeSetup: tradeSetup,
       clearTradeSetup: clearTradeSetup,
       attachment: attachment,
@@ -5707,6 +6070,8 @@ class CommunityRepository extends ChangeNotifier {
       clearQuoted: clearQuoted,
       videoUrl: videoUrl,
       clearVideoUrl: clearVideoUrl,
+      audioAttachment: audioAttachment,
+      clearAudioAttachment: clearAudioAttachment,
       replyAudience: replyAudience,
       imageUrls: imageUrls,
     );
@@ -5716,6 +6081,8 @@ class CommunityRepository extends ChangeNotifier {
       newBody,
       tickers: tickers,
       tags: tags,
+      topic: topic,
+      clearTopic: clearTopic,
       tradeSetup: tradeSetup,
       clearTradeSetup: clearTradeSetup,
       attachment: attachment,
@@ -5728,6 +6095,8 @@ class CommunityRepository extends ChangeNotifier {
       clearQuoted: clearQuoted,
       videoUrl: videoUrl,
       clearVideoUrl: clearVideoUrl,
+      audioAttachment: audioAttachment,
+      clearAudioAttachment: clearAudioAttachment,
       replyAudience: replyAudience,
       imageUrls: imageUrls,
     );
@@ -5805,6 +6174,8 @@ class CommunityRepository extends ChangeNotifier {
     String newBody, {
     List<String>? tickers,
     List<String>? tags,
+    String? topic,
+    bool clearTopic = false,
     CommunityTradeSetup? tradeSetup,
     bool clearTradeSetup = false,
     AppWritingPostAttachment? attachment,
@@ -5817,6 +6188,8 @@ class CommunityRepository extends ChangeNotifier {
     bool clearQuoted = false,
     String? videoUrl,
     bool clearVideoUrl = false,
+    CommunityAudioAttachment? audioAttachment,
+    bool clearAudioAttachment = false,
     CommunityReplyAudience? replyAudience,
     List<String>? imageUrls,
   }) {
@@ -5826,6 +6199,8 @@ class CommunityRepository extends ChangeNotifier {
         body: newBody,
         tickers: tickers,
         tags: tags,
+        topic: topic,
+        clearTopic: clearTopic,
         tradeSetup: tradeSetup,
         clearTradeSetup: clearTradeSetup,
         attachment: attachment,
@@ -5838,6 +6213,8 @@ class CommunityRepository extends ChangeNotifier {
         clearQuoted: clearQuoted,
         videoUrl: videoUrl,
         clearVideoUrl: clearVideoUrl,
+        audioAttachment: audioAttachment,
+        clearAudioAttachment: clearAudioAttachment,
         replyAudience: replyAudience,
         imageUrls: imageUrls,
         isEdited: true,
@@ -6158,6 +6535,7 @@ class CommunityRepository extends ChangeNotifier {
         }
         final List<String> imageUrls = <String>[];
         AppWritingPostAttachment? attachment;
+        CommunityAudioAttachment? audioAttachment;
         final attachmentsList = row['community_post_attachments'];
         if (attachmentsList != null && attachmentsList is List) {
           for (final attItem in attachmentsList) {
@@ -6183,6 +6561,13 @@ class CommunityRepository extends ChangeNotifier {
                   imageUrls.add(img);
                 }
               }
+            } else if (kind == 'audio') {
+              audioAttachment = _parseAudioAttachmentRow(
+                client: client,
+                url: url,
+                title: title,
+                refId: refId,
+              );
             } else if (kind == 'note' ||
                 kind == 'journal' ||
                 kind == 'strategy' ||
@@ -6290,9 +6675,13 @@ class CommunityRepository extends ChangeNotifier {
           tags:
               (row['tags'] as List?)?.map((e) => e.toString()).toList() ??
               const [],
+          topic: row['topic']?.toString().trim().isNotEmpty == true
+              ? row['topic'].toString().trim()
+              : null,
           tradeSetup: setup,
           imageUrl: imageUrls.isNotEmpty ? imageUrls.first : null,
           imageUrls: imageUrls,
+          audioAttachment: audioAttachment,
           videoUrl: parsedBody.videoUrl,
           attachment: attachment,
           poll: poll,
@@ -7014,9 +7403,13 @@ class CommunityRepository extends ChangeNotifier {
   @visibleForTesting
   void seedFeedForTesting({
     required List<CommunityPost> posts,
+    List<CommunityAuthor>? suggestedTraders,
     DateTime? watermark,
   }) {
     _forYouPosts = List<CommunityPost>.from(posts);
+    if (suggestedTraders != null) {
+      _suggestedTraders = List<CommunityAuthor>.from(suggestedTraders);
+    }
     _feedWatermarkCreatedAt =
         watermark ?? _computeNewestPostCreatedAt(_forYouPosts);
     _hasCompletedInitialFeedFetch = _forYouPosts.isNotEmpty;

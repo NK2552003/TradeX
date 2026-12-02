@@ -11,6 +11,7 @@ import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/presentation/views/community_image_viewer_page.dart';
 import 'package:alphajournal/features/community/presentation/widgets/public_workspace_attachment.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_audio_attachment_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_author_header.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_edit_post_dialog.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_engagement_bar.dart';
@@ -641,9 +642,7 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
         : loadedComments.length;
     final String repliesLabel =
         '$replyCount ${replyCount == 1 ? 'reply' : 'replies'}';
-    final String summaryText = _likes > 0
-        ? '$repliesLabel · $_likes ${_likes == 1 ? 'like' : 'likes'}'
-        : repliesLabel;
+    final String summaryText = repliesLabel;
 
     final double miniSize = context.sz(18);
     final double miniOverlap = context.sz(10);
@@ -861,6 +860,12 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
           CommunityAuthorHeader(
             author: post.author,
             createdAt: post.createdAt,
+            topic: post.topic != null && post.topic!.trim().isNotEmpty
+                ? _resolvedRepository.resolveTopic(post.topic!)
+                : null,
+            onTopicTap: post.topic != null && post.topic!.trim().isNotEmpty
+                ? () => widget.onTagTap?.call('topic:${post.topic!.trim()}')
+                : null,
             showAvatar: showAvatarInHeader,
             onAuthorTap: widget.onAuthorTap,
             onShare: () => _handleShare(context),
@@ -1012,6 +1017,15 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
           CommunityHighlightedText(text: post.body, onTagTap: widget.onTagTap),
         ],
 
+        // Inline Audio Attachment Pill (Threads-style compact player)
+        if (post.audioAttachment != null) ...<Widget>[
+          SizedBox(height: context.sp(theme.spacing.xs)),
+          CommunityAudioAttachmentCard(
+            audio: post.audioAttachment!,
+            compact: true,
+          ),
+        ],
+
         // Embedded Trade Setup Snippet (if any and if showTradeSetup is true)
         if (widget.showTradeSetup && post.tradeSetup != null) ...<Widget>[
           SizedBox(height: context.sp(theme.spacing.sm)),
@@ -1076,38 +1090,7 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
 
         if (post.effectiveImageUrls.isNotEmpty) ...<Widget>[
           SizedBox(height: context.sp(theme.spacing.sm)),
-          UiCardGrid(
-            mobileColumns: 2,
-            tabletColumns: 2,
-            desktopColumns: 2,
-            largeColumns: 2,
-            childAspectRatio: 16 / 9,
-            children: [
-              for (
-                var index = 0;
-                index < post.effectiveImageUrls.length;
-                index++
-              )
-                ClipRRect(
-                  borderRadius: context.radius(theme.radii.md),
-                  child: AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: UiInteractive(
-                      onTap: () => CommunityImageViewerPage.open(
-                        context,
-                        imageUrls: post.effectiveImageUrls,
-                        initialIndex: index,
-                      ),
-                      builder: (context, _) => UiRemoteImage(
-                        url: post.effectiveImageUrls[index],
-                        semanticLabel:
-                            'Post image ${index + 1} of ${post.effectiveImageUrls.length}',
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
+          _ThreadsImageCarousel(imageUrls: post.effectiveImageUrls),
         ],
 
         // Embedded Video Player (YouTube, Vimeo, Dailymotion, Twitch, MP4/WebM)
@@ -1515,6 +1498,263 @@ class CommunityPostCardSkeleton extends StatelessWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Threads-style responsive media viewer for post image attachments.
+///
+/// - 1 image: renders a single crisp full-width rounded frame.
+/// - 2+ images: renders a horizontal scrolling carousel with peeking neighbor
+///   tiles, subtle index pill, and desktop chevron controls.
+class _ThreadsImageCarousel extends StatefulWidget {
+  const _ThreadsImageCarousel({required this.imageUrls});
+
+  final List<String> imageUrls;
+
+  @override
+  State<_ThreadsImageCarousel> createState() => _ThreadsImageCarouselState();
+}
+
+class _ThreadsImageCarouselState extends State<_ThreadsImageCarousel> {
+  final ScrollController _scrollController = ScrollController();
+  bool _canScrollLeft = false;
+  bool _canScrollRight = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_syncScrollArrows);
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_syncScrollArrows);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  void _syncScrollArrows() {
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    final left = pos.pixels > 8;
+    final right = pos.pixels < (pos.maxScrollExtent - 8);
+    if (left != _canScrollLeft || right != _canScrollRight) {
+      setState(() {
+        _canScrollLeft = left;
+        _canScrollRight = right;
+      });
+    }
+  }
+
+  void _scrollBy(double delta) {
+    if (!_scrollController.hasClients) return;
+    final target = (_scrollController.offset + delta).clamp(
+      0.0,
+      _scrollController.position.maxScrollExtent,
+    );
+    _scrollController.animateTo(
+      target,
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final UiTheme theme = context.ui;
+    final colors = theme.colors;
+    final bool isMobile = context.uiRes.isMobile;
+    final BorderRadius cardRadius = context.radius(theme.radii.lg);
+
+    if (widget.imageUrls.length == 1) {
+      final url = widget.imageUrls.first;
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: isMobile ? 280 : 340),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: cardRadius,
+            border: Border.all(
+              color: colors.border.withValues(alpha: 0.72),
+              width: theme.borders.hairline,
+            ),
+          ),
+          child: ClipRRect(
+            borderRadius: cardRadius,
+            child: AspectRatio(
+              aspectRatio: 16 / 10,
+              child: UiInteractive(
+                onTap: () => CommunityImageViewerPage.open(
+                  context,
+                  imageUrls: widget.imageUrls,
+                  initialIndex: 0,
+                ),
+                builder: (context, _) => UiRemoteImage(
+                  url: url,
+                  fit: BoxFit.cover,
+                  semanticLabel: 'Post image 1 of 1',
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final double height = context.sz(isMobile ? 248 : 288);
+    final double gap = context.sp(theme.spacing.xs);
+
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double maxW = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : 480;
+        final double tileWidth = isMobile
+            ? (maxW * 0.76).clamp(180.0, 260.0)
+            : (maxW * 0.45).clamp(210.0, 272.0);
+
+        return SizedBox(
+          height: height,
+          child: Stack(
+            children: <Widget>[
+              ListView.separated(
+                key: const ValueKey<String>('community-image-carousel'),
+                controller: _scrollController,
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                itemCount: widget.imageUrls.length,
+                separatorBuilder: (_, _) => SizedBox(width: gap),
+                itemBuilder: (BuildContext ctx, int index) {
+                  return SizedBox(
+                    width: tileWidth,
+                    height: height,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: cardRadius,
+                        border: Border.all(
+                          color: colors.border.withValues(alpha: 0.72),
+                          width: theme.borders.hairline,
+                        ),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: cardRadius,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: <Widget>[
+                            UiInteractive(
+                              onTap: () => CommunityImageViewerPage.open(
+                                context,
+                                imageUrls: widget.imageUrls,
+                                initialIndex: index,
+                              ),
+                              builder: (context, _) => UiRemoteImage(
+                                url: widget.imageUrls[index],
+                                fit: BoxFit.cover,
+                                semanticLabel:
+                                    'Post image ${index + 1} of ${widget.imageUrls.length}',
+                              ),
+                            ),
+                            Positioned(
+                              top: 8,
+                              right: 8,
+                              child: IgnorePointer(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: colors.surface.withValues(
+                                      alpha: 0.84,
+                                    ),
+                                    borderRadius: ctx.radius(theme.radii.pill),
+                                    border: Border.all(
+                                      color: colors.border.withValues(
+                                        alpha: 0.6,
+                                      ),
+                                      width: theme.borders.hairline,
+                                    ),
+                                  ),
+                                  child: Text(
+                                    '${index + 1}/${widget.imageUrls.length}',
+                                    style: ctx.uiText.caption.copyWith(
+                                      fontSize: ctx.fs(10.5),
+                                      fontWeight: FontWeight.w700,
+                                      color: colors.foreground,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              if (!isMobile && _canScrollLeft)
+                Positioned(
+                  left: 8,
+                  top: (height - 36) / 2,
+                  child: _carouselScrollButton(
+                    context,
+                    theme,
+                    icon: Icons.chevron_left_rounded,
+                    tooltip: 'Previous image',
+                    onTap: () => _scrollBy(-(tileWidth + gap)),
+                  ),
+                ),
+              if (!isMobile && _canScrollRight)
+                Positioned(
+                  right: 8,
+                  top: (height - 36) / 2,
+                  child: _carouselScrollButton(
+                    context,
+                    theme,
+                    icon: Icons.chevron_right_rounded,
+                    tooltip: 'Next image',
+                    onTap: () => _scrollBy(tileWidth + gap),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _carouselScrollButton(
+    BuildContext context,
+    UiTheme theme, {
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: theme.colors.surface.withValues(alpha: 0.9),
+      shape: CircleBorder(
+        side: BorderSide(color: theme.colors.border.withValues(alpha: 0.85)),
+      ),
+      elevation: 2,
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: onTap,
+        child: Tooltip(
+          message: tooltip,
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: Icon(
+              icon,
+              size: 20,
+              color: theme.colors.foreground,
+            ),
+          ),
+        ),
       ),
     );
   }

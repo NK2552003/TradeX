@@ -655,35 +655,40 @@ class CommunityWhoToFollowCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
+    final int visibleCount = traders.length < 4 ? traders.length : 4;
 
     return UiCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          const CommunitySectionHeader(title: 'Who to follow'),
+          const CommunitySectionHeader(title: 'Follow suggestions'),
           SizedBox(height: context.sp(theme.spacing.sm)),
-          for (int i = 0; i < traders.length && i < 3; i++) ...<Widget>[
+          for (int i = 0; i < visibleCount; i++) ...<Widget>[
             if (i > 0)
               Padding(
                 padding: EdgeInsets.symmetric(
                   vertical: context.sp(theme.spacing.xs),
                 ),
-                child: UiDivider(),
+                child: const UiDivider(spacing: 0),
               ),
             CommunityTraderRow(
               trader: traders[i],
+              showBio: true,
+              outlinedFollowButton: true,
               onTap: () => onAuthorTap?.call(traders[i]),
               onFollow: () => onFollow(traders[i]),
             ),
           ],
-          SizedBox(height: context.sp(theme.spacing.sm)),
-          UiButton(
-            label: 'Show more',
-            variant: UiVariant.outline,
-            size: UiSize.sm,
-            expand: true,
-            onPressed: onShowMore,
-          ),
+          if (onShowMore != null) ...<Widget>[
+            SizedBox(height: context.sp(theme.spacing.sm)),
+            UiButton(
+              label: 'Show more',
+              variant: UiVariant.outline,
+              size: UiSize.sm,
+              expand: true,
+              onPressed: onShowMore,
+            ),
+          ],
         ],
       ),
     );

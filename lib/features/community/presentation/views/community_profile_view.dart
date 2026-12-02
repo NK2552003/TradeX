@@ -23,6 +23,9 @@ class CommunityProfileView extends StatefulWidget {
     this.onPostTap,
     this.onOpenRef,
     this.onDirectMessage,
+    this.onEditProfile,
+    this.onExploreNetwork,
+    this.onCreatePost,
   });
 
   final CommunityAuthor author;
@@ -34,6 +37,9 @@ class CommunityProfileView extends StatefulWidget {
   final ValueChanged<CommunityPost>? onPostTap;
   final ValueChanged<AppLinkRef>? onOpenRef;
   final void Function(AppTrader trader)? onDirectMessage;
+  final VoidCallback? onEditProfile;
+  final VoidCallback? onExploreNetwork;
+  final VoidCallback? onCreatePost;
 
   /// Opens a clean right-side profile overlay without a header bar — only a
   /// sleek floating `×` close button over the profile content.
@@ -180,6 +186,10 @@ class _CommunityProfileViewState extends State<CommunityProfileView> {
         verified: widget.author.verified,
         onPostTap: widget.onPostTap,
         onOpenRef: widget.onOpenRef,
+        onDirectMessage: widget.onDirectMessage,
+        onEditProfile: widget.onEditProfile,
+        onExploreNetwork: widget.onExploreNetwork,
+        onCreatePost: widget.onCreatePost,
         isCurrentUser: widget.isCurrentUser,
       ),
     );

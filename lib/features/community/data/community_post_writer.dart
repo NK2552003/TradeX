@@ -32,6 +32,7 @@ class CommunityPostWriter {
           '\n\nQuoted post: /community?post=${Uri.encodeQueryComponent(post.quoted!.id)}',
         );
       }
+      final String? cleanTopic = post.topic?.trim();
       final row = {
         'id': post.id,
         'author_id': actorId,
@@ -44,6 +45,7 @@ class CommunityPostWriter {
             : 'standard',
         'tickers': post.tickers,
         'tags': post.tags,
+        if (cleanTopic != null && cleanTopic.isNotEmpty) 'topic': cleanTopic,
         'is_public': false,
         'visibility': 'private',
         'moderation_status': 'approved',
@@ -56,7 +58,12 @@ class CommunityPostWriter {
             .select('id')
             .single();
       } catch (_) {
-        await client.from('community_posts').insert(row).select('id').single();
+        final fallbackRow = Map<String, dynamic>.of(row)..remove('topic');
+        await client
+            .from('community_posts')
+            .insert(fallbackRow)
+            .select('id')
+            .single();
       }
       inserted = true;
       await writeChildren(post);
@@ -147,6 +154,16 @@ class CommunityPostWriter {
             'title': 'Chart image',
           },
       ]);
+    }
+    final audio = post.audioAttachment;
+    if (audio != null && audio.url.trim().isNotEmpty) {
+      await client.from('community_post_attachments').insert({
+        'post_id': post.id,
+        'kind': 'audio',
+        'url': audio.url.trim(),
+        'title': audio.title.trim(),
+        'ref_id': jsonEncode(audio.toJson()),
+      });
     }
     final attachment = post.attachment;
     if (attachment != null) {
