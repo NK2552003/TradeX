@@ -26,4 +26,4 @@ Do not turn a software referral into an unqualified investment recommendation. D
 
 ## Monitoring and corrections
 
-Keep the claims and offers in your active campaigns current with Revision 2026.2-INR. Correct inaccurate material promptly when notified. Report impersonation, copied promotions or suspicious attribution to h82292245@gmail.com with a link and description. We may require removal of misleading uses of the brand under the programme terms.
+Keep the claims and offers in your active campaigns current with Revision 2026.2-INR. Correct inaccurate material promptly when notified. Report impersonation, copied promotions or suspicious attribution to alphajournalin@gmail.com with a link and description. We may require removal of misleading uses of the brand under the programme terms.

@@ -18,7 +18,7 @@ Only grant permissions needed for the feature you intend to use. Review external
 
 ## Reporting a vulnerability
 
-Email h82292245@gmail.com with the subject Security report. Include the affected feature, time, reproduction steps and minimal redacted evidence. Do not access another person’s records, disrupt availability, extract bulk data or publicly disclose exploit details while investigation is pending. This reporting route does not authorise testing against third-party services.
+Email alphajournalin@gmail.com with the subject Security report. Include the affected feature, time, reproduction steps and minimal redacted evidence. Do not access another person’s records, disrupt availability, extract bulk data or publicly disclose exploit details while investigation is pending. This reporting route does not authorise testing against third-party services.
 
 ## Incident assessment and response
 

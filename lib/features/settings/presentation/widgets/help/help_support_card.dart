@@ -13,7 +13,7 @@ typedef HelpTicketSubmit =
 class HelpSupportCard extends StatefulWidget {
   const HelpSupportCard({super.key, this.submitTicket});
   final HelpTicketSubmit? submitTicket;
-  static const email = 'h82292245@gmail.com';
+  static const email = 'alphajournalin@gmail.com';
 
   @override
   State<HelpSupportCard> createState() => _HelpSupportCardState();

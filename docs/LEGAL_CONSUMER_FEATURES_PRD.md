@@ -671,14 +671,14 @@ In compliance with the **Information Technology (Intermediary Guidelines and Dig
 
 - **Entity Name**: `[REGISTERED_LEGAL_ENTITY_NAME]`
 - **Registered Office Address**: `[PHYSICAL_OFFICE_ADDRESS_IN_INDIA]`
-- **Customer Support Email**: `support@alphajournal.in`
-- **Data Protection / Privacy Officer**: `privacy@alphajournal.in`
+- **Customer Support Email**: `alphajournalin@gmail.com`
+- **Data Protection / Privacy Officer**: `alphajournalin@gmail.com`
 - **Grievance Officer (IT Rules, India)**:
   - **Name**: `[NAME_OF_GRIEVANCE_OFFICER]`
   - **Designation**: Grievance Redressal Officer
-  - **Email**: `grievance@alphajournal.in`
+  - **Email**: `alphajournalin@gmail.com`
   - **Statutory Response SLA**: Acknowledgment within 24 hours; disposal within 15 days.
-- **Nodal Contact Person (Law Enforcement Coordination)**: `nodal@alphajournal.in`
+- **Nodal Contact Person (Law Enforcement Coordination)**: `alphajournalin@gmail.com`
 
 ---
 

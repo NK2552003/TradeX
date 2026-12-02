@@ -26,4 +26,4 @@ Do not falsify purchases, create fraudulent accounts, stuff referral identifiers
 
 ## Enforcement and reports
 
-We may restrict or remove offending content, limit features, suspend an account or take other proportionate action for misuse, security risk or legal duty. We may preserve evidence where necessary. Where permitted, contact h82292245@gmail.com to request review of an action, giving the affected record and your explanation. Mandatory rights and legal reporting obligations remain unaffected.
+We may restrict or remove offending content, limit features, suspend an account or take other proportionate action for misuse, security risk or legal duty. We may preserve evidence where necessary. Where permitted, contact alphajournalin@gmail.com to request review of an action, giving the affected record and your explanation. Mandatory rights and legal reporting obligations remain unaffected.

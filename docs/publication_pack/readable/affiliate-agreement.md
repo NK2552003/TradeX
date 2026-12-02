@@ -34,8 +34,8 @@ Refunds, chargebacks, duplicate transactions, invalid referrals and disqualifyin
 
 ## Review suspension and termination
 
-We may review suspicious activity, hold disputed amounts or suspend access for a documented programme, security or legal reason. Where permitted, we will provide a reason and an opportunity to respond. Contact h82292245@gmail.com with affected referral or statement references for a review. Ending participation does not erase legitimate accounting, tax or dispute records.
+We may review suspicious activity, hold disputed amounts or suspend access for a documented programme, security or legal reason. Where permitted, we will provide a reason and an opportunity to respond. Contact alphajournalin@gmail.com with affected referral or statement references for a review. Ending participation does not erase legitimate accounting, tax or dispute records.
 
 ## Changes and contact
 
-A material rate or programme change is published with an updated revision identifier (current revision: 2026.2-INR). New terms do not convert an unqualified historical event into a promised payment. Contact h82292245@gmail.com for programme questions. Mandatory legal rights remain unaffected.
+A material rate or programme change is published with an updated revision identifier (current revision: 2026.2-INR). New terms do not convert an unqualified historical event into a promised payment. Contact alphajournalin@gmail.com for programme questions. Mandatory legal rights remain unaffected.

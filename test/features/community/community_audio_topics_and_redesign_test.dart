@@ -8,6 +8,7 @@ import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/community/data/community_cache_codec.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
+import 'package:alphajournal/features/community/presentation/views/community_feed_view.dart';
 import 'package:alphajournal/features/community/presentation/views/community_follow_view.dart';
 import 'package:alphajournal/features/community/presentation/views/community_hashtag_page.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_audio_attachment_card.dart';
@@ -665,7 +666,7 @@ void main() {
     );
 
     testWidgets(
-      'CommunityFeedList scrolls header inside frame, hugs short content height, and styles New Posts pill without shadow',
+      'CommunityFeedList renders composer header outside above frame, hugs short content height, and styles New Posts pill without shadow',
       (WidgetTester tester) async {
         await tester.binding.setSurfaceSize(const Size(900, 900));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -705,16 +706,22 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Composer header sits inside the rounded frame's scrollable UiLazyList
+        // Composer header renders OUTSIDE and ABOVE the rounded scrollable frame
         final frameFinder = find.byKey(
           const ValueKey<String>('community-feed-inner-frame'),
         );
+        final composerFinder = find.byType(CommunityComposerTriggerCard);
+        expect(composerFinder, findsOneWidget);
         expect(
           find.descendant(
             of: frameFinder,
-            matching: find.byType(CommunityComposerTriggerCard),
+            matching: composerFinder,
           ),
-          findsOneWidget,
+          findsNothing,
+        );
+        expect(
+          tester.getBottomLeft(composerFinder).dy,
+          lessThanOrEqualTo(tester.getTopLeft(frameFinder).dy),
         );
         // Short 1-post feed hugs content height instead of stretching full 900px
         expect(tester.getSize(frameFinder).height, lessThan(600));
@@ -729,6 +736,80 @@ void main() {
         expect(pillBtn.variant, UiVariant.outline);
         expect(pillBtn.elevate, isFalse);
         expect(pillBtn.style?.shadow, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'CommunityFeedView reveals desktop floating + button when scrolled down and hides it on mobile',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 860));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final me = _author('me-1', 'Nitish', 'nitish');
+        final posts = List<CommunityPost>.generate(
+          12,
+          (int i) => CommunityPost(
+            id: 'tall-post-$i',
+            author: me,
+            body:
+                'Detailed multi-line market setup #$i covering NIFTY VWAP reclaim, options gamma positioning, and risk parameters for the session.',
+            createdAt: DateTime.now().subtract(Duration(minutes: i * 5)),
+          ),
+        );
+        final repo = CommunityRepository(autoFetch: false);
+        addTearDown(repo.dispose);
+        repo.seedFeedForTesting(posts: posts);
+
+        await tester.pumpWidget(
+          _wrap(
+            CommunityFeedView(repository: repo, currentUser: me),
+            width: 1280,
+            height: 860,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final fabFinder = find.byKey(
+          const ValueKey<String>('desktop-floating-compose-btn'),
+        );
+        final frameFinder = find.byKey(
+          const ValueKey<String>('community-feed-inner-frame'),
+        );
+
+        // At scroll top: composer card is above frame, desktop floating + is hidden.
+        expect(fabFinder, findsNothing);
+        expect(find.byType(CommunityComposerTriggerCard), findsOneWidget);
+
+        // Scroll down inside the framed list on desktop -> floating + appears.
+        await tester.drag(frameFinder, const Offset(0, -320));
+        await tester.pumpAndSettle();
+
+        expect(fabFinder, findsOneWidget);
+        expect(tester.getSize(fabFinder).width, greaterThanOrEqualTo(44));
+        expect(tester.getSize(fabFinder).height, greaterThanOrEqualTo(44));
+
+        // Tapping floating + opens the desktop Create Post side sheet.
+        await tester.tap(fabFinder);
+        await tester.pumpAndSettle();
+        expect(find.text('Create Post'), findsOneWidget);
+
+        // Close sheet, switch to mobile width -> desktop floating + is never rendered.
+        await tester.tapAt(const Offset(20, 20));
+        await tester.pumpAndSettle();
+
+        await tester.binding.setSurfaceSize(const Size(390, 844));
+        await tester.pumpWidget(
+          _wrap(
+            CommunityFeedView(repository: repo, currentUser: me),
+            width: 390,
+            height: 844,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.drag(frameFinder, const Offset(0, -320));
+        await tester.pumpAndSettle();
+        expect(fabFinder, findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

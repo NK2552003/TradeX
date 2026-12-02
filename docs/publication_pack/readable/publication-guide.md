@@ -6,7 +6,7 @@ A service reference for maintaining accurate product information, user policies,
 
 ## Service identity and contacts
 
-Alphajournal is the service name supplied by the operator. The current support, privacy and security contact is h82292245@gmail.com. Use clear subjects and provide only the information necessary for the request. The policies are available in the help centre with their current dates; no unverified registered address, certification or named statutory officer is asserted here.
+Alphajournal is the service name supplied by the operator. The current support, privacy and security contact is alphajournalin@gmail.com. Use clear subjects and provide only the information necessary for the request. The policies are available in the help centre with their current dates; no unverified registered address, certification or named statutory officer is asserted here.
 
 ## Customer journeys
 

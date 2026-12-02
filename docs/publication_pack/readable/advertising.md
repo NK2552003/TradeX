@@ -34,8 +34,8 @@ The free version may carry ads when enabled. The checkout must state the adverti
 
 ## Invalid traffic and reports
 
-Do not repeatedly click ads, use automation to inflate impressions, encourage clicks to support the app or reward ordinary ad interaction. Report deceptive or unsafe ads to h82292245@gmail.com with a screenshot, destination if safely available and approximate time. Do not click a suspicious ad to gather evidence. The team should review blocked categories and placements and escalate provider reports.
+Do not repeatedly click ads, use automation to inflate impressions, encourage clicks to support the app or reward ordinary ad interaction. Report deceptive or unsafe ads to alphajournalin@gmail.com with a screenshot, destination if safely available and approximate time. Do not click a suspicious ad to gather evidence. The team should review blocked categories and placements and escalate provider reports.
 
 ## Changes and rollout
 
-Notify users before a material new ad purpose or provider becomes active and renew choices where required. Publish the provider inventory and approved effective date with the release. Keep records of ad-network and CMP configuration changes. For privacy concerns, email h82292245@gmail.com.
+Notify users before a material new ad purpose or provider becomes active and renew choices where required. Publish the provider inventory and approved effective date with the release. Keep records of ad-network and CMP configuration changes. For privacy concerns, email alphajournalin@gmail.com.

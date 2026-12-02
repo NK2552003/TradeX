@@ -22,7 +22,7 @@ Share only material you own or have permission to publish. Remove account number
 
 ## Spam and harmful activity
 
-Do not post scams, phishing links, malware, unsolicited bulk messages, illegal content or repeated promotional material. Do not exploit children or share sexual abuse material. Use report and block controls where available; contact h82292245@gmail.com if the relevant tool is unavailable.
+Do not post scams, phishing links, malware, unsolicited bulk messages, illegal content or repeated promotional material. Do not exploit children or share sexual abuse material. Use report and block controls where available; contact alphajournalin@gmail.com if the relevant tool is unavailable.
 
 ## Reporting and review
 
@@ -30,4 +30,4 @@ Provide the content link or identifier, approximate time and a concise descripti
 
 ## Appeals and repeat violations
 
-If you believe moderation was mistaken, contact h82292245@gmail.com with the affected record, any case reference and your explanation. We may limit details where disclosure could expose another person or compromise an investigation. Repeated or serious abuse can lead to suspension or termination under the Terms, without limiting mandatory rights.
+If you believe moderation was mistaken, contact alphajournalin@gmail.com with the affected record, any case reference and your explanation. We may limit details where disclosure could expose another person or compromise an investigation. Repeated or serious abuse can lead to suspension or termination under the Terms, without limiting mandatory rights.

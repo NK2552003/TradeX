@@ -26,7 +26,7 @@ Follow the payout request and review steps shown in the Partner Hub. Only one pe
 
 ## Disputes and fraud review
 
-Email h82292245@gmail.com with the statement or payout reference and a concise explanation. We may hold an affected amount while investigating suspected self-referral, affiliate coupon misuse, duplicate credit, a refund or a legal obligation.
+Email alphajournalin@gmail.com with the statement or payout reference and a concise explanation. We may hold an affected amount while investigating suspected self-referral, affiliate coupon misuse, duplicate credit, a refund or a legal obligation.
 
 ## Advertising revenue and termination
 

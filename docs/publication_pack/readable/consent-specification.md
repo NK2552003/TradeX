@@ -26,4 +26,4 @@ An optional SDK must wait for the relevant choice and stop future requests after
 
 ## Accessibility and review
 
-Accept and reject actions have comparable prominence. Controls must remain reachable with keyboard navigation, screen readers, mobile widths and enlarged text. Verify fresh visits, reload, granular choices, rejection, withdrawal, expiry, blocked storage and network traffic. Contact h82292245@gmail.com to report a control that does not behave as described.
+Accept and reject actions have comparable prominence. Controls must remain reachable with keyboard navigation, screen readers, mobile widths and enlarged text. Verify fresh visits, reload, granular choices, rejection, withdrawal, expiry, blocked storage and network traffic. Contact alphajournalin@gmail.com to report a control that does not behave as described.

@@ -10,12 +10,11 @@ import 'package:alphajournal/features/community/presentation/widgets/community_d
 import 'package:alphajournal/features/community/presentation/widgets/community_post_card.dart';
 
 /// Renders a Threads-grade feed timeline inside a transparent outlined frame:
-/// - The top arch stays pinned beneath the floating tab bar while inner items
-///   (including the composer starter header) scroll naturally inside it.
-/// - Short feeds shrink cleanly to their natural content height with a closed
-///   rounded bottom.
-/// - Longer scrollable feeds stay open at the bottom while scrolling and
-///   smoothly animate the bottom rounded border closed when reaching the end.
+/// - Optional [header] (e.g. composer trigger card) renders cleanly ABOVE the
+///   rounded container and smoothly collapses as the user scrolls down.
+/// - The top arch of the outlined container stays pinned while posts scroll
+///   inside it; short feeds shrink tightly to their content height, and tall
+///   feeds animate the bottom rounded border closed when reaching the end.
 class CommunityFeedList extends StatelessWidget {
   const CommunityFeedList({
     super.key,
@@ -36,6 +35,7 @@ class CommunityFeedList extends StatelessWidget {
     this.onOpenRef,
     this.onQuote,
     this.onRefresh,
+    this.onScrolledPastHeaderChanged,
     this.padding,
     this.emptyState,
   });
@@ -59,6 +59,11 @@ class CommunityFeedList extends StatelessWidget {
   final ValueChanged<AppLinkRef>? onOpenRef;
   final ValueChanged<CommunityPost>? onQuote;
   final Future<void> Function()? onRefresh;
+
+  /// Fires when the feed scrolls down past the top header threshold (`true`) or
+  /// returns back to the top (`false`). Used on desktop to reveal the floating
+  /// `+` Create Post button while the top composer starter collapses away.
+  final ValueChanged<bool>? onScrolledPastHeaderChanged;
   final EdgeInsetsGeometry? padding;
   final Widget? emptyState;
 
@@ -67,6 +72,7 @@ class CommunityFeedList extends StatelessWidget {
     required UiTheme theme,
     required double maxHeight,
     required bool shrinkToContent,
+    required Widget? outerHeader,
     required Widget innerScrollable,
   }) {
     final bool isMobile = context.uiRes.isMobile;
@@ -83,58 +89,17 @@ class CommunityFeedList extends StatelessWidget {
     final double bottomInset =
         mediaPad.bottom +
         context.sp(isMobile ? theme.spacing.sm : theme.spacing.md);
-    final double availableHeight = (maxHeight - topOffset).clamp(
-      120.0,
-      double.infinity,
-    );
 
-    final Widget frame = CommunityScrollFramedContainer(
-      frameKey: const ValueKey<String>('community-feed-inner-frame'),
-      bottomInsetWhenClosed: bottomInset,
-      initiallyClosedBottom: shrinkToContent,
-      child: MediaQuery.removePadding(
-        context: context,
-        removeTop: true,
-        removeBottom: true,
-        child: innerScrollable,
-      ),
-    );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        if (topOffset > 0) SizedBox(height: topOffset),
-        if (shrinkToContent)
-          Flexible(
-            fit: FlexFit.loose,
-            child: Padding(
-              padding: EdgeInsets.only(left: leftInset, right: rightInset),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: availableHeight),
-                child: frame,
-              ),
-            ),
-          )
-        else
-          Expanded(
-            child: Padding(
-              padding: EdgeInsets.only(left: leftInset, right: rightInset),
-              child: frame,
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget? _buildScrollableHeader() {
-    if (header == null) return null;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        header!,
-        if (posts.isNotEmpty) const UiDivider(spacing: 0),
-      ],
+    return _CollapsibleHeaderFramedShell(
+      topOffset: topOffset,
+      leftInset: leftInset,
+      rightInset: rightInset,
+      bottomInset: bottomInset,
+      maxHeight: maxHeight,
+      shrinkToContent: shrinkToContent,
+      header: outerHeader,
+      onScrolledPastHeaderChanged: onScrolledPastHeaderChanged,
+      innerScrollable: innerScrollable,
     );
   }
 
@@ -151,7 +116,8 @@ class CommunityFeedList extends StatelessWidget {
       builder: (BuildContext context, BoxConstraints constraints) {
         final bool useStickyFrame =
             framed && constraints.hasBoundedHeight && constraints.maxHeight > 220;
-        final Widget? scrollableHeader = _buildScrollableHeader();
+        final bool showHeaderAboveFrame =
+            useStickyFrame && header != null && constraints.maxHeight >= 340;
 
         // 1. Loading skeletons
         if (effectiveLoading && posts.isEmpty) {
@@ -161,15 +127,14 @@ class CommunityFeedList extends StatelessWidget {
             padding: useStickyFrame
                 ? EdgeInsets.zero
                 : (padding ?? EdgeInsets.zero),
-            headerBuilder: scrollableHeader == null
-                ? null
-                : (_) => scrollableHeader,
+            headerBuilder: (!showHeaderAboveFrame && header != null)
+                ? (_) => header!
+                : null,
             itemCount: 3,
             itemBuilder: (BuildContext ctx, int index) {
               return Column(
                 children: <Widget>[
-                  if (index > 0 || scrollableHeader != null)
-                    const UiDivider(spacing: 0),
+                  if (index > 0) const UiDivider(spacing: 0),
                   Padding(
                     padding: EdgeInsets.symmetric(
                       vertical: ctx.sp(ctx.ui.spacing.xs),
@@ -193,6 +158,7 @@ class CommunityFeedList extends StatelessWidget {
               theme: theme,
               maxHeight: constraints.maxHeight,
               shrinkToContent: true,
+              outerHeader: showHeaderAboveFrame ? header : null,
               innerScrollable: skeletonList,
             );
           }
@@ -224,10 +190,7 @@ class CommunityFeedList extends StatelessWidget {
               padding: EdgeInsets.zero,
               physics: const AlwaysScrollableScrollPhysics(),
               children: <Widget>[
-                if (header != null) ...<Widget>[
-                  header!,
-                  const UiDivider(spacing: 0),
-                ],
+                if (!showHeaderAboveFrame && header != null) header!,
                 empty,
                 if (previewAd != null) ...<Widget>[
                   const UiDivider(spacing: 0),
@@ -247,6 +210,7 @@ class CommunityFeedList extends StatelessWidget {
               theme: theme,
               maxHeight: constraints.maxHeight,
               shrinkToContent: true,
+              outerHeader: showHeaderAboveFrame ? header : null,
               innerScrollable: emptyScrollable,
             );
           }
@@ -354,9 +318,9 @@ class CommunityFeedList extends StatelessWidget {
           padding: useStickyFrame
               ? EdgeInsets.zero
               : (padding ?? EdgeInsets.zero),
-          headerBuilder: scrollableHeader == null
-              ? null
-              : (_) => scrollableHeader,
+          headerBuilder: (!showHeaderAboveFrame && header != null)
+              ? (_) => header!
+              : null,
           itemCount: posts.length,
           itemBuilder: (BuildContext ctx, int index) {
             final post = posts[index];
@@ -479,12 +443,152 @@ class CommunityFeedList extends StatelessWidget {
             theme: theme,
             maxHeight: constraints.maxHeight,
             shrinkToContent: shrinkToContent,
+            outerHeader: showHeaderAboveFrame ? header : null,
             innerScrollable: list,
           );
         }
 
         return list;
       },
+    );
+  }
+}
+
+/// Keeps [header] outside & above the rounded outlined container at the top of
+/// the feed, smoothly collapses it away when the user scrolls down past the
+/// threshold (with hysteresis to avoid bounce), and notifies the parent so
+/// desktop views can display the floating `+` create-post button.
+class _CollapsibleHeaderFramedShell extends StatefulWidget {
+  const _CollapsibleHeaderFramedShell({
+    required this.topOffset,
+    required this.leftInset,
+    required this.rightInset,
+    required this.bottomInset,
+    required this.maxHeight,
+    required this.shrinkToContent,
+    required this.header,
+    required this.onScrolledPastHeaderChanged,
+    required this.innerScrollable,
+  });
+
+  final double topOffset;
+  final double leftInset;
+  final double rightInset;
+  final double bottomInset;
+  final double maxHeight;
+  final bool shrinkToContent;
+  final Widget? header;
+  final ValueChanged<bool>? onScrolledPastHeaderChanged;
+  final Widget innerScrollable;
+
+  @override
+  State<_CollapsibleHeaderFramedShell> createState() =>
+      _CollapsibleHeaderFramedShellState();
+}
+
+class _CollapsibleHeaderFramedShellState
+    extends State<_CollapsibleHeaderFramedShell> {
+  bool _scrolledDown = false;
+
+  void _handleScrollMetrics(ScrollMetrics metrics) {
+    if (metrics.axis != Axis.vertical) return;
+    final double minScrollableExtent = widget.header != null ? 140.0 : 60.0;
+    if (!_scrolledDown) {
+      if (metrics.maxScrollExtent >= minScrollableExtent &&
+          metrics.pixels > 44) {
+        if (mounted) {
+          setState(() => _scrolledDown = true);
+          widget.onScrolledPastHeaderChanged?.call(true);
+        }
+      }
+    } else if (metrics.pixels <= 8) {
+      if (mounted) {
+        setState(() => _scrolledDown = false);
+        widget.onScrolledPastHeaderChanged?.call(false);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final UiTheme theme = context.ui;
+    final Duration duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 220);
+    final double availableHeight = (widget.maxHeight - widget.topOffset).clamp(
+      120.0,
+      double.infinity,
+    );
+
+    final Widget frame = NotificationListener<ScrollNotification>(
+      onNotification: (ScrollNotification n) {
+        if (n.depth == 0) _handleScrollMetrics(n.metrics);
+        return false;
+      },
+      child: CommunityScrollFramedContainer(
+        frameKey: const ValueKey<String>('community-feed-inner-frame'),
+        bottomInsetWhenClosed: widget.bottomInset,
+        initiallyClosedBottom: widget.shrinkToContent,
+        child: MediaQuery.removePadding(
+          context: context,
+          removeTop: true,
+          removeBottom: true,
+          child: widget.innerScrollable,
+        ),
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (widget.topOffset > 0) SizedBox(height: widget.topOffset),
+        if (widget.header != null)
+          ClipRect(
+            child: AnimatedAlign(
+              alignment: Alignment.topCenter,
+              duration: duration,
+              curve: Curves.easeOutCubic,
+              heightFactor: _scrolledDown ? 0.0 : 1.0,
+              child: AnimatedOpacity(
+                duration: duration,
+                curve: Curves.easeOutCubic,
+                opacity: _scrolledDown ? 0.0 : 1.0,
+                child: Padding(
+                  padding: EdgeInsets.only(
+                    left: widget.leftInset,
+                    right: widget.rightInset,
+                    bottom: context.sp(theme.spacing.xs),
+                  ),
+                  child: widget.header!,
+                ),
+              ),
+            ),
+          ),
+        if (widget.shrinkToContent)
+          Flexible(
+            fit: FlexFit.loose,
+            child: Padding(
+              padding: EdgeInsets.only(
+                left: widget.leftInset,
+                right: widget.rightInset,
+              ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: availableHeight),
+                child: frame,
+              ),
+            ),
+          )
+        else
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(
+                left: widget.leftInset,
+                right: widget.rightInset,
+              ),
+              child: frame,
+            ),
+          ),
+      ],
     );
   }
 }

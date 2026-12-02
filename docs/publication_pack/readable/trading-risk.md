@@ -30,4 +30,4 @@ Posts reflect their authors’ views. Sponsored content, an AdSense placement or
 
 ## Your responsibilities
 
-Protect credentials, verify orders in your actual broker platform and understand the obligations of every instrument you trade. Alphajournal does not hold your trading funds. Any separately available integration is limited by its disclosed permissions; do not assume a journal action places or cancels a broker order. Report misleading content or suspected errors to h82292245@gmail.com.
+Protect credentials, verify orders in your actual broker platform and understand the obligations of every instrument you trade. Alphajournal does not hold your trading funds. Any separately available integration is limited by its disclosed permissions; do not assume a journal action places or cancels a broker order. Report misleading content or suspected errors to alphajournalin@gmail.com.

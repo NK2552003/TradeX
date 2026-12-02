@@ -1,6 +1,6 @@
 # Alphajournal publication pack
 
-This pack contains **23 complete documents**, readable Markdown editions and the bundled in-app library. Policies use the service name **Alphajournal**, the contact **h82292245@gmail.com**, and the effective date **9 November 2026**. No draft labels or unresolved bracketed fields appear in the current documents.
+This pack contains **23 complete documents**, readable Markdown editions and the bundled in-app library. Policies use the service name **Alphajournal**, the contact **alphajournalin@gmail.com**, and the effective date **9 November 2026**. No draft labels or unresolved bracketed fields appear in the current documents.
 
 The `/settings_help` page provides search, topic selection and full-width title-and-arrow navigation. Public `/help` and `/help/:document` routes make the same documents available without signing in. Document details contain the full text, an update date, expandable sections and support information.
 

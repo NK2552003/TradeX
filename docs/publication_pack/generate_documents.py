@@ -17,8 +17,8 @@ from docx.oxml.ns import qn
 
 OUT = Path(__file__).resolve().parent
 ENTITY = "Alphajournal"
-EMAIL = "h82292245@gmail.com"
-PRIVACY_EMAIL = "h82292245@gmail.com"
+EMAIL = "alphajournalin@gmail.com"
+PRIVACY_EMAIL = "alphajournalin@gmail.com"
 DOMAIN = "alphajournal.in"
 DATE = "9 November 2026"
 
@@ -99,7 +99,7 @@ def build(filename, spec):
     r.font.size = Pt(8.5)
     r.font.color.rgb = RGBColor(85, 85, 85)
     doc.add_paragraph(spec["intro"])
-    scope = doc.add_paragraph("Applies to Alphajournal. Contact: h82292245@gmail.com.")
+    scope = doc.add_paragraph("Applies to Alphajournal. Contact: alphajournalin@gmail.com.")
     scope.paragraph_format.space_after = Pt(7 if compact else 10)
     scope.runs[0].italic = True
     number = int(filename[:2])

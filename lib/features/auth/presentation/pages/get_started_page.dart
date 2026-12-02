@@ -1329,7 +1329,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
           category: 'general',
           question: 'How do I contact the AlphaJournal team?',
           answer:
-              'Reach our support and desk onboarding team anytime via the Support center in Settings or at support@alphajournal.in.',
+              'Reach our support and desk onboarding team anytime via the Support center in Settings or at alphajournalin@gmail.com.',
         ),
       ],
     ),

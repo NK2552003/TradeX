@@ -128,7 +128,7 @@ class AlphaJournalFooter extends StatelessWidget {
                 ),
                 SizedBox(height: context.sp(theme.spacing.xxs)),
                 Text(
-                  'AlphaJournal is a self-directed trading journal and educational research platform. It is NOT a SEBI-registered Investment Adviser, Research Analyst, Portfolio Manager, or Stock Broker. Nothing on this platform—including AI Copilot outputs, calculators, or community posts—constitutes investment, legal, or tax advice. Derivatives (F&O) trading carries substantial risk of capital loss. For community content, AlphaJournal acts as an intermediary under Section 79 of the IT Act, 2000. Statutory Grievance Officer (IT Rules 2021 / DPDP Act 2023 / CPA 2019): support@alphajournal.in (24h ack · 15-day resolution).',
+                  'AlphaJournal is a self-directed trading journal and educational research platform. It is NOT a SEBI-registered Investment Adviser, Research Analyst, Portfolio Manager, or Stock Broker. Nothing on this platform—including AI Copilot outputs, calculators, or community posts—constitutes investment, legal, or tax advice. Derivatives (F&O) trading carries substantial risk of capital loss. For community content, AlphaJournal acts as an intermediary under Section 79 of the IT Act, 2000. Statutory Grievance Officer (IT Rules 2021 / DPDP Act 2023 / CPA 2019): alphajournalin@gmail.com (24h ack · 15-day resolution).',
                   style: context.uiText.caption.copyWith(
                     color: colors.foregroundSubtle,
                     fontSize: 11.0,

@@ -6,7 +6,7 @@ This policy explains how Alphajournal handles information when you use our websi
 
 ## Who we are and how to contact us
 
-Alphajournal operates the service described in this policy. For support, privacy questions or a grievance, email h82292245@gmail.com with the subject Privacy request. Tell us the issue and the outcome you seek. We may need to verify that you control the relevant account before disclosing or changing personal information. This policy takes effect on 9 November 2026.
+Alphajournal operates the service described in this policy. For support, privacy questions or a grievance, email alphajournalin@gmail.com with the subject Privacy request. Tell us the issue and the outcome you seek. We may need to verify that you control the relevant account before disclosing or changing personal information. This policy takes effect on 9 November 2026.
 
 ## Information you provide
 
@@ -38,7 +38,7 @@ We keep account information and user content for the service while the account i
 
 ## Your choices and requests
 
-Use Privacy settings to review visibility and available export or deletion controls. Use Cookie preferences in Help and policies to withdraw optional choices on this device. For access, correction, erasure, export, information about processing or a grievance, email h82292245@gmail.com. Rights, verification, exceptions and response periods depend on the law that applies to your request. If information must be retained, we will explain the relevant reason where legally permitted. Withdrawal does not retrospectively invalidate earlier processing.
+Use Privacy settings to review visibility and available export or deletion controls. Use Cookie preferences in Help and policies to withdraw optional choices on this device. For access, correction, erasure, export, information about processing or a grievance, email alphajournalin@gmail.com. Rights, verification, exceptions and response periods depend on the law that applies to your request. If information must be retained, we will explain the relevant reason where legally permitted. Withdrawal does not retrospectively invalidate earlier processing.
 
 ## Children and account safety
 

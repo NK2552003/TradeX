@@ -46,4 +46,4 @@ Before advertising is enabled, applicable provider and regional controls must al
 
 ## Inventory changes and contact
 
-The Storage Vendor and Retention Register describes known first-party records and the planned provider. Active vendor records and durations depend on the deployed integration and must be disclosed when enabled; example vendor cookie names are not presented as observed facts. We will update this policy for material changes and renew choices where required. Contact h82292245@gmail.com for questions or requests concerning previously collected information.
+The Storage Vendor and Retention Register describes known first-party records and the planned provider. Active vendor records and durations depend on the deployed integration and must be disclosed when enabled; example vendor cookie names are not presented as observed facts. We will update this policy for material changes and renew choices where required. Contact alphajournalin@gmail.com for questions or requests concerning previously collected information.

@@ -14,7 +14,7 @@ A subscription renews only according to the terms shown when you purchase it. If
 
 ## How to cancel
 
-For an Apple or Google store purchase, use that store’s subscription management controls for the purchasing account. For another billing provider, use the management or cancellation route shown on the receipt or in Billing settings. If you cannot locate it, email h82292245@gmail.com with the transaction reference. Uninstalling, logging out or submitting account deletion is not a substitute for cancelling renewal.
+For an Apple or Google store purchase, use that store’s subscription management controls for the purchasing account. For another billing provider, use the management or cancellation route shown on the receipt or in Billing settings. If you cannot locate it, email alphajournalin@gmail.com with the transaction reference. Uninstalling, logging out or submitting account deletion is not a substitute for cancelling renewal.
 
 ## What cancellation changes
 
@@ -22,7 +22,7 @@ Cancellation normally stops the next renewal under the provider’s terms; it do
 
 ## Requesting a refund review
 
-For store purchases, use the store’s refund process where it controls the payment. For other purchases, contact h82292245@gmail.com with the account email, date, amount, transaction reference and reason. Do not include full card or bank details. We review the purchase conditions, the issue, provider rules and applicable consumer rights; this policy does not create an unconditional refund promise or remove a statutory entitlement.
+For store purchases, use the store’s refund process where it controls the payment. For other purchases, contact alphajournalin@gmail.com with the account email, date, amount, transaction reference and reason. Do not include full card or bank details. We review the purchase conditions, the issue, provider rules and applicable consumer rights; this policy does not create an unconditional refund promise or remove a statutory entitlement.
 
 ## Duplicate charges and missing access
 

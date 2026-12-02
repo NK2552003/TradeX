@@ -9,6 +9,7 @@ import 'package:alphajournal/features/settings/data/cookie_notice_content.dart';
 import 'package:alphajournal/features/settings/presentation/pages/shared/help_about_page.dart';
 import 'package:alphajournal/features/settings/presentation/widgets/help/cookie_preferences_dialog.dart';
 import 'package:alphajournal/features/settings/presentation/widgets/help/help_issue_report_card.dart';
+import 'package:alphajournal/features/settings/presentation/widgets/help/help_support_card.dart';
 import 'package:alphajournal/features/settings/presentation/widgets/help/publication_reader.dart';
 
 void main() {
@@ -29,6 +30,21 @@ void main() {
         true,
       );
       expect(docs.singleWhere((d) => d.id == 'privacy').status, 'Policy');
+      expect(HelpSupportCard.email, 'alphajournalin@gmail.com');
+      final Uri reportUri = HelpIssueReportBuilder.buildEmailReportUri(
+        category: HelpIssueCategory.bugReport,
+        summary: 'Test summary',
+        details: 'Test details',
+      );
+      expect(reportUri.path, 'alphajournalin@gmail.com');
+      expect(
+        docs.singleWhere((d) => d.id == 'support').matches('alphajournalin@gmail.com'),
+        isTrue,
+      );
+      for (final doc in docs) {
+        expect(doc.matches('h82292245@gmail.com'), isFalse);
+        expect(doc.matches('support@alphajournal.in'), isFalse);
+      }
     },
   );
 

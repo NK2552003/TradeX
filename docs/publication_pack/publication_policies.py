@@ -1,5 +1,5 @@
 """User-facing policies. Operational implementation notes belong in guides."""
-CONTACT = 'h82292245@gmail.com'
+CONTACT = 'alphajournalin@gmail.com'
 DATE = '9 November 2026'
 
 POLICIES = {

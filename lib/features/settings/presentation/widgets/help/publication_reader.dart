@@ -320,7 +320,7 @@ class _PublicationReaderState extends State<PublicationReader> {
                   ),
                   SizedBox(height: context.sp(theme.spacing.xxs)),
                   Text(
-                    'For compliance inquiries, DPDP Act, 2023 data principal requests, or formal notices, contact us at support@alphajournal.in.',
+                    'For compliance inquiries, DPDP Act, 2023 data principal requests, or formal notices, contact us at alphajournalin@gmail.com.',
                     style: context.uiText.caption.copyWith(
                       color: colors.foregroundMuted,
                       height: 1.5,

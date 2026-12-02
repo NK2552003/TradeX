@@ -38,7 +38,7 @@ Check connectivity and whether you are signed in to the expected account. Keep t
 
 ## How do I export or delete data
 
-Open Privacy settings and use the available export and deletion controls. Review the deletion scope and confirmation carefully. Download and inspect any export before destructive actions. Billing cancellation and account deletion are separate. If a control is unavailable, request help at h82292245@gmail.com; response timing and identity verification depend on the request and applicable law.
+Open Privacy settings and use the available export and deletion controls. Review the deletion scope and confirmation carefully. Download and inspect any export before destructive actions. Billing cancellation and account deletion are separate. If a control is unavailable, request help at alphajournalin@gmail.com; response timing and identity verification depend on the request and applicable law.
 
 ## How do I change cookies or install the app
 
@@ -46,4 +46,4 @@ Use Cookie preferences in Help and policies to save or reject optional choices. 
 
 ## Where can I get help
 
-Search this library by topic or policy text. For assistance email h82292245@gmail.com with the screen, problem, expected behaviour, time and device details. Support does not ask for passwords or one-time codes. No guaranteed response SLA or market-data performance is implied by this guide.
+Search this library by topic or policy text. For assistance email alphajournalin@gmail.com with the screen, problem, expected behaviour, time and device details. Support does not ask for passwords or one-time codes. No guaranteed response SLA or market-data performance is implied by this guide.

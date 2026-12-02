@@ -38,4 +38,4 @@ Use your operating system or browser app manager to remove the installed app or 
 
 ## Troubleshooting
 
-If Install app is unavailable, check whether the app is already installed, open it in a regular browser window instead of an embedded or private browser, and try the browser menu. Organisation-managed devices can restrict installation. If installation fails, continue in the browser and send a redacted description with browser and OS versions to h82292245@gmail.com.
+If Install app is unavailable, check whether the app is already installed, open it in a regular browser window instead of an embedded or private browser, and try the browser menu. Organisation-managed devices can restrict installation. If installation fails, continue in the browser and send a redacted description with browser and OS versions to alphajournalin@gmail.com.

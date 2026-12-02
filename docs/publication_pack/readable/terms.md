@@ -42,4 +42,4 @@ You may stop using the service, cancel renewal through the appropriate billing c
 
 ## Questions disputes and updates
 
-Contact h82292245@gmail.com with service concerns and relevant account or transaction references. We aim to resolve issues through a documented review; you retain any statutory complaint or legal remedies. These terms are intended for an India-first service and are subject to applicable Indian law and mandatory protections in your jurisdiction. We do not require an unconfirmed exclusive court venue or impose a fixed contractual liability cap here. Material changes will be communicated where required.
+Contact alphajournalin@gmail.com with service concerns and relevant account or transaction references. We aim to resolve issues through a documented review; you retain any statutory complaint or legal remedies. These terms are intended for an India-first service and are subject to applicable Indian law and mandatory protections in your jurisdiction. We do not require an unconfirmed exclusive court venue or impose a fixed contractual liability cap here. Material changes will be communicated where required.

@@ -56,6 +56,13 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
   List<CommunityNewsItem> _prependedStories = const <CommunityNewsItem>[];
   bool _checkingNewStories = false;
   bool _loadingNewStories = false;
+  final Map<int, bool> _tabScrolledDown = <int, bool>{};
+
+  void _setTabScrolledDown(int tabIndex, bool scrolled) {
+    if ((_tabScrolledDown[tabIndex] ?? false) == scrolled) return;
+    if (!mounted) return;
+    setState(() => _tabScrolledDown[tabIndex] = scrolled);
+  }
 
   static const int _newsTabIndex = 3;
   static const Set<String> _cryptoTickers = <String>{
@@ -188,7 +195,10 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
 
   void _scrollTabToTop(int tabIndex) {
     final ScrollController? controller = _scrollControllerForTab(tabIndex);
-    if (controller == null || !controller.hasClients) return;
+    if (controller == null || !controller.hasClients) {
+      _setTabScrolledDown(tabIndex, false);
+      return;
+    }
     if (MediaQuery.disableAnimationsOf(context)) {
       controller.jumpTo(0);
     } else {
@@ -360,36 +370,77 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
                 )
               : null);
 
-    return CommunityFloatingTabShell(
-      banner: widget.repository.refreshError != null
-          ? UiCallout(
-              title: 'Community could not refresh',
-              message: widget.repository.refreshError!,
-              intent: UiIntent.warning,
-            )
-          : null,
-      tabBar: _buildFloatingBar(context, theme, isMobile),
-      belowTabBar: newPostsControl,
-      body: TabBarView(
-        controller: _subTabController,
-        physics: context.uiRes.isDesktop
-            ? const NeverScrollableScrollPhysics()
-            : null,
-        children: <Widget>[
-          // Tab 0: For you
-          _CommunityKeepAliveTab(child: _buildForYouTab()),
-          // Tab 1: Following
-          _CommunityKeepAliveTab(child: _buildFollowingTab()),
-          // Tab 2: Signals & Setups
-          _CommunityKeepAliveTab(child: _buildSignalsTab()),
-          // Tab 3: Market News
-          _CommunityKeepAliveTab(child: _buildNewsTab()),
-          // Tab 4: Crypto
-          _CommunityKeepAliveTab(child: _buildCryptoTab()),
-          // Tab 5: Equities
-          _CommunityKeepAliveTab(child: _buildEquitiesTab()),
-        ],
-      ),
+    final bool isDesktop = context.uiRes.isDesktop;
+    final bool showDesktopComposeFab =
+        isDesktop &&
+        !isNewsTab &&
+        (_tabScrolledDown[_subTabController.index] ?? false);
+
+    return Stack(
+      children: <Widget>[
+        CommunityFloatingTabShell(
+          banner: widget.repository.refreshError != null
+              ? UiCallout(
+                  title: 'Community could not refresh',
+                  message: widget.repository.refreshError!,
+                  intent: UiIntent.warning,
+                )
+              : null,
+          tabBar: _buildFloatingBar(context, theme, isMobile),
+          belowTabBar: newPostsControl,
+          body: TabBarView(
+            controller: _subTabController,
+            physics: isDesktop ? const NeverScrollableScrollPhysics() : null,
+            children: <Widget>[
+              // Tab 0: For you
+              _CommunityKeepAliveTab(child: _buildForYouTab()),
+              // Tab 1: Following
+              _CommunityKeepAliveTab(child: _buildFollowingTab()),
+              // Tab 2: Signals & Setups
+              _CommunityKeepAliveTab(child: _buildSignalsTab()),
+              // Tab 3: Market News
+              _CommunityKeepAliveTab(child: _buildNewsTab()),
+              // Tab 4: Crypto
+              _CommunityKeepAliveTab(child: _buildCryptoTab()),
+              // Tab 5: Equities
+              _CommunityKeepAliveTab(child: _buildEquitiesTab()),
+            ],
+          ),
+        ),
+        if (isDesktop)
+          Positioned(
+            right: context.sp(theme.spacing.lg),
+            bottom: context.sp(theme.spacing.lg),
+            child: AnimatedSwitcher(
+              duration: reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 200),
+              switchInCurve: Curves.easeOutCubic,
+              switchOutCurve: Curves.easeInCubic,
+              transitionBuilder: (Widget child, Animation<double> animation) {
+                if (reduceMotion) return child;
+                return FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(
+                    scale: Tween<double>(
+                      begin: 0.85,
+                      end: 1.0,
+                    ).animate(animation),
+                    child: child,
+                  ),
+                );
+              },
+              child: showDesktopComposeFab
+                  ? _DesktopFloatingComposeButton(
+                      key: const ValueKey<String>(
+                        'desktop-floating-compose-btn',
+                      ),
+                      onPressed: () => _openComposer(context),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ),
+      ],
     );
   }
 
@@ -692,6 +743,8 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
       onTagTap: widget.onTagTap,
       onQuote: (post) => _openComposerWithQuote(context, post),
       onRefresh: _refresh,
+      onScrolledPastHeaderChanged: (bool scrolled) =>
+          _setTabScrolledDown(0, scrolled),
     );
 
     return Align(
@@ -733,6 +786,8 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
           onTagTap: widget.onTagTap,
           onQuote: (post) => _openComposerWithQuote(context, post),
           onRefresh: _refresh,
+          onScrolledPastHeaderChanged: (bool scrolled) =>
+              _setTabScrolledDown(1, scrolled),
           emptyState: const CommunityEmptyState(
             icon: Icons.person_add_outlined,
             title: 'No posts yet',
@@ -778,6 +833,8 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
           onTagTap: widget.onTagTap,
           onQuote: (post) => _openComposerWithQuote(context, post),
           onRefresh: _refresh,
+          onScrolledPastHeaderChanged: (bool scrolled) =>
+              _setTabScrolledDown(2, scrolled),
           emptyState: const CommunityEmptyState(
             icon: Icons.candlestick_chart_rounded,
             title: 'No trade signals found',
@@ -940,6 +997,8 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
           onTagTap: widget.onTagTap,
           onQuote: (post) => _openComposerWithQuote(context, post),
           onRefresh: _refresh,
+          onScrolledPastHeaderChanged: (bool scrolled) =>
+              _setTabScrolledDown(4, scrolled),
           emptyState: const CommunityEmptyState(
             icon: Icons.currency_bitcoin_rounded,
             title: 'No crypto setups found',
@@ -989,10 +1048,63 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
           onTagTap: widget.onTagTap,
           onQuote: (post) => _openComposerWithQuote(context, post),
           onRefresh: _refresh,
+          onScrolledPastHeaderChanged: (bool scrolled) =>
+              _setTabScrolledDown(5, scrolled),
           emptyState: const CommunityEmptyState(
             icon: Icons.show_chart_rounded,
             title: 'No equities setups found',
             message: 'Posts tagged with equity tickers will appear here.',
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Threads-style monochrome floating `+` Create Post button shown at the bottom
+/// right of the desktop feed once the user scrolls past the inline composer.
+class _DesktopFloatingComposeButton extends StatelessWidget {
+  const _DesktopFloatingComposeButton({super.key, required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final UiTheme theme = context.ui;
+    final UiColors colors = theme.colors;
+    final BorderRadius radius = BorderRadius.circular(context.sz(16));
+
+    return Tooltip(
+      message: 'Create post',
+      child: Semantics(
+        button: true,
+        label: 'Create post',
+        child: Material(
+          color: colors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: radius,
+            side: BorderSide(
+              color: colors.border.withValues(alpha: 0.9),
+              width: theme.borders.hairline,
+            ),
+          ),
+          child: InkWell(
+            onTap: onPressed,
+            borderRadius: radius,
+            hoverColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+            splashColor: Colors.transparent,
+            child: SizedBox(
+              width: context.sz(52),
+              height: context.sz(52),
+              child: Center(
+                child: Icon(
+                  Icons.add_rounded,
+                  size: context.sz(26),
+                  color: colors.foreground,
+                ),
+              ),
+            ),
           ),
         ),
       ),

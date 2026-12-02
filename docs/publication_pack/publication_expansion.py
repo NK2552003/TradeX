@@ -1,7 +1,7 @@
 """Additional publication content shared by Word, Markdown and in-app readers."""
 
 UPDATED = '2026-11-09'
-CONTACT = 'h82292245@gmail.com'
+CONTACT = 'alphajournalin@gmail.com'
 
 
 def extend_documents(docs, policy):

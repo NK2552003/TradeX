@@ -6,7 +6,7 @@ This policy explains how to request account closure, review the scope of deletio
 
 ## Requesting deletion
 
-Open Privacy settings and follow the available account-deletion flow. Review the selected account, content categories and confirmation carefully before submitting. If the control is unavailable or you cannot access the account, email h82292245@gmail.com with the subject Account deletion request. We may require proportionate identity verification to prevent unauthorised deletion. Effective date: 9 November 2026.
+Open Privacy settings and follow the available account-deletion flow. Review the selected account, content categories and confirmation carefully before submitting. If the control is unavailable or you cannot access the account, email alphajournalin@gmail.com with the subject Account deletion request. We may require proportionate identity verification to prevent unauthorised deletion. Effective date: 9 November 2026.
 
 ## Export before deletion
 
@@ -30,7 +30,7 @@ Removal from active systems and expiry from backups can occur on different cycle
 
 ## Billing installation and consent
 
-Cancel renewals through the relevant store or billing provider; deletion or uninstall does not itself cancel a subscription. Removing the browser app does not delete your server account. Rejecting cookies stops future optional processing under the connected controls and does not erase all historical information. For a separate privacy request, contact h82292245@gmail.com.
+Cancel renewals through the relevant store or billing provider; deletion or uninstall does not itself cancel a subscription. Removing the browser app does not delete your server account. Rejecting cookies stops future optional processing under the connected controls and does not erase all historical information. For a separate privacy request, contact alphajournalin@gmail.com.
 
 ## Issues and follow-up
 

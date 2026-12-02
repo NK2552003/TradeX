@@ -6,7 +6,7 @@ Use the following routes to report a problem, dispute a transaction, request pri
 
 ## Current contact
 
-Email h82292245@gmail.com for support, privacy, advertising and security concerns. Use a clear subject such as Account support, Billing review, Privacy request, Security report or Advertising report. This mailbox is the current contact supplied by the operator; no delivery or response-time guarantee is implied.
+Email alphajournalin@gmail.com for support, privacy, advertising and security concerns. Use a clear subject such as Account support, Billing review, Privacy request, Security report or Advertising report. This mailbox is the current contact supplied by the operator; no delivery or response-time guarantee is implied.
 
 ## Information to include
 

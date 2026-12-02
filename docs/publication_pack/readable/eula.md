@@ -26,4 +26,4 @@ Grant device access only when using a feature that needs it. Installation does n
 
 ## Termination and consumer rights
 
-The license ends when your authorised access ends or you materially breach applicable terms, subject to required notice and legal rights. Stop using the software when the license ends. Nothing excludes mandatory consumer protections or liability that cannot be excluded. Contact h82292245@gmail.com for license or support questions.
+The license ends when your authorised access ends or you materially breach applicable terms, subject to required notice and legal rights. Stop using the software when the license ends. Nothing excludes mandatory consumer protections or liability that cannot be excluded. Contact alphajournalin@gmail.com for license or support questions.

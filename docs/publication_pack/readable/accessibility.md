@@ -6,7 +6,7 @@ Adjust the experience and understand what device access means before granting it
 
 ## Reading and navigation
 
-Use browser zoom, system text sizing, keyboard navigation and your screen reader as appropriate. The help library uses headings, labelled controls and expandable sections. If content is clipped or a control is difficult to reach, report the screen, device, text scale and assistive technology to h82292245@gmail.com. No independent accessibility certification is claimed.
+Use browser zoom, system text sizing, keyboard navigation and your screen reader as appropriate. The help library uses headings, labelled controls and expandable sections. If content is clipped or a control is difficult to reach, report the screen, device, text scale and assistive technology to alphajournalin@gmail.com. No independent accessibility certification is claimed.
 
 ## Theme and motion
 
