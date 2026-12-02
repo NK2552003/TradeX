@@ -82,7 +82,7 @@ class _CommunityModerationListPageState
                   ],
                 ),
               ),
-              const UiDivider(),
+              SizedBox(height: context.sp(theme.spacing.xs)),
               Expanded(
                 child: _selectedTab == 0
                     ? _buildMutedView(mutedList)

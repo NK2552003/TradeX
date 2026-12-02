@@ -366,7 +366,7 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
             ],
           ),
         ),
-        const UiDivider(),
+        SizedBox(height: context.sp(theme.spacing.xs)),
         if (_loadingLeaderboard && entries.isEmpty)
           Expanded(child: UiSkeleton.settingsList(showHeader: false, rows: 6))
         else if (entries.isEmpty)
@@ -465,83 +465,81 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
 
     final colors = theme.colors;
     final double frameRadius = context.sz(20);
-    final BorderSide side = BorderSide(
-      color: colors.border.withValues(alpha: 0.72),
-      width: theme.borders.hairline,
-    );
+    final Color borderColor = colors.border.withValues(alpha: 0.72);
     final double hPad = context.sp(
       isMobile ? theme.spacing.xs : theme.spacing.md,
     );
+    final EdgeInsets mediaPad = MediaQuery.paddingOf(context);
+    final double bottomInset =
+        mediaPad.bottom + context.sp(isMobile ? theme.spacing.sm : theme.spacing.md);
 
-    final Widget content = ListView.builder(
-      padding: EdgeInsets.fromLTRB(
-        hPad,
-        effectiveTop + context.sp(theme.spacing.xs),
-        hPad,
-        context.sp(theme.spacing.lg),
+    final Widget innerList = MediaQuery.removePadding(
+      context: context,
+      removeTop: true,
+      removeBottom: true,
+      child: ListView.separated(
+        padding: EdgeInsets.zero,
+        physics: const AlwaysScrollableScrollPhysics(),
+        itemCount: traders.length,
+        separatorBuilder: (_, _) => const UiDivider(spacing: 0),
+        itemBuilder: (BuildContext ctx, int index) {
+          final trader = traders[index];
+          final bool isSelf =
+              trader.id.isNotEmpty &&
+              trader.id == widget.repository.currentAuthor.id;
+          return CommunityTraderCard(
+            trader: trader,
+            borderless: true,
+            onTap: () => widget.onAuthorTap?.call(trader),
+            onFollow: isSelf
+                ? null
+                : () => widget.repository.toggleFollow(trader.id),
+          );
+        },
       ),
-      itemCount: traders.length + (sectionTitle != null ? 1 : 0),
-      itemBuilder: (BuildContext ctx, int rawIndex) {
-        if (sectionTitle != null && rawIndex == 0) {
-          return Padding(
+    );
+
+    final Widget content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SizedBox(height: effectiveTop + context.sp(theme.spacing.xs)),
+        if (sectionTitle != null)
+          Padding(
             padding: EdgeInsets.fromLTRB(
-              ctx.sp(theme.spacing.xs),
-              ctx.sp(theme.spacing.xs),
-              ctx.sp(theme.spacing.xs),
-              ctx.sp(theme.spacing.sm),
+              hPad + context.sp(theme.spacing.xs),
+              0,
+              hPad + context.sp(theme.spacing.xs),
+              context.sp(theme.spacing.xs),
             ),
             child: Text(
               sectionTitle,
-              style: ctx.uiText.bodyStrong.copyWith(
+              style: context.uiText.bodyStrong.copyWith(
                 color: colors.foregroundMuted,
                 fontWeight: FontWeight.w600,
-                fontSize: ctx.fs(14),
+                fontSize: context.fs(14),
               ),
             ),
-          );
-        }
-        final int index = sectionTitle != null ? rawIndex - 1 : rawIndex;
-        final trader = traders[index];
-        final bool isFirst = index == 0;
-        final bool isLast = index == traders.length - 1;
-        final bool isSelf =
-            trader.id.isNotEmpty &&
-            trader.id == widget.repository.currentAuthor.id;
-        final BorderRadius itemRadius = BorderRadius.vertical(
-          top: isFirst ? Radius.circular(frameRadius) : Radius.zero,
-          bottom: isLast ? Radius.circular(frameRadius) : Radius.zero,
-        );
-
-        return DecoratedBox(
-          decoration: BoxDecoration(
-            color: Colors.transparent,
-            borderRadius: itemRadius,
-            border: Border(
-              left: side,
-              right: side,
-              top: isFirst ? side : BorderSide.none,
-              bottom: isLast ? side : BorderSide.none,
-            ),
           ),
-          child: ClipRRect(
-            borderRadius: itemRadius,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                if (!isFirst) const UiDivider(spacing: 0),
-                CommunityTraderCard(
-                  trader: trader,
-                  borderless: true,
-                  onTap: () => widget.onAuthorTap?.call(trader),
-                  onFollow: isSelf
-                      ? null
-                      : () => widget.repository.toggleFollow(trader.id),
+        Expanded(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(hPad, 0, hPad, bottomInset),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.transparent,
+                borderRadius: BorderRadius.circular(frameRadius),
+                border: Border.all(
+                  color: borderColor,
+                  width: theme.borders.hairline,
                 ),
-              ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(frameRadius),
+                child: innerList,
+              ),
             ),
           ),
-        );
-      },
+        ),
+      ],
     );
 
     return Align(

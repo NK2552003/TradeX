@@ -416,28 +416,60 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
       );
     }
     final UiTheme theme = context.ui;
-    return ListView.separated(
-      padding: EdgeInsets.all(context.sp(theme.spacing.md)),
-      itemCount: authors.length,
-      separatorBuilder: (_, _) => const UiDivider(spacing: 0),
-      itemBuilder: (ctx, idx) {
-        final rawAuthor = authors[idx];
-        final bool isSelf = rawAuthor.id.isNotEmpty && rawAuthor.id == myId;
-        final bool liveFollowing = widget.repository.isFollowing(rawAuthor.id);
-        final CommunityAuthor author = rawAuthor.copyWith(
-          isFollowing: liveFollowing,
-        );
-        return Padding(
-          padding: EdgeInsets.symmetric(vertical: ctx.sp(theme.spacing.sm)),
-          child: CommunityTraderRow(
-            trader: author,
-            onTap: () => widget.onAuthorTap?.call(author),
-            onFollow: isSelf
-                ? null
-                : () => widget.repository.toggleFollow(author.id),
+    final colors = theme.colors;
+    final bool isMobile = context.uiRes.isMobile;
+    final double frameRadius = context.sz(20);
+    final double hPad = context.sp(
+      isMobile ? theme.spacing.xs : theme.spacing.sm,
+    );
+    final double bottomInset =
+        MediaQuery.paddingOf(context).bottom +
+        context.sp(isMobile ? theme.spacing.sm : theme.spacing.md);
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        hPad,
+        context.sp(theme.spacing.xs),
+        hPad,
+        bottomInset,
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(frameRadius),
+          border: Border.all(
+            color: colors.border.withValues(alpha: 0.72),
+            width: theme.borders.hairline,
           ),
-        );
-      },
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(frameRadius),
+          child: ListView.separated(
+            padding: EdgeInsets.zero,
+            itemCount: authors.length,
+            separatorBuilder: (_, _) => const UiDivider(spacing: 0),
+            itemBuilder: (ctx, idx) {
+              final rawAuthor = authors[idx];
+              final bool isSelf =
+                  rawAuthor.id.isNotEmpty && rawAuthor.id == myId;
+              final bool liveFollowing = widget.repository.isFollowing(
+                rawAuthor.id,
+              );
+              final CommunityAuthor author = rawAuthor.copyWith(
+                isFollowing: liveFollowing,
+              );
+              return CommunityTraderCard(
+                trader: author,
+                borderless: true,
+                onTap: () => widget.onAuthorTap?.call(author),
+                onFollow: isSelf
+                    ? null
+                    : () => widget.repository.toggleFollow(author.id),
+              );
+            },
+          ),
+        ),
+      ),
     );
   }
 }

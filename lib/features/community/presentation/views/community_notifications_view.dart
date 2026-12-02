@@ -116,7 +116,6 @@ class _CommunityNotificationsViewState
           ),
         ),
         SizedBox(height: context.sp(theme.spacing.xs)),
-        if (context.uiRes.isMobile) const UiDivider(),
 
         Expanded(
           child: widget.repository.isLoading && allNotifications.isEmpty

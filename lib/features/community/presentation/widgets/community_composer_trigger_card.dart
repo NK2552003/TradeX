@@ -186,7 +186,6 @@ class CommunityComposerTriggerCard extends StatelessWidget {
             ],
           ),
         ),
-        const UiDivider(spacing: 0),
       ],
     );
   }

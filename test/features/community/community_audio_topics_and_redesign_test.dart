@@ -10,6 +10,7 @@ import 'package:alphajournal/features/community/presentation/views/community_fol
 import 'package:alphajournal/features/community/presentation/views/community_hashtag_page.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_audio_attachment_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_composer_card.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_composer_trigger_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_engagement_bar.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_feed_list.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_sidebar_widgets.dart';
@@ -266,12 +267,17 @@ void main() {
         await tester.pump();
 
         // Outlined inner feed frame present with transparent background (matches outer canvas)
+        // and wraps the inner scrollable list so the frame itself stays sticky.
         final frameFinder = find.byKey(
           const ValueKey<String>('community-feed-inner-frame'),
         );
         expect(frameFinder, findsOneWidget);
         final frameBox = tester.widget<DecoratedBox>(frameFinder);
         expect((frameBox.decoration as BoxDecoration).color, Colors.transparent);
+        expect(
+          find.descendant(of: frameFinder, matching: find.byType(UiLazyList)),
+          findsOneWidget,
+        );
 
         // Engagement bar inside post card has no inner top border line
         final engagementBar = tester.widget<CommunityEngagementBar>(
@@ -628,6 +634,26 @@ void main() {
           findsNothing,
         );
         expect(find.text('No comments yet'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'CommunityComposerTriggerCard omits straight bottom divider above sticky feed container',
+      (WidgetTester tester) async {
+        final me = _author('me-1', 'Nitish', 'nitish');
+        await tester.pumpWidget(
+          _wrap(
+            CommunityComposerTriggerCard(
+              currentUser: me,
+              onTap: (_) {},
+            ),
+            width: 700,
+          ),
+        );
+        await tester.pump();
+
+        expect(find.byType(UiDivider), findsNothing);
         expect(tester.takeException(), isNull);
       },
     );
