@@ -63,14 +63,15 @@ def sanitize_public_text(text: str) -> str:
 
 
 def extract_changelog_section(changelog_text: str, version: str) -> str:
-    """Return the markdown body for `## [<version>]` or fall back to `Unreleased`."""
+    """Return the markdown body for `## [<version>]`."""
     matches = list(RELEASE_HEADER_RE.finditer(changelog_text))
     target_key = version.lstrip("vV")
-    for idx, match in enumerate(matches):
+    for match in matches:
         heading = match.group(1).strip()
         if heading.lower() == target_key.lower():
             start = match.end()
-            end = matches[idx + 1].start() if idx + 1 < len(matches) else len(changelog_text)
+            next_h2 = re.search(r"^## ", changelog_text[start:], re.MULTILINE)
+            end = start + next_h2.start() if next_h2 is not None else len(changelog_text)
             body = changelog_text[start:end].strip()
             # Strip trailing markdown reference links if present
             body = re.sub(r"(?:\n^\[[^\]]+\]:\s*\S+\s*$)+", "", body, flags=re.MULTILINE).strip()
@@ -98,7 +99,8 @@ def extract_highlights(changelog_text: str, version: str, *, max_items: int = 6)
             bullet = re.sub(r"`([^`]+)`", r"\1", bullet)
             bullet = sanitize_public_text(bullet)
             if len(bullet) > 180:
-                bullet = bullet[:177].rstrip() + "..."
+                clipped = bullet[:177].rsplit(" ", 1)[0].rstrip(" ,;:-")
+                bullet = (clipped or bullet[:177].rstrip()) + "..."
             if bullet and bullet not in highlights:
                 highlights.append(bullet)
             if len(highlights) >= max_items:

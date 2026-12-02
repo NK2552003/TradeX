@@ -111,3 +111,18 @@ releases newer than the published latest release.
 `scripts/prepare_client_config.py` also synchronizes the web entry before a
 production web build. The update manifest is a small static HTTPS asset and
 must not be replaced with a Supabase query.
+
+### Release, packaging, and CI/CD automation (`scripts/release/`)
+
+- `scripts/release/version_manager.py` — Parses, bumps, validates, and formats the canonical `pubspec.yaml` version (`1.0.0-beta+1`) across SemVer, Git tags, Debian, RPM, and Windows numeric versions.
+- `scripts/release/generate_checksums.py` — Classifies built artifacts in `dist/`, computes `SHA256SUMS.txt`, and writes `release-artifacts.json`.
+- `scripts/release/generate_changelog.py` — Promotes `[Unreleased]` in `CHANGELOG.md`, extracts update highlights, and renders full GitHub Release notes (`RELEASE_NOTES.md`).
+- `scripts/release/package_macos.sh` — Builds and packages macOS `.dmg` (local unsigned/ad-hoc or Developer ID signed) and `.zip`.
+- `scripts/release/package_windows.ps1` — Builds and packages Windows Inno Setup `.exe`, portable `.zip`, and `.msix`.
+- `scripts/release/package_linux.sh` — Builds and packages Linux `.AppImage`, `.deb`, `.rpm`, and `.tar.gz`.
+- `scripts/release/package_android.sh` — Builds and packages Android universal `.apk`, split-ABI `.apk`s (`arm64-v8a`, `armeabi-v7a`, `x86_64`), and `.aab`.
+- `scripts/release/package_web.sh` — Builds and archives the static Flutter Web bundle (`.tar.gz` and `.zip`).
+- `scripts/release/package_ios.sh` — Builds and packages an unsigned iOS `.ipa` (`--no-codesign`).
+- `scripts/release/build_local_release.sh` — Runs all in-scope local builds on the current host, computes checksums, updates `dist/app-update.json`, and generates `dist/RELEASE_NOTES.md`.
+
+See [`docs/release-cicd-pipeline.md`](../docs/release-cicd-pipeline.md) for full workflow documentation.

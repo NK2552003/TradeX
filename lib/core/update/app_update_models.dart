@@ -58,6 +58,25 @@ class AppSemanticVersion implements Comparable<AppSemanticVersion> {
   final int patch;
   final List<String> prerelease;
 
+  bool get isPrerelease => prerelease.isNotEmpty;
+
+  String get channel {
+    if (prerelease.isEmpty) return 'stable';
+    final first = prerelease.first.toLowerCase();
+    if (first.startsWith('alpha')) return 'alpha';
+    if (first.startsWith('beta')) return 'beta';
+    if (first.startsWith('rc')) return 'rc';
+    return 'preview';
+  }
+
+  String get channelDisplay => switch (channel) {
+    'alpha' => 'Alpha',
+    'beta' => 'Beta',
+    'rc' => 'Release Candidate',
+    'preview' => 'Preview',
+    _ => 'Stable',
+  };
+
   @override
   int compareTo(AppSemanticVersion other) {
     for (final comparison in <int>[
@@ -119,6 +138,83 @@ class AppBuildIdentity {
   final int buildNumber;
 
   String get displayVersion => '${version.toString()}+$buildNumber';
+  String get channel => version.channel;
+  String get channelDisplay => version.channelDisplay;
+  bool get isPrerelease => version.isPrerelease;
+}
+
+@immutable
+class AppReleaseDownload {
+  const AppReleaseDownload({
+    required this.filename,
+    required this.label,
+    required this.format,
+    required this.arch,
+    required this.downloadUri,
+    required this.sizeBytes,
+    required this.sha256,
+    required this.isPrimary,
+    required this.isSigned,
+  });
+
+  static AppReleaseDownload? tryFromJson(Map<String, dynamic> json) {
+    final uri = _secureUri(json['url']);
+    final filename = (json['filename'] as String? ?? '').trim();
+    if (uri == null || filename.isEmpty || filename.length > 180) return null;
+    final labelRaw = (json['label'] as String? ?? filename).trim();
+    final label = labelRaw.isEmpty
+        ? filename
+        : (labelRaw.length > 120 ? labelRaw.substring(0, 120) : labelRaw);
+    final format = (json['format'] as String? ?? '').trim().toLowerCase();
+    final arch = (json['arch'] as String? ?? 'universal').trim();
+    final rawSize = json['size_bytes'];
+    final sizeBytes = switch (rawSize) {
+      final int value when value >= 0 => value,
+      final String text => int.tryParse(text) ?? 0,
+      _ => 0,
+    };
+    final rawSha = (json['sha256'] as String? ?? '').trim().toLowerCase();
+    final sha256 = RegExp(r'^[a-f0-9]{64}$').hasMatch(rawSha) ? rawSha : null;
+    return AppReleaseDownload(
+      filename: filename,
+      label: label,
+      format: format,
+      arch: arch.isEmpty ? 'universal' : arch,
+      downloadUri: uri,
+      sizeBytes: sizeBytes < 0 ? 0 : sizeBytes,
+      sha256: sha256,
+      isPrimary: json['primary'] == true,
+      isSigned: json['signed'] != false,
+    );
+  }
+
+  final String filename;
+  final String label;
+  final String format;
+  final String arch;
+  final Uri downloadUri;
+  final int sizeBytes;
+  final String? sha256;
+  final bool isPrimary;
+  final bool isSigned;
+
+  String get formattedSize {
+    if (sizeBytes <= 0) return '';
+    if (sizeBytes < 1024) return '$sizeBytes B';
+    final kb = sizeBytes / 1024;
+    if (kb < 1024) return '${kb.toStringAsFixed(1)} KB';
+    final mb = kb / 1024;
+    if (mb < 1024) return '${mb.toStringAsFixed(1)} MB';
+    final gb = mb / 1024;
+    return '${gb.toStringAsFixed(2)} GB';
+  }
+
+  String get shortLabel {
+    final ext = format.isNotEmpty ? format.toUpperCase() : filename;
+    final archText = arch.isNotEmpty && arch != 'universal' ? ' ($arch)' : '';
+    final sizeText = formattedSize.isNotEmpty ? ' · $formattedSize' : '';
+    return '$ext$archText$sizeText';
+  }
 }
 
 @immutable
@@ -131,9 +227,19 @@ class AppPlatformRelease {
     required this.minimumBuildNumber,
     required this.updateUri,
     required this.summary,
+    this.releaseTag,
+    this.channel,
+    this.isPrerelease,
+    this.releaseUri,
+    this.changes = const <String>[],
+    this.downloads = const <AppReleaseDownload>[],
   });
 
-  factory AppPlatformRelease.fromJson(Map<String, dynamic> json) {
+  factory AppPlatformRelease.fromJson(
+    Map<String, dynamic> json, {
+    String? fallbackReleaseTag,
+    List<String> fallbackChanges = const <String>[],
+  }) {
     final latestVersion = AppSemanticVersion.parse(
       json['latest_version'] as String,
     );
@@ -154,10 +260,18 @@ class AppPlatformRelease {
       );
     }
     final updateUri = _secureUri(json['update_url']);
+    final releaseUri = _secureUri(json['release_url']);
     final summary = (json['summary'] as String? ?? '').trim();
     if (summary.length > 500) {
       throw const FormatException('Update summary is too long');
     }
+    final releaseTagRaw = (json['release_tag'] as String? ?? '').trim();
+    final releaseTag = releaseTagRaw.isNotEmpty
+        ? releaseTagRaw
+        : fallbackReleaseTag;
+    final channelRaw = (json['channel'] as String? ?? '').trim().toLowerCase();
+    final parsedChanges = _parseStringList(json['changes'], maxItems: 12);
+    final downloads = _parseDownloads(json['downloads']);
     return AppPlatformRelease(
       enabled: json['enabled'] != false,
       latestVersion: latestVersion,
@@ -166,6 +280,14 @@ class AppPlatformRelease {
       minimumBuildNumber: minimumBuildNumber,
       updateUri: updateUri,
       summary: summary,
+      releaseTag: releaseTag,
+      channel: channelRaw.isEmpty ? latestVersion.channel : channelRaw,
+      isPrerelease: json['prerelease'] is bool
+          ? json['prerelease'] as bool
+          : latestVersion.isPrerelease,
+      releaseUri: releaseUri,
+      changes: parsedChanges.isNotEmpty ? parsedChanges : fallbackChanges,
+      downloads: downloads,
     );
   }
 
@@ -176,8 +298,31 @@ class AppPlatformRelease {
   final int minimumBuildNumber;
   final Uri? updateUri;
   final String summary;
+  final String? releaseTag;
+  final String? channel;
+  final bool? isPrerelease;
+  final Uri? releaseUri;
+  final List<String> changes;
+  final List<AppReleaseDownload> downloads;
 
   String get latestDisplay => '$latestVersion+$latestBuildNumber';
+  String get effectiveChannel => channel ?? latestVersion.channel;
+  bool get effectiveIsPrerelease => isPrerelease ?? latestVersion.isPrerelease;
+  String get effectiveTag => releaseTag ?? 'v$latestVersion';
+
+  AppReleaseDownload? get primaryDownload {
+    if (downloads.isEmpty) return null;
+    for (final download in downloads) {
+      if (download.isPrimary) return download;
+    }
+    return downloads.first;
+  }
+
+  Uri? get resolvedUpdateUri =>
+      primaryDownload?.downloadUri ?? updateUri ?? releaseUri;
+
+  bool get hasUnsignedDownloads =>
+      downloads.any((download) => !download.isSigned);
 
   AppUpdateUrgency urgencyFor(AppBuildIdentity current) {
     if (!enabled) return AppUpdateUrgency.none;
@@ -209,6 +354,11 @@ class AppUpdateManifest {
     required this.generatedAt,
     required this.releaseNotesUri,
     required this.platforms,
+    this.releaseTag,
+    this.channel,
+    this.isPrerelease = false,
+    this.checksumsUri,
+    this.changes = const <String>[],
   });
 
   factory AppUpdateManifest.fromJson(Map<String, dynamic> json) {
@@ -219,11 +369,17 @@ class AppUpdateManifest {
     if (platformJson is! Map) {
       throw const FormatException('Update manifest is missing platforms');
     }
+    final releaseTagRaw = (json['release_tag'] as String? ?? '').trim();
+    final releaseTag = releaseTagRaw.isEmpty ? null : releaseTagRaw;
+    final channelRaw = (json['channel'] as String? ?? '').trim().toLowerCase();
+    final topChanges = _parseStringList(json['changes'], maxItems: 12);
     final releases = <String, AppPlatformRelease>{};
     for (final entry in platformJson.entries) {
       if (entry.key is! String || entry.value is! Map) continue;
       releases[entry.key as String] = AppPlatformRelease.fromJson(
         Map<String, dynamic>.from(entry.value as Map),
+        fallbackReleaseTag: releaseTag,
+        fallbackChanges: topChanges,
       );
     }
     final generatedAtRaw = json['generated_at'] as String?;
@@ -233,12 +389,22 @@ class AppUpdateManifest {
           : DateTime.tryParse(generatedAtRaw)?.toUtc(),
       releaseNotesUri: _secureUri(json['release_notes_url']),
       platforms: Map<String, AppPlatformRelease>.unmodifiable(releases),
+      releaseTag: releaseTag,
+      channel: channelRaw.isEmpty ? null : channelRaw,
+      isPrerelease: json['prerelease'] == true,
+      checksumsUri: _secureUri(json['checksums_url']),
+      changes: topChanges,
     );
   }
 
   final DateTime? generatedAt;
   final Uri? releaseNotesUri;
   final Map<String, AppPlatformRelease> platforms;
+  final String? releaseTag;
+  final String? channel;
+  final bool isPrerelease;
+  final Uri? checksumsUri;
+  final List<String> changes;
 }
 
 @immutable
@@ -250,6 +416,8 @@ class AppUpdateStatus {
     required this.urgency,
     required this.checkedSuccessfully,
     required this.checkedAt,
+    this.checksumsUri,
+    this.sourceUri,
   });
 
   final AppBuildIdentity current;
@@ -258,6 +426,8 @@ class AppUpdateStatus {
   final AppUpdateUrgency urgency;
   final bool checkedSuccessfully;
   final DateTime checkedAt;
+  final Uri? checksumsUri;
+  final Uri? sourceUri;
 
   bool get hasUpdate => urgency != AppUpdateUrgency.none && release != null;
   bool get isRequired => urgency == AppUpdateUrgency.required;
@@ -297,4 +467,32 @@ Uri? _secureUri(Object? value) {
     return null;
   }
   return uri;
+}
+
+List<String> _parseStringList(Object? value, {int maxItems = 12}) {
+  if (value is! List) return const <String>[];
+  final items = <String>[];
+  for (final raw in value) {
+    if (raw is! String) continue;
+    final cleaned = raw.trim();
+    if (cleaned.isEmpty) continue;
+    items.add(cleaned.length > 240 ? '${cleaned.substring(0, 237)}...' : cleaned);
+    if (items.length >= maxItems) break;
+  }
+  return List<String>.unmodifiable(items);
+}
+
+List<AppReleaseDownload> _parseDownloads(Object? value, {int maxItems = 12}) {
+  if (value is! List) return const <AppReleaseDownload>[];
+  final downloads = <AppReleaseDownload>[];
+  for (final raw in value) {
+    if (raw is! Map) continue;
+    final parsed = AppReleaseDownload.tryFromJson(
+      Map<String, dynamic>.from(raw),
+    );
+    if (parsed == null) continue;
+    downloads.add(parsed);
+    if (downloads.length >= maxItems) break;
+  }
+  return List<AppReleaseDownload>.unmodifiable(downloads);
 }

@@ -18,6 +18,7 @@ Future<AppUpdatePromptResult?> showAppUpdatePrompt(
 ) {
   return UiDialog.show<AppUpdatePromptResult>(
     context,
+    maxWidth: 540,
     dismissible: !status.isRequired,
     blurBackdrop: true,
     child: PopScope(
@@ -38,32 +39,44 @@ class _AppUpdateDialog extends StatefulWidget {
 
 class _AppUpdateDialogState extends State<_AppUpdateDialog> {
   bool _isLaunching = false;
+  String? _launchingDownload;
 
-  Future<void> _update() async {
+  Future<void> _update({Uri? overrideUri, String? downloadId}) async {
     if (_isLaunching) return;
-    setState(() => _isLaunching = true);
-    final opened = await installAppUpdate(widget.status.release?.updateUri);
+    setState(() {
+      _isLaunching = true;
+      _launchingDownload = downloadId;
+    });
+    final targetUri = overrideUri ?? widget.status.release?.resolvedUpdateUri;
+    final opened = await installAppUpdate(targetUri);
     if (!mounted) return;
     if (!opened) {
-      setState(() => _isLaunching = false);
+      setState(() {
+        _isLaunching = false;
+        _launchingDownload = null;
+      });
       UiToast.error(
         context,
         title: 'Could not start the update',
-        message: 'Open alphajournal.in/download and install the latest build.',
+        message: 'Open the AlphaJournal Releases page to download the build.',
       );
       return;
     }
     if (!widget.status.isRequired && !kIsWeb) {
       Navigator.of(context).pop(AppUpdatePromptResult.updated);
+    } else if (mounted) {
+      setState(() {
+        _isLaunching = false;
+        _launchingDownload = null;
+      });
     }
   }
 
-  Future<void> _openReleaseNotes() async {
-    final uri = widget.status.releaseNotesUri;
+  Future<void> _openExternalUri(Uri? uri, String errorTitle) async {
     if (uri == null) return;
     final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!opened && mounted) {
-      UiToast.error(context, title: 'Release notes could not be opened');
+      UiToast.error(context, title: errorTitle);
     }
   }
 
@@ -72,16 +85,55 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
     final status = widget.status;
     final release = status.release!;
     final required = status.isRequired;
+    final spacing = context.ui.spacing;
+    final primaryDownload = !kIsWeb ? release.primaryDownload : null;
+    final alternateDownloads = !kIsWeb
+        ? release.downloads
+              .where((item) => item.filename != primaryDownload?.filename)
+              .toList(growable: false)
+        : const <AppReleaseDownload>[];
+
+    final primaryLabel = kIsWeb
+        ? 'Reload latest version'
+        : (primaryDownload != null
+              ? 'Download ${primaryDownload.format.toUpperCase()}'
+              : 'Update now');
+
     return UiDialog(
       title: required ? 'AlphaJournal update required' : 'Update available',
       description: required
           ? 'This build is no longer supported. Update before continuing.'
-          : 'A newer AlphaJournal build is ready for this device.',
+          : 'A newer AlphaJournal build (${release.effectiveTag}) is ready for this device.',
       icon: required ? Icons.system_security_update_warning : Icons.update,
       intent: required ? UiIntent.warning : UiIntent.primary,
       content: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
+          Wrap(
+            spacing: context.sp(spacing.xs),
+            runSpacing: context.sp(spacing.xs),
+            children: <Widget>[
+              UiBadge(
+                label: release.effectiveTag,
+                intent: UiIntent.primary,
+                icon: Icons.sell_outlined,
+              ),
+              UiBadge(
+                label: release.effectiveChannel.toUpperCase(),
+                intent: release.effectiveIsPrerelease
+                    ? UiIntent.warning
+                    : UiIntent.success,
+              ),
+              if (primaryDownload != null &&
+                  primaryDownload.formattedSize.isNotEmpty)
+                UiBadge(
+                  label: primaryDownload.formattedSize,
+                  intent: UiIntent.neutral,
+                  variant: UiBadgeVariant.outline,
+                ),
+            ],
+          ),
+          UiGap.v(spacing.md),
           UiCallout(
             title: required ? 'Required for security and compatibility' : null,
             message: release.summary.isEmpty
@@ -89,7 +141,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
                 : release.summary,
             intent: required ? UiIntent.warning : UiIntent.info,
           ),
-          UiGap.v(context.ui.spacing.md),
+          UiGap.v(spacing.md),
           UiKeyValueTable(
             showShareBars: false,
             rows: <UiKeyValueRow>[
@@ -103,17 +155,99 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
                 intent: UiIntent.primary,
                 emphasis: true,
               ),
+              UiKeyValueRow(
+                label: 'Channel',
+                value: release.effectiveChannel.toUpperCase(),
+              ),
               UiKeyValueRow(label: 'Platform', value: status.current.platform),
             ],
           ),
-          if (status.releaseNotesUri != null) ...<Widget>[
-            UiGap.v(context.ui.spacing.sm),
-            UiButton(
-              label: 'View release notes',
-              variant: UiVariant.ghost,
-              leadingIcon: Icons.article_outlined,
-              expandOnMobile: false,
-              onPressed: _openReleaseNotes,
+          if (release.changes.isNotEmpty) ...<Widget>[
+            UiGap.v(spacing.md),
+            Text("What's new", style: context.uiText.bodyStrong),
+            UiGap.v(spacing.xs),
+            for (final change in release.changes.take(5))
+              Padding(
+                padding: EdgeInsets.only(bottom: context.sp(spacing.xs)),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text('• ', style: context.uiText.bodyStrong),
+                    Expanded(
+                      child: Text(change, style: context.uiText.caption),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+          if (alternateDownloads.isNotEmpty) ...<Widget>[
+            UiGap.v(spacing.md),
+            Text('Other packages for this platform', style: context.uiText.bodyStrong),
+            UiGap.v(spacing.xs),
+            Wrap(
+              spacing: context.sp(spacing.xs),
+              runSpacing: context.sp(spacing.xs),
+              children: <Widget>[
+                for (final download in alternateDownloads)
+                  UiButton(
+                    label: download.shortLabel,
+                    variant: UiVariant.outline,
+                    size: UiSize.sm,
+                    leadingIcon: Icons.download_outlined,
+                    loading: _launchingDownload == download.filename,
+                    expandOnMobile: false,
+                    onPressed: _isLaunching
+                        ? null
+                        : () => _update(
+                            overrideUri: download.downloadUri,
+                            downloadId: download.filename,
+                          ),
+                  ),
+              ],
+            ),
+          ],
+          if (!kIsWeb &&
+              (release.hasUnsignedDownloads || release.effectiveIsPrerelease)) ...<Widget>[
+            UiGap.v(spacing.md),
+            const UiCallout(
+              title: 'Beta / unsigned installer note',
+              message:
+                  'Beta desktop and Android packages may trigger OS security prompts until store signing is enabled. Verify downloads against SHA256SUMS.txt before installing.',
+              intent: UiIntent.warning,
+            ),
+          ],
+          if (status.releaseNotesUri != null ||
+              status.checksumsUri != null) ...<Widget>[
+            UiGap.v(spacing.sm),
+            Wrap(
+              spacing: context.sp(spacing.xs),
+              runSpacing: context.sp(spacing.xs),
+              children: <Widget>[
+                if (status.releaseNotesUri != null)
+                  UiButton(
+                    label: 'View release notes',
+                    variant: UiVariant.ghost,
+                    size: UiSize.sm,
+                    leadingIcon: Icons.article_outlined,
+                    expandOnMobile: false,
+                    onPressed: () => _openExternalUri(
+                      status.releaseNotesUri,
+                      'Release notes could not be opened',
+                    ),
+                  ),
+                if (status.checksumsUri != null && !kIsWeb)
+                  UiButton(
+                    label: 'SHA-256 checksums',
+                    variant: UiVariant.ghost,
+                    size: UiSize.sm,
+                    leadingIcon: Icons.verified_user_outlined,
+                    expandOnMobile: false,
+                    onPressed: () => _openExternalUri(
+                      status.checksumsUri,
+                      'Checksums file could not be opened',
+                    ),
+                  ),
+              ],
             ),
           ],
         ],
@@ -128,14 +262,14 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
                 Navigator.of(context).pop(AppUpdatePromptResult.later),
           ),
         UiButton(
-          label: kIsWeb ? 'Reload latest version' : 'Update now',
+          label: primaryLabel,
           leadingIcon: kIsWeb
               ? Icons.refresh_rounded
               : Icons.system_update_alt_rounded,
-          loading: _isLaunching,
+          loading: _isLaunching && _launchingDownload == null,
           loadingLabel: 'Opening update…',
           expandOnMobile: false,
-          onPressed: _update,
+          onPressed: _isLaunching ? null : _update,
         ),
       ],
     );

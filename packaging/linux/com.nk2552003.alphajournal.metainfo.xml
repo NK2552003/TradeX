@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.nk2552003.alphajournal</id>
+  <name>AlphaJournal</name>
+  <summary>Trading journal, linked research notes, strategy playbooks, and market intelligence</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <description>
+    <p>
+      AlphaJournal unifies trade journaling, Markdown research notes, strategy playbooks,
+      trading calculators, global and Indian market intelligence, community feeds, and
+      AI-assisted review in one cross-platform workspace.
+    </p>
+  </description>
+  <launchable type="desktop-id">com.nk2552003.alphajournal.desktop</launchable>
+  <url type="homepage">https://alphajournal.in</url>
+  <url type="bugtracker">https://github.com/NK2552003/TradeX/issues</url>
+  <developer id="in.alphajournal">
+    <name>AlphaJournal</name>
+  </developer>
+  <content_rating type="oars-1.1" />
+</component>

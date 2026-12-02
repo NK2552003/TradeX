@@ -14,12 +14,18 @@ class AppUpdateService {
   AppUpdateService({
     http.Client? client,
     Uri? manifestUri,
+    Uri? fallbackManifestUri,
     this.identityLoader,
     DateTime Function()? now,
     this.minimumCheckInterval = const Duration(hours: 6),
   }) : _client = client ?? http.Client(),
        _ownsClient = client == null,
        manifestUri = manifestUri ?? Uri.parse(EnvConfig.appUpdateManifestUrl),
+       fallbackManifestUri =
+           fallbackManifestUri ??
+           (manifestUri == null
+               ? Uri.tryParse(EnvConfig.appUpdateFallbackManifestUrl)
+               : null),
        _now = now ?? DateTime.now;
 
   static final AppUpdateService instance = AppUpdateService();
@@ -31,6 +37,7 @@ class AppUpdateService {
   final http.Client _client;
   final bool _ownsClient;
   final Uri manifestUri;
+  final Uri? fallbackManifestUri;
   final AppBuildIdentityLoader? identityLoader;
   final DateTime Function() _now;
   final Duration minimumCheckInterval;
@@ -70,6 +77,36 @@ class AppUpdateService {
     return pending.whenComplete(() => _inFlight = null);
   }
 
+  static bool _isValidHttpsUri(Uri uri) =>
+      uri.scheme == 'https' && uri.host.isNotEmpty && uri.userInfo.isEmpty;
+
+  Future<AppUpdateManifest?> _fetchManifest(Uri uri) async {
+    if (!_isValidHttpsUri(uri)) return null;
+    try {
+      final request = http.Request('GET', uri)
+        ..headers.addAll(const <String, String>{
+          'Accept': 'application/json',
+          'Cache-Control': 'no-cache',
+        });
+      final response = await _client.send(request).timeout(_requestTimeout);
+      if (response.statusCode != 200) {
+        return null;
+      }
+      final bodyBytes = <int>[];
+      await for (final chunk in response.stream.timeout(_requestTimeout)) {
+        if (bodyBytes.length + chunk.length > _maximumManifestBytes) {
+          return null;
+        }
+        bodyBytes.addAll(chunk);
+      }
+      final decoded = jsonDecode(utf8.decode(bodyBytes));
+      if (decoded is! Map) return null;
+      return AppUpdateManifest.fromJson(Map<String, dynamic>.from(decoded));
+    } on Object {
+      return null;
+    }
+  }
+
   Future<AppUpdateStatus> _check(DateTime checkedAt) async {
     late final AppBuildIdentity current;
     try {
@@ -77,47 +114,41 @@ class AppUpdateService {
     } on Object {
       return _cacheUnavailable(_fallbackIdentity(), checkedAt);
     }
-    if (manifestUri.scheme != 'https' ||
-        manifestUri.host.isEmpty ||
-        manifestUri.userInfo.isNotEmpty) {
+    if (!_isValidHttpsUri(manifestUri)) {
       return _cacheUnavailable(current, checkedAt);
     }
-    try {
-      final request = http.Request('GET', manifestUri)
-        ..headers.addAll(const <String, String>{
-          'Accept': 'application/json',
-          'Cache-Control': 'no-cache',
-        });
-      final response = await _client.send(request).timeout(_requestTimeout);
-      if (response.statusCode != 200) {
-        return _cacheUnavailable(current, checkedAt);
-      }
-      final bodyBytes = <int>[];
-      await for (final chunk in response.stream.timeout(_requestTimeout)) {
-        if (bodyBytes.length + chunk.length > _maximumManifestBytes) {
-          return _cacheUnavailable(current, checkedAt);
+
+    Uri sourceUri = manifestUri;
+    var manifest = await _fetchManifest(manifestUri);
+    if (manifest == null) {
+      final fallback = fallbackManifestUri;
+      if (fallback != null &&
+          fallback != manifestUri &&
+          _isValidHttpsUri(fallback)) {
+        manifest = await _fetchManifest(fallback);
+        if (manifest != null) {
+          sourceUri = fallback;
         }
-        bodyBytes.addAll(chunk);
       }
-      final decoded = jsonDecode(utf8.decode(bodyBytes));
-      if (decoded is! Map) return _cacheUnavailable(current, checkedAt);
-      final manifest = AppUpdateManifest.fromJson(
-        Map<String, dynamic>.from(decoded),
-      );
-      final release = manifest.platforms[current.platform];
-      final status = AppUpdateStatus(
-        current: current,
-        release: release,
-        releaseNotesUri: manifest.releaseNotesUri,
-        urgency: release?.urgencyFor(current) ?? AppUpdateUrgency.none,
-        checkedSuccessfully: true,
-        checkedAt: checkedAt,
-      );
-      _cached = status;
-      return status;
-    } on Object {
+    }
+
+    if (manifest == null) {
       return _cacheUnavailable(current, checkedAt);
     }
+
+    final release = manifest.platforms[current.platform];
+    final status = AppUpdateStatus(
+      current: current,
+      release: release,
+      releaseNotesUri: release?.releaseUri ?? manifest.releaseNotesUri,
+      checksumsUri: manifest.checksumsUri,
+      sourceUri: sourceUri,
+      urgency: release?.urgencyFor(current) ?? AppUpdateUrgency.none,
+      checkedSuccessfully: true,
+      checkedAt: checkedAt,
+    );
+    _cached = status;
+    return status;
   }
 
   AppUpdateStatus _cacheUnavailable(
@@ -128,6 +159,8 @@ class AppUpdateService {
       current: current,
       release: null,
       releaseNotesUri: null,
+      checksumsUri: null,
+      sourceUri: null,
       urgency: AppUpdateUrgency.none,
       checkedSuccessfully: false,
       checkedAt: checkedAt,
@@ -141,14 +174,19 @@ class AppUpdateService {
     if (customLoader != null) return customLoader();
     final info = await PackageInfo.fromPlatform();
     final version =
+        AppSemanticVersion.tryParse(EnvConfig.appSemverVersion) ??
         AppSemanticVersion.tryParse(info.version) ??
         AppSemanticVersion.parse('0.0.0');
+    final buildNumber =
+        int.tryParse(EnvConfig.appBuildNumber) ??
+        int.tryParse(info.buildNumber) ??
+        0;
     return AppBuildIdentity(
       appName: info.appName,
       packageName: info.packageName,
       platform: currentAppPlatform(),
       version: version,
-      buildNumber: int.tryParse(info.buildNumber) ?? 0,
+      buildNumber: buildNumber,
     );
   }
 

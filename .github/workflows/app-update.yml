@@ -12,14 +12,19 @@ on:
       - 'lib/features/settings/presentation/pages/shared/help_about_page.dart'
       - 'scripts/generate_app_update_manifest.py'
       - 'scripts/prepare_client_config.py'
+      - 'scripts/release/**'
+      - 'packaging/**'
       - 'test/core/update/**'
       - 'test/scripts/test_generate_app_update_manifest.py'
+      - 'test/scripts/test_release_automation.py'
       - 'test/web/app_update_test.cjs'
       - 'web/app-update.json'
       - 'web/app_update.js'
       - 'web/index.html'
       - 'web/_headers'
       - '.github/workflows/app-update.yml'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/tag-release.yml'
   push:
     branches: [main]
     paths:
@@ -32,14 +37,19 @@ on:
       - 'lib/features/settings/presentation/pages/shared/help_about_page.dart'
       - 'scripts/generate_app_update_manifest.py'
       - 'scripts/prepare_client_config.py'
+      - 'scripts/release/**'
+      - 'packaging/**'
       - 'test/core/update/**'
       - 'test/scripts/test_generate_app_update_manifest.py'
+      - 'test/scripts/test_release_automation.py'
       - 'test/web/app_update_test.cjs'
       - 'web/app-update.json'
       - 'web/app_update.js'
       - 'web/index.html'
       - 'web/_headers'
       - '.github/workflows/app-update.yml'
+      - '.github/workflows/release.yml'
+      - '.github/workflows/tag-release.yml'
   workflow_dispatch:
 
 permissions:
@@ -64,9 +74,13 @@ jobs:
           node-version: '22'
       - run: flutter pub get
       - name: Verify public release metadata
-        run: python3 scripts/generate_app_update_manifest.py --platform web --check
-      - name: Test release manifest generator
-        run: python3 test/scripts/test_generate_app_update_manifest.py
+        run: python3 scripts/generate_app_update_manifest.py --all-platforms --check
+      - name: Test release manifest generator and release automation scripts
+        run: |
+          python3 test/scripts/test_generate_app_update_manifest.py
+          python3 test/scripts/test_release_automation.py
+      - name: Verify release shell script syntax
+        run: for f in scripts/release/*.sh; do bash -n "$f"; done
       - name: Test update decision logic
         run: flutter test test/core/update
       - name: Test safe web reload bridge

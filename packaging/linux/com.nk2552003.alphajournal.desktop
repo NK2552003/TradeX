@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=AlphaJournal
+GenericName=Trading Journal & Portfolio Workspace
+Comment=Trading journals, linked Markdown notes, strategy playbooks, market intelligence, and community workspace
+Exec=alphajournal %u
+Icon=com.nk2552003.alphajournal
+Terminal=false
+Categories=Finance;Office;Utility;
+Keywords=trading;journal;finance;stocks;markets;portfolio;notes;
+MimeType=x-scheme-handler/alphajournal;
+StartupWMClass=com.nk2552003.alphajournal
+StartupNotify=true

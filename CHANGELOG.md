@@ -6,6 +6,8 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [1.0.0-beta] - 2026-12-02
+
 ### Added
 
 - Automatic release checks for web, Android, iOS, macOS, Windows, and Linux.
@@ -18,6 +20,10 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - A release-manifest generator that synchronizes public release metadata from `pubspec.yaml` without querying Supabase.
 - Professional GitHub Issue Forms for security hardening, bugs, frontend/accessibility, authentication, database/egress, billing/entitlements, market data, Unified AI, community/messages, mobile/deep links, performance, deployment, features, and documentation.
 - Private vulnerability disclosure policy, public issue-routing guide, contribution guide, pull-request checklist, and evidence-based AlphaJournal release command center.
+- Automated multi-platform CI/CD release pipeline (`.github/workflows/release.yml`) and one-click Tag & Release automation (`.github/workflows/tag-release.yml`) with SemVer bumping, changelog promotion, annotated tagging, SHA-256 checksums (`SHA256SUMS.txt`), and GitHub Release publishing.
+- Cross-platform packaging scripts (`scripts/release/`) producing local unsigned/ad-hoc macOS `.dmg` & `.zip`, Windows Inno Setup `.exe`, portable `.zip`, & `.msix`, Linux `.AppImage`, `.deb`, `.rpm`, & `.tar.gz`, Android universal + split-ABI APKs (`arm64-v8a`, `armeabi-v7a`, `x86_64`) & Play `.aab`, Web archives (`.tar.gz` & `.zip`), and unsigned iOS `.ipa`.
+- Upgraded in-app **Check for updates** (`lib/core/update/`) supporting prerelease channels (`alpha`/`beta`/`rc`/`stable`), release tags, changelog highlights, per-platform direct installer downloads, SHA-256 verification links, unsigned-beta guidance, and resilient HTTPS manifest fallback.
+- Threads-style Community upgrades including audio attachments with album-art extraction and spinning vinyl playback, collapsible desktop/mobile composer, topic hubs, media carousels, live follow counts, stale-while-revalidate caching, delta sync, and tablet QuietDock shell.
 
 ### Application capabilities
 
@@ -71,7 +77,7 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - Confirmed or plausibly exploitable vulnerabilities are routed to GitHub Private Security Advisories.
 - Security, privacy, billing, and entitlement changes require negative regression tests demonstrating that direct-route and direct-API bypasses remain closed.
 
-### Release and version operations
+## Release and version operations
 
 1. Update `version: X.Y.Z+BUILD` in `pubspec.yaml`. Increase `X.Y.Z` according to semantic versioning and always increase the numeric build for each submitted native binary.
 2. Move relevant entries from **Unreleased** into `## [X.Y.Z] - YYYY-MM-DD`.
@@ -119,3 +125,6 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 ~~~
 
 Release notes must describe user-visible impact in plain language, identify migrations/entitlement/rollout requirements, avoid secrets and private advisory details, and state any rollback, compatibility, or minimum-version requirement.
+
+[Unreleased]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta...HEAD
+[1.0.0-beta]: https://github.com/NK2552003/TradeX/compare/vX.Y.Z...v1.0.0-beta

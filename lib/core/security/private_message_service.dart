@@ -13,7 +13,9 @@ class PrivateMessageService {
   static const String _handoffKeyCookie = 'ax_e2ee_k';
 
   final cipher = MessageCipher();
-  final storage = const FlutterSecureStorage();
+  final storage = const FlutterSecureStorage(
+    mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+  );
   final ValueNotifier<int> unlockRevision = ValueNotifier<int>(0);
 
   String? _cachedUserId;

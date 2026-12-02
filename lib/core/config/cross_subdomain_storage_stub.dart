@@ -14,7 +14,9 @@ class CrossSubdomainLocalStorage extends LocalStorage {
   }
 
   final String persistSessionKey;
-  static const _storage = FlutterSecureStorage();
+  static const _storage = FlutterSecureStorage(
+    mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+  );
   Future<void>? _initialization;
   Future<void> _pendingWrite = Future.value();
 

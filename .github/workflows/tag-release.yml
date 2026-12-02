@@ -1,0 +1,181 @@
+name: Tag & Release Automation
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_mode:
+        description: How to determine the next release version
+        type: choice
+        options:
+          - prerelease
+          - patch
+          - minor
+          - major
+          - promote-stable
+          - current
+          - explicit
+        default: prerelease
+      explicit_version:
+        description: Explicit SemVer when version_mode is 'explicit' (e.g. 1.0.0-beta or 1.0.0-beta.2)
+        type: string
+        default: ''
+      prerelease_id:
+        description: Prerelease channel identifier (used for 'prerelease' bump mode)
+        type: choice
+        options:
+          - beta
+          - rc
+          - alpha
+        default: beta
+      build_number:
+        description: Optional explicit integer build number (leave empty to auto-increment)
+        type: string
+        default: ''
+      minimum_supported_version:
+        description: Optional minimum supported version (set only for forced security/compat upgrades)
+        type: string
+        default: ''
+      dry_run:
+        description: Preview version, tag, and changelog without pushing or releasing
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tag-release-automation
+  cancel-in-progress: false
+
+jobs:
+  tag:
+    name: Bump Version, Promote Changelog & Create Tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      build_number: ${{ steps.version.outputs.build_number }}
+    steps:
+      - name: Checkout main branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+
+      - name: Compute and apply target version
+        id: version
+        env:
+          VERSION_MODE: ${{ inputs.version_mode }}
+          EXPLICIT_VERSION: ${{ inputs.explicit_version }}
+          PREID: ${{ inputs.prerelease_id }}
+          BUILD_NUM: ${{ inputs.build_number }}
+        run: |
+          BUILD_ARGS=()
+          if [[ -n "$BUILD_NUM" ]]; then
+            BUILD_ARGS+=(--build-number "$BUILD_NUM")
+          fi
+
+          if [[ "$VERSION_MODE" == "explicit" ]]; then
+            if [[ -z "$EXPLICIT_VERSION" ]]; then
+              echo "ERROR: explicit_version is required when version_mode=explicit" >&2
+              exit 1
+            fi
+            python3 scripts/release/version_manager.py set "$EXPLICIT_VERSION" "${BUILD_ARGS[@]}"
+          elif [[ "$VERSION_MODE" == "current" ]]; then
+            echo "Keeping current pubspec.yaml version"
+          else
+            python3 scripts/release/version_manager.py bump "$VERSION_MODE" --preid "$PREID" "${BUILD_ARGS[@]}"
+          fi
+
+          python3 scripts/release/version_manager.py show --format github-output >> "$GITHUB_OUTPUT"
+
+      - name: Ensure tag does not already exist
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "ERROR: Tag ${TAG} already exists. Choose a newer version or run release.yml directly." >&2
+            exit 1
+          fi
+
+      - name: Promote CHANGELOG.md and sync web/app-update.json
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          MIN_VERSION: ${{ inputs.minimum_supported_version }}
+        run: |
+          python3 scripts/release/generate_changelog.py promote --version "$VERSION"
+
+          MANIFEST_ARGS=(
+            --all-platforms
+            --tag "$TAG"
+            --repo "${GITHUB_REPOSITORY}"
+            --changelog CHANGELOG.md
+          )
+          if [[ -n "$MIN_VERSION" ]]; then
+            MANIFEST_ARGS+=(--minimum-version "$MIN_VERSION")
+          fi
+          python3 scripts/generate_app_update_manifest.py "${MANIFEST_ARGS[@]}"
+          python3 scripts/generate_app_update_manifest.py --all-platforms --check
+
+      - name: Run quality and security gates before tagging
+        run: |
+          flutter pub get
+          dart analyze lib/core/update lib/core/config/env_config.dart lib/features/settings/presentation/pages/shared/help_about_page.dart
+          flutter test test/core/update
+          python3 -m unittest discover -s test/scripts -p 'test_*.py' -v
+          node --test test/security/platform_security_test.cjs test/web/app_install_test.cjs test/web/app_update_test.cjs
+
+      - name: Preview release diff (dry run)
+        if: ${{ inputs.dry_run }}
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          echo "Dry run enabled. Would tag ${TAG} with the following changes:"
+          git status -sb
+          git diff pubspec.yaml web/app-update.json CHANGELOG.md | head -n 120
+
+      - name: Commit release metadata and push annotated tag
+        if: ${{ !inputs.dry_run }}
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          if ! git diff --quiet pubspec.yaml CHANGELOG.md web/app-update.json; then
+            git add pubspec.yaml CHANGELOG.md web/app-update.json
+            git commit -m "chore(release): prepare ${TAG} (${VERSION}+${BUILD_NUMBER})"
+            git push origin HEAD:main
+          fi
+
+          git tag -a "$TAG" -m "AlphaJournal ${TAG} (${VERSION}+${BUILD_NUMBER})"
+          git push origin "$TAG"
+
+  release:
+    name: Build & Publish Multi-Platform Release
+    needs: tag
+    if: ${{ !inputs.dry_run }}
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+      draft: false
+      sync_manifest_to_main: true
+    secrets: inherit

@@ -1,0 +1,671 @@
+name: Release Multi-Platform Builds
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v1.0.0-beta). Leave empty to derive from pubspec.yaml.
+        type: string
+        default: ''
+      draft:
+        description: Create release as a draft instead of publishing immediately
+        type: boolean
+        default: false
+      prerelease:
+        description: Prerelease classification (auto detects -alpha/-beta/-rc tags)
+        type: choice
+        options:
+          - auto
+          - 'true'
+          - 'false'
+        default: auto
+      sync_manifest_to_main:
+        description: Sync generated app-update.json back to web/app-update.json on main
+        type: boolean
+        default: true
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag created by tag-release.yml
+        type: string
+        required: true
+      draft:
+        description: Create release as draft
+        type: boolean
+        default: false
+      sync_manifest_to_main:
+        description: Sync generated app-update.json back to web/app-update.json on main
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  FLUTTER_VERSION: '3.47.9'
+  FLUTTER_CHANNEL: 'stable'
+
+jobs:
+  prepare:
+    name: Prepare & Validate Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      build_number: ${{ steps.meta.outputs.build_number }}
+      tag: ${{ steps.meta.outputs.tag }}
+      channel: ${{ steps.meta.outputs.channel }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+      release_title: ${{ steps.meta.outputs.release_title }}
+      commit_sha: ${{ steps.meta.outputs.commit_sha }}
+      is_draft: ${{ steps.meta.outputs.is_draft }}
+      sync_manifest: ${{ steps.meta.outputs.sync_manifest }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_SYNC_MANIFEST: ${{ inputs.sync_manifest_to_main }}
+        run: |
+          python3 scripts/release/version_manager.py show --format github-output >> "$GITHUB_OUTPUT"
+          PUBSPEC_TAG="$(python3 scripts/release/version_manager.py show --format tag)"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            python3 scripts/release/version_manager.py verify-tag "${GITHUB_REF_NAME}"
+            EFFECTIVE_TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            python3 scripts/release/version_manager.py verify-tag "${INPUT_TAG}"
+            EFFECTIVE_TAG="${INPUT_TAG}"
+          else
+            EFFECTIVE_TAG="${PUBSPEC_TAG}"
+          fi
+          echo "tag=${EFFECTIVE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "is_draft=${INPUT_DRAFT:-false}" >> "$GITHUB_OUTPUT"
+          echo "sync_manifest=${INPUT_SYNC_MANIFEST:-true}" >> "$GITHUB_OUTPUT"
+
+          if [[ "${INPUT_PRERELEASE}" == "true" ]]; then
+            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+          elif [[ "${INPUT_PRERELEASE}" == "false" ]]; then
+            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Flutter packages
+        run: flutter pub get
+
+      - name: Run release validation gates
+        run: |
+          dart analyze lib/core/update lib/core/config/env_config.dart lib/features/settings/presentation/pages/shared/help_about_page.dart
+          flutter test test/core/update
+          python3 -m unittest discover -s test/scripts -p 'test_*.py' -v
+          node --test test/security/platform_security_test.cjs test/web/app_install_test.cjs test/web/app_update_test.cjs
+          for f in scripts/release/*.sh; do bash -n "$f"; done
+
+  build-macos:
+    name: Build macOS (DMG & ZIP)
+    needs: prepare
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit_sha }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+
+      - name: Import macOS signing certificate (optional)
+        if: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.MACOS_CERT_PASSWORD != '' }}
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD || 'alphajournal-ci-temp' }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/alphajournal-signing.keychain-db"
+          CERT_PATH="$RUNNER_TEMP/cert.p12"
+          echo "$MACOS_CERT_P12_BASE64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+          rm -f "$CERT_PATH"
+
+      - name: Build and package macOS DMG & ZIP
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          COPILOT_API_URL: ${{ vars.COPILOT_API_URL }}
+          ENVIRONMENT: production
+          APP_UPDATE_CHECKS_ENABLED: 'true'
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+        run: bash scripts/release/package_macos.sh --dist-dir dist
+
+      - name: Upload macOS release packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Upload macOS split debug symbols (private)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: symbols-macos
+          path: build/release-symbols/*
+          retention-days: 90
+          if-no-files-found: ignore
+
+  build-windows:
+    name: Build Windows (EXE, Portable ZIP, MSIX)
+    needs: prepare
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit_sha }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+
+      - name: Ensure Inno Setup 6 is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Build and package Windows installers
+        shell: pwsh
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          COPILOT_API_URL: ${{ vars.COPILOT_API_URL }}
+          ENVIRONMENT: production
+          APP_UPDATE_CHECKS_ENABLED: 'true'
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: pwsh -File scripts/release/package_windows.ps1 -DistDir dist
+
+      - name: Upload Windows release packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Upload Windows split debug symbols (private)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: symbols-windows
+          path: build/release-symbols/*
+          retention-days: 90
+          if-no-files-found: ignore
+
+  build-linux:
+    name: Build Linux (AppImage, DEB, RPM, tar.gz)
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit_sha }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Linux build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libgtk-3-dev \
+            liblzma-dev \
+            libgstreamer1.0-dev \
+            libgstreamer-plugins-base1.0-dev \
+            gstreamer1.0-plugins-good \
+            libsecret-1-dev \
+            libjsoncpp-dev \
+            dpkg-dev \
+            rpm \
+            fakeroot \
+            desktop-file-utils \
+            file
+
+      - name: Install appimagetool
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x "$RUNNER_TEMP/appimagetool"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+
+      - name: Build and package Linux bundles
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          COPILOT_API_URL: ${{ vars.COPILOT_API_URL }}
+          ENVIRONMENT: production
+          APP_UPDATE_CHECKS_ENABLED: 'true'
+          APPIMAGETOOL: ${{ runner.temp }}/appimagetool
+        run: bash scripts/release/package_linux.sh --dist-dir dist
+
+      - name: Upload Linux release packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Upload Linux split debug symbols (private)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: symbols-linux
+          path: build/release-symbols/*
+          retention-days: 90
+          if-no-files-found: ignore
+
+  build-android:
+    name: Build Android (Universal APK, Split APKs, AAB)
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit_sha }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+
+      - name: Configure Android release keystore (optional)
+        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload-keystore.jks"
+          cat > android/key.properties <<EOF
+          storePassword=${ANDROID_KEYSTORE_PASSWORD}
+          keyPassword=${ANDROID_KEY_PASSWORD}
+          keyAlias=${ANDROID_KEY_ALIAS}
+          storeFile=${RUNNER_TEMP}/upload-keystore.jks
+          EOF
+
+      - name: Build and package Android APKs & AAB
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          REVENUECAT_ANDROID_API_KEY: ${{ secrets.REVENUECAT_ANDROID_API_KEY }}
+          RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
+          COPILOT_API_URL: ${{ vars.COPILOT_API_URL }}
+          ENVIRONMENT: production
+          APP_UPDATE_CHECKS_ENABLED: 'true'
+        run: bash scripts/release/package_android.sh --dist-dir dist
+
+      - name: Clean up Android keystore material
+        if: always()
+        run: rm -f android/key.properties "$RUNNER_TEMP/upload-keystore.jks"
+
+      - name: Upload Android release packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Upload Android split debug symbols (private)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: symbols-android
+          path: build/release-symbols/*
+          retention-days: 90
+          if-no-files-found: ignore
+
+  build-web:
+    name: Build Web (Static Bundle)
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit_sha }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+
+      - name: Build and archive Web bundle
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
+          COPILOT_API_URL: ${{ vars.COPILOT_API_URL }}
+          ENVIRONMENT: production
+          APP_UPDATE_CHECKS_ENABLED: 'true'
+        run: bash scripts/release/package_web.sh --dist-dir dist
+
+      - name: Upload Web release archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-web
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Upload raw build/web for optional Cloudflare deploy
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-deploy-bundle
+          path: build/web
+          retention-days: 7
+
+  build-ios-unsigned:
+    name: Build iOS (Unsigned IPA)
+    needs: prepare
+    runs-on: macos-15
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit_sha }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: ${{ env.FLUTTER_CHANNEL }}
+          cache: true
+
+      - name: Build and archive unsigned iOS IPA
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          REVENUECAT_IOS_API_KEY: ${{ secrets.REVENUECAT_IOS_API_KEY }}
+          COPILOT_API_URL: ${{ vars.COPILOT_API_URL }}
+          ENVIRONMENT: production
+          APP_UPDATE_CHECKS_ENABLED: 'true'
+        run: bash scripts/release/package_ios.sh --dist-dir dist
+
+      - name: Upload iOS unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-ios
+          path: dist/*
+          if-no-files-found: ignore
+
+      - name: Upload iOS split debug symbols (private)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: symbols-ios
+          path: build/release-symbols/*
+          retention-days: 90
+          if-no-files-found: ignore
+
+  publish-release:
+    name: Publish GitHub Release & Sync Update Manifest
+    needs:
+      - prepare
+      - build-macos
+      - build-windows
+      - build-linux
+      - build-android
+      - build-web
+      - build-ios-unsigned
+    if: always() && needs.prepare.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit_sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Download all built platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify at least one artifact was produced
+        run: |
+          COUNT="$(find dist -maxdepth 1 -type f | wc -l | tr -d ' ')"
+          echo "Downloaded ${COUNT} release artifact(s):"
+          ls -lh dist/
+          if [[ "$COUNT" -eq 0 ]]; then
+            echo "ERROR: No platform artifacts were produced." >&2
+            exit 1
+          fi
+
+      - name: Compute SHA-256 checksums and release-artifacts.json
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          BUILD_NUMBER: ${{ needs.prepare.outputs.build_number }}
+          MACOS_SIGNED: ${{ secrets.MACOS_SIGN_IDENTITY != '' }}
+          WINDOWS_SIGNED: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
+          ANDROID_SIGNED: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          UNSIGNED_FLAGS=(--unsigned-platform linux --unsigned-platform ios)
+          [[ "$MACOS_SIGNED" != "true" ]] && UNSIGNED_FLAGS+=(--unsigned-platform macos)
+          [[ "$WINDOWS_SIGNED" != "true" ]] && UNSIGNED_FLAGS+=(--unsigned-platform windows)
+          [[ "$ANDROID_SIGNED" != "true" ]] && UNSIGNED_FLAGS+=(--unsigned-platform android)
+
+          python3 scripts/release/generate_checksums.py \
+            --dist-dir dist \
+            --tag "$TAG" \
+            --build-number "$BUILD_NUMBER" \
+            --repo "${GITHUB_REPOSITORY}" \
+            "${UNSIGNED_FLAGS[@]}"
+
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+
+      - name: Generate live app-update.json with direct download URLs
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          python3 scripts/generate_app_update_manifest.py \
+            --all-platforms \
+            --tag "$TAG" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --artifacts-json dist/release-artifacts.json \
+            --changelog CHANGELOG.md \
+            --output dist/app-update.json
+          python3 scripts/generate_app_update_manifest.py \
+            --all-platforms \
+            --output dist/app-update.json \
+            --check
+
+      - name: Generate structured GitHub Release notes
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          COMMIT_SHA: ${{ needs.prepare.outputs.commit_sha }}
+        run: |
+          python3 scripts/release/generate_changelog.py release-notes \
+            --tag "$TAG" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --artifacts-json dist/release-artifacts.json \
+            --commit-sha "$COMMIT_SHA" \
+            --out RELEASE_NOTES.md
+
+      - name: Create or update GitHub Release and upload all attachments
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          TITLE: ${{ needs.prepare.outputs.release_title }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+          IS_DRAFT: ${{ needs.prepare.outputs.is_draft }}
+          COMMIT_SHA: ${{ needs.prepare.outputs.commit_sha }}
+        run: |
+          EXTRA_FLAGS=()
+          [[ "$IS_PRERELEASE" == "true" ]] && EXTRA_FLAGS+=(--prerelease)
+          [[ "$IS_DRAFT" == "true" ]] && EXTRA_FLAGS+=(--draft)
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "==> Updating existing GitHub Release $TAG"
+            gh release edit "$TAG" \
+              --title "$TITLE" \
+              --notes-file RELEASE_NOTES.md \
+              "${EXTRA_FLAGS[@]}"
+            gh release upload "$TAG" dist/* --clobber
+          else
+            echo "==> Creating GitHub Release $TAG"
+            gh release create "$TAG" dist/* \
+              --target "$COMMIT_SHA" \
+              --title "$TITLE" \
+              --notes-file RELEASE_NOTES.md \
+              "${EXTRA_FLAGS[@]}"
+          fi
+
+      - name: Sync live app-update.json back to main branch
+        if: ${{ needs.prepare.outputs.sync_manifest == 'true' && needs.prepare.outputs.is_draft != 'true' }}
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main
+          git checkout -B main origin/main
+          cp dist/app-update.json web/app-update.json
+          if ! git diff --quiet web/app-update.json; then
+            git add web/app-update.json
+            git commit -m "chore(release): sync app-update.json for ${TAG} [skip ci]"
+            git push origin HEAD:main || echo "::warning::Could not push web/app-update.json to main (check branch protection); app-update.json is still attached to the GitHub Release."
+          else
+            echo "web/app-update.json is already up to date."
+          fi
+
+      - name: Deploy web bundle to Cloudflare Pages (optional)
+        if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' && needs.build-web.result == 'success' && needs.prepare.outputs.is_draft != 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: web-deploy-bundle
+          path: build/web
+
+      - name: Publish Cloudflare Pages deployment
+        if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' && needs.build-web.result == 'success' && needs.prepare.outputs.is_draft != 'true' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          cp dist/app-update.json build/web/app-update.json
+          npx --yes wrangler pages deploy build/web --project-name=alphajournal --branch=main
+
+      - name: Write workflow summary
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          MACOS_RES: ${{ needs.build-macos.result }}
+          WINDOWS_RES: ${{ needs.build-windows.result }}
+          LINUX_RES: ${{ needs.build-linux.result }}
+          ANDROID_RES: ${{ needs.build-android.result }}
+          WEB_RES: ${{ needs.build-web.result }}
+          IOS_RES: ${{ needs.build-ios-unsigned.result }}
+        run: |
+          {
+            echo "## AlphaJournal Release ${TAG}"
+            echo ""
+            echo "| Platform | Status |"
+            echo "| --- | --- |"
+            echo "| macOS (DMG + ZIP) | \`${MACOS_RES}\` |"
+            echo "| Windows (EXE + Portable ZIP + MSIX) | \`${WINDOWS_RES}\` |"
+            echo "| Linux (AppImage + DEB + RPM + tar.gz) | \`${LINUX_RES}\` |"
+            echo "| Android (Universal APK + Split APKs + AAB) | \`${ANDROID_RES}\` |"
+            echo "| Web (tar.gz + ZIP) | \`${WEB_RES}\` |"
+            echo "| iOS (Unsigned IPA) | \`${IOS_RES}\` |"
+            echo ""
+            echo "Release URL: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          } >> "$GITHUB_STEP_SUMMARY"

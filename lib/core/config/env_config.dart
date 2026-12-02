@@ -40,9 +40,14 @@ class EnvConfig {
     'APP_UPDATE_MANIFEST_URL': String.fromEnvironment(
       'APP_UPDATE_MANIFEST_URL',
     ),
+    'APP_UPDATE_FALLBACK_MANIFEST_URL': String.fromEnvironment(
+      'APP_UPDATE_FALLBACK_MANIFEST_URL',
+    ),
     'APP_UPDATE_CHECKS_ENABLED': String.fromEnvironment(
       'APP_UPDATE_CHECKS_ENABLED',
     ),
+    'APP_SEMVER_VERSION': String.fromEnvironment('APP_SEMVER_VERSION'),
+    'APP_BUILD_NUMBER': String.fromEnvironment('APP_BUILD_NUMBER'),
   };
 
   /// Only allowlisted public settings are bundled. Provider secrets belong in
@@ -153,6 +158,18 @@ class EnvConfig {
     'APP_UPDATE_MANIFEST_URL',
     defaultValue: 'https://alphajournal.in/app-update.json',
   );
+
+  static String get appUpdateFallbackManifestUrl => _get(
+    'APP_UPDATE_FALLBACK_MANIFEST_URL',
+    defaultValue:
+        'https://raw.githubusercontent.com/NK2552003/TradeX/main/web/app-update.json',
+  );
+
+  /// Optional full SemVer embedded at build time (e.g. `1.0.0-beta`) so
+  /// Apple platforms whose `CFBundleShortVersionString` strips prerelease
+  /// suffixes still report the exact release channel and compare properly.
+  static String get appSemverVersion => _compileTimeEnv['APP_SEMVER_VERSION'] ?? '';
+  static String get appBuildNumber => _compileTimeEnv['APP_BUILD_NUMBER'] ?? '';
 
   static bool get appUpdateChecksEnabled {
     final configured = _get('APP_UPDATE_CHECKS_ENABLED').toLowerCase();

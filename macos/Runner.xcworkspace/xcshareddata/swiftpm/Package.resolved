@@ -1,6 +1,6 @@
 {
   "pins" : [
-R    {
+    {
       "identity" : "abseil-cpp-binary",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/google/abseil-cpp-binary.git",

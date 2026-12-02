@@ -1,61 +1,98 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-11-21T16:06:11+00:00",
-  "release_notes_url": "https://alphajournal.in/help/release-notes",
+  "generated_at": "2026-12-02T06:13:28+00:00",
+  "release_notes_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta",
   "platforms": {
     "web": {
       "enabled": true,
-      "latest_version": "1.0.0",
+      "latest_version": "1.0.0-beta",
       "latest_build_number": 1,
-      "minimum_supported_version": "1.0.0",
+      "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://app.alphajournal.in",
-      "summary": "AlphaJournal web updates are applied by securely reloading the latest deployed build."
+      "summary": "AlphaJournal web updates are applied by securely reloading the latest deployed build.",
+      "channel": "beta",
+      "prerelease": true,
+      "release_tag": "v1.0.0-beta",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta"
     },
     "android": {
       "enabled": true,
-      "latest_version": "1.0.0",
+      "latest_version": "1.0.0-beta",
       "latest_build_number": 1,
-      "minimum_supported_version": "1.0.0",
+      "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://play.google.com/store/apps/details?id=com.nk2552003.alphajournal",
-      "summary": "Update AlphaJournal through Google Play to keep your workspace and security fixes current."
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta",
+      "summary": "Download the latest AlphaJournal Android beta APK (universal or split ABI) from GitHub Releases.",
+      "channel": "beta",
+      "prerelease": true,
+      "release_tag": "v1.0.0-beta",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta"
     },
     "ios": {
       "enabled": true,
-      "latest_version": "1.0.0",
+      "latest_version": "1.0.0-beta",
       "latest_build_number": 1,
-      "minimum_supported_version": "1.0.0",
+      "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://alphajournal.in/download",
-      "summary": "Update AlphaJournal through the App Store when the iOS listing is available."
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta",
+      "summary": "Download the latest AlphaJournal iOS beta archive (.ipa) or release notes from GitHub Releases.",
+      "channel": "beta",
+      "prerelease": true,
+      "release_tag": "v1.0.0-beta",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta"
     },
     "macos": {
       "enabled": true,
-      "latest_version": "1.0.0",
+      "latest_version": "1.0.0-beta",
       "latest_build_number": 1,
-      "minimum_supported_version": "1.0.0",
+      "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://alphajournal.in/download",
-      "summary": "Download the latest signed AlphaJournal desktop release."
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta",
+      "summary": "Download the latest AlphaJournal macOS beta disk image (.dmg) or portable .zip from GitHub Releases.",
+      "channel": "beta",
+      "prerelease": true,
+      "release_tag": "v1.0.0-beta",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta"
     },
     "windows": {
       "enabled": true,
-      "latest_version": "1.0.0",
+      "latest_version": "1.0.0-beta",
       "latest_build_number": 1,
-      "minimum_supported_version": "1.0.0",
+      "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://alphajournal.in/download",
-      "summary": "Download the latest signed AlphaJournal desktop release."
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta",
+      "summary": "Download the latest AlphaJournal Windows beta installer (.exe), portable .zip, or .msix from GitHub Releases.",
+      "channel": "beta",
+      "prerelease": true,
+      "release_tag": "v1.0.0-beta",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta"
     },
     "linux": {
       "enabled": true,
-      "latest_version": "1.0.0",
+      "latest_version": "1.0.0-beta",
       "latest_build_number": 1,
-      "minimum_supported_version": "1.0.0",
+      "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://alphajournal.in/download",
-      "summary": "Download the latest signed AlphaJournal desktop release."
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta",
+      "summary": "Download the latest AlphaJournal Linux beta package (.AppImage, .deb, .rpm, or .tar.gz) from GitHub Releases.",
+      "channel": "beta",
+      "prerelease": true,
+      "release_tag": "v1.0.0-beta",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta"
     }
-  }
+  },
+  "release_tag": "v1.0.0-beta",
+  "channel": "beta",
+  "prerelease": true,
+  "web_release_notes_url": "https://alphajournal.in/help/release-notes",
+  "checksums_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta/SHA256SUMS.txt",
+  "changes": [
+    "Automatic release checks for web, Android, iOS, macOS, Windows, and Linux.",
+    "A static, database-free app-update.json release manifest with latest and minimum-supported version/build values per platform.",
+    "Recommended-update prompts that can be postponed per release and non-dismissible required-update prompts for unsupported builds.",
+    "Secure web refresh behavior that removes obsolete Flutter caches and the legacy Flutter service worker before loading the newest deployment without removing AlphaJournal push...",
+    "Store/download handoff for native platforms; Android, Apple, and desktop binaries remain subject to their signed store or installer update flow.",
+    "A Help and policies version card showing the installed semantic version, build number, package identifier, platform, and manual update-check action."
+  ]
 }

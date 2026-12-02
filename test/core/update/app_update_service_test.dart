@@ -156,4 +156,43 @@ void main() {
     expect((await service.check()).checkedSuccessfully, isFalse);
     expect(requested, isFalse);
   });
+
+  test('falls back to secondary HTTPS manifest when primary is unavailable', () async {
+    final requestedHosts = <String>[];
+    final service = AppUpdateService(
+      client: MockClient((request) async {
+        requestedHosts.add(request.url.host);
+        if (request.url.host == 'alphajournal.in') {
+          return http.Response('offline', 503);
+        }
+        return http.Response(
+          manifest(
+            latestVersion: '1.0.0-beta.2',
+            latestBuild: 2,
+            minimumVersion: '1.0.0-beta',
+            minimumBuild: 1,
+          ),
+          200,
+        );
+      }),
+      manifestUri: Uri.parse('https://alphajournal.in/app-update.json'),
+      fallbackManifestUri: Uri.parse(
+        'https://raw.githubusercontent.com/NK2552003/TradeX/main/web/app-update.json',
+      ),
+      identityLoader: () async => AppBuildIdentity(
+        appName: 'AlphaJournal',
+        packageName: 'com.nk2552003.alphajournal',
+        platform: 'web',
+        version: AppSemanticVersion.parse('1.0.0-beta'),
+        buildNumber: 1,
+      ),
+    );
+
+    final status = await service.check();
+    expect(status.checkedSuccessfully, isTrue);
+    expect(status.hasUpdate, isTrue);
+    expect(status.release?.latestVersion.toString(), '1.0.0-beta.2');
+    expect(status.sourceUri?.host, 'raw.githubusercontent.com');
+    expect(requestedHosts, <String>['alphajournal.in', 'raw.githubusercontent.com']);
+  });
 }

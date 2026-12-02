@@ -1,12 +1,12 @@
 # Help Centre Release Notes
 
-Guide | Updated 2026-11-19
+Guide | Updated 2026-12-02
 
-AlphaJournal 1.0.0 build 1 establishes the application capability baseline, entitlement boundaries, release versioning, installation flow, and automatic update checks. These notes describe repository readiness and do not by themselves announce a production deployment.
+AlphaJournal 1.0.0-beta (build 1) is the all-feature public beta release establishing the complete cross-platform workspace, entitlement boundaries, automated multi-platform CI/CD installers (macOS, Windows, Linux, Android, iOS, and Web), SHA-256 verification, and automatic update checks.
 
 ## Versioning and automatic updates
 
-The canonical version is 1.0.0+1 in pubspec.yaml and is propagated to supported Flutter platforms. AlphaJournal checks a small static HTTPS release manifest, caches the result for six hours, shows recommended or required update prompts, reloads current web assets safely, and sends native users to the signed store or download channel. Version checks do not query Supabase.
+The canonical version is 1.0.0-beta+1 in pubspec.yaml and is propagated to all supported Flutter platforms. AlphaJournal checks a small static HTTPS release manifest (with an HTTPS GitHub fallback), caches successful checks for six hours, detects beta and stable release channels, shows recommended or required update prompts with changelog highlights and direct per-platform installer downloads, reloads current web assets safely, and links directly to SHA-256 checksums. Version checks do not query Supabase.
 
 ## Workspace records
 

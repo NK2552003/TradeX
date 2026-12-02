@@ -287,7 +287,8 @@ Do not duplicate an existing shared button, input, card, table, chart, loader, d
 
 | Document | Use it for |
 | --- | --- |
-| [`CHANGELOG.md`](CHANGELOG.md) | Unreleased work, complete capability inventory, fixes, security changes, and release operations |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release history, Unreleased work, complete capability inventory, fixes, security changes, and release operations |
+| [`docs/release-cicd-pipeline.md`](docs/release-cicd-pipeline.md) | Automated tag/release CI/CD pipeline, multi-platform installers, checksums, and Check for Updates manifest |
 | [`ALPHAJOURNAL_NEXT_STEPS.md`](ALPHAJOURNAL_NEXT_STEPS.md) | Evidence-driven security and release command center |
 | [`AGENTS.md`](AGENTS.md) | Repository-wide engineering, architecture, UI, security, and quality rules |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Branch, issue, testing, documentation, and pull-request workflow |
