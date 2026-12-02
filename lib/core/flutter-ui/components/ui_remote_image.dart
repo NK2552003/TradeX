@@ -1,4 +1,7 @@
+import 'dart:collection';
+import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
@@ -45,6 +48,34 @@ class UiRemoteImage extends StatelessWidget {
   final IconData errorIcon;
   final Widget? placeholder;
   final Widget? fallback;
+
+  static const int _maxDataUriCacheEntries = 32;
+  static final LinkedHashMap<String, Uint8List> _dataUriCache =
+      LinkedHashMap<String, Uint8List>();
+
+  /// Decodes a `data:image/...` URI into bytes with a bounded LRU cache so
+  /// repeated builds return the identical [Uint8List] instance (hitting
+  /// Flutter's [ImageCache] and avoiding per-build base64 decoding on scroll).
+  static Uint8List? decodeDataUriBytes(String src) {
+    final Uint8List? cached = _dataUriCache.remove(src);
+    if (cached != null) {
+      _dataUriCache[src] = cached;
+      return cached;
+    }
+    try {
+      final int commaIndex = src.indexOf(',');
+      final Uint8List bytes = commaIndex != -1 && src.contains(';base64,')
+          ? base64Decode(src.substring(commaIndex + 1))
+          : Uri.parse(src).data!.contentAsBytes();
+      if (_dataUriCache.length >= _maxDataUriCacheEntries) {
+        _dataUriCache.remove(_dataUriCache.keys.first);
+      }
+      _dataUriCache[src] = bytes;
+      return bytes;
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Calculates target physical pixel width capped at 2x device pixel ratio.
   static int? resolveCacheWidth(BuildContext context, {double? logicalWidth}) {
@@ -132,22 +163,21 @@ class UiRemoteImage extends StatelessWidget {
       return fallback ?? const _Panel(icon: Icons.image_not_supported_outlined);
     }
     if (src.startsWith('data:image/')) {
-      try {
-        return Image.memory(
-          Uri.parse(src).data!.contentAsBytes(),
-          width: width,
-          height: height,
-          fit: fit,
-          cacheWidth: resolveCacheWidth(
-            context,
-            logicalWidth: width ?? maxWidth,
-          ),
-          semanticLabel: semanticLabel,
-          errorBuilder: (_, _, _) => resolvedFallback,
-        );
-      } on FormatException {
-        return resolvedFallback;
-      }
+      final Uint8List? bytes = decodeDataUriBytes(src);
+      if (bytes == null) return resolvedFallback;
+      return Image.memory(
+        bytes,
+        width: width,
+        height: height,
+        fit: fit,
+        gaplessPlayback: true,
+        cacheWidth: resolveCacheWidth(
+          context,
+          logicalWidth: width ?? maxWidth,
+        ),
+        semanticLabel: semanticLabel,
+        errorBuilder: (_, _, _) => resolvedFallback,
+      );
     }
     return LayoutBuilder(
       builder: (BuildContext ctx, BoxConstraints constraints) {
@@ -170,6 +200,7 @@ class UiRemoteImage extends StatelessWidget {
           width: width,
           height: height,
           cacheWidth: cacheW,
+          gaplessPlayback: true,
           fit: fit,
           semanticLabel: semanticLabel,
           // Fade only when the frame arrived asynchronously. A cached image is

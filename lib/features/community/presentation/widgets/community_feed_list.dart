@@ -274,7 +274,10 @@ class CommunityFeedList extends StatelessWidget {
         }
 
         // 3. Populated feed
-        final bool shrinkToContent = useStickyFrame && posts.length <= 6;
+        // Only hug content height for very short feeds (1–3 items). Larger
+        // feeds fill the viewport and must keep viewport virtualization active
+        // instead of forcing eager layout via shrinkWrap.
+        final bool shrinkToContent = useStickyFrame && posts.length <= 3;
         final Widget? footer = repository != null && posts.isNotEmpty
             ? Padding(
                 padding: EdgeInsets.symmetric(
@@ -420,7 +423,11 @@ class CommunityFeedList extends StatelessWidget {
                       bottom: isLast ? side : BorderSide.none,
                     ),
                   ),
-                  child: ClipRRect(borderRadius: itemRadius, child: postEntry),
+                  child: ClipRRect(
+                    borderRadius: itemRadius,
+                    clipBehavior: Clip.hardEdge,
+                    child: postEntry,
+                  ),
                 ),
               );
             }

@@ -11,12 +11,15 @@ import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/presentation/views/community_feed_view.dart';
 import 'package:alphajournal/features/community/presentation/views/community_follow_view.dart';
 import 'package:alphajournal/features/community/presentation/views/community_hashtag_page.dart';
+import 'package:alphajournal/features/community/presentation/views/community_post_detail_view.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_audio_attachment_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_composer_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_composer_trigger_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_copilot_launcher.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_design.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_engagement_bar.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_feed_list.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_highlighted_text.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_new_posts_pill.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_post_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_sidebar_widgets.dart';
@@ -1179,6 +1182,169 @@ void main() {
         final hex = await AttachmentCompressionService.computeSha256Hex(bytes);
         expect(hex.length, 64);
         expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(hex), isTrue);
+      },
+    );
+  });
+
+  group('Community scroll & post section performance', () {
+    testWidgets(
+      'CommunityFeedView, CommunityPillTabBar, CommunityCopilotLauncher, and CommunityPostDetailView avoid BackdropFilter blurs over scroll views',
+      (WidgetTester tester) async {
+        final repo = CommunityRepository(autoFetch: false);
+        addTearDown(repo.dispose);
+        final me = _author('u-me', 'Nitish', 'nk2552003');
+        final posts = List<CommunityPost>.generate(
+          6,
+          (int i) => CommunityPost(
+            id: 'post-$i',
+            author: me,
+            body: 'Setup #$i watching \$NIFTY and #swing',
+            createdAt: DateTime.now().subtract(Duration(minutes: i + 1)),
+          ),
+        );
+        repo.seedFeedForTesting(posts: posts);
+
+        await tester.pumpWidget(
+          _wrap(
+            Stack(
+              children: <Widget>[
+                CommunityFeedView(repository: repo, currentUser: me),
+                Positioned(
+                  right: 16,
+                  bottom: 16,
+                  child: CommunityCopilotLauncher(
+                    showCompose: true,
+                    onCompose: () {},
+                  ),
+                ),
+              ],
+            ),
+            width: 1100,
+            height: 820,
+          ),
+        );
+        await tester.pump();
+
+        expect(find.byType(BackdropFilter), findsNothing);
+
+        // Verify framed container uses Clip.hardEdge instead of anti-aliased layer clip
+        final clip = tester.widget<ClipRRect>(
+          find
+              .descendant(
+                of: find.byType(CommunityScrollFramedContainer),
+                matching: find.byType(ClipRRect),
+              )
+              .first,
+        );
+        expect(clip.clipBehavior, Clip.hardEdge);
+
+        // Standalone floating pill bar also avoids BackdropFilter
+        await tester.pumpWidget(
+          _wrap(
+            CommunityPillTabBar(
+              tabs: const <String>['For you', 'Following'],
+              selectedIndex: 0,
+              onChanged: (_) {},
+            ),
+            width: 600,
+            height: 200,
+          ),
+        );
+        await tester.pump();
+        expect(find.byType(BackdropFilter), findsNothing);
+
+        // Mobile post detail view (floating header + floating reply bar) avoids BackdropFilter
+        await tester.pumpWidget(
+          _wrap(
+            CommunityPostDetailView(
+              post: posts.first,
+              repository: repo,
+              currentUser: me,
+            ),
+            width: 390,
+            height: 844,
+          ),
+        );
+        await tester.pump();
+        expect(find.byType(BackdropFilter), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'passive feed recordView(notify: false) updates post views without firing full-feed notifyListeners',
+      () async {
+        final repo = CommunityRepository(autoFetch: false);
+        addTearDown(repo.dispose);
+        final me = _author('u-1', 'Trader', 'trader1');
+        final p = CommunityPost(
+          id: 'post-passive-view',
+          author: me,
+          body: 'Checking passive view recording',
+          createdAt: DateTime.now(),
+          views: 10,
+        );
+        repo.seedFeedForTesting(posts: <CommunityPost>[p]);
+
+        int notifications = 0;
+        repo.addListener(() => notifications++);
+
+        await repo.recordView(p.id, notify: false);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(repo.hasViewedPost(p.id), isTrue);
+        expect(repo.forYouPosts.first.views, 11);
+        expect(notifications, 0);
+      },
+    );
+
+    testWidgets(
+      'CommunityHighlightedText caches parsed tags and disposes TapGestureRecognizers cleanly',
+      (WidgetTester tester) async {
+        final List<String> tapped = <String>[];
+        await tester.pumpWidget(
+          _wrap(
+            CommunityHighlightedText(
+              text: 'Watching \$BTC and #breakout with @nk2552003',
+              onTagTap: tapped.add,
+            ),
+            width: 500,
+            height: 200,
+          ),
+        );
+        await tester.pump();
+
+        expect(find.byType(CommunityHighlightedText), findsOneWidget);
+        // Update text and unmount to prove gesture recognizers dispose cleanly
+        await tester.pumpWidget(
+          _wrap(
+            CommunityHighlightedText(
+              text: 'Updated \$ETH setup',
+              onTagTap: tapped.add,
+            ),
+            width: 500,
+            height: 200,
+          ),
+        );
+        await tester.pump();
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'UiRemoteImage.decodeDataUriBytes returns cached identical Uint8List across calls',
+      () {
+        final sample = img.Image(width: 4, height: 4);
+        img.fill(sample, color: img.ColorRgb8(255, 255, 255));
+        final b64 = base64Encode(img.encodePng(sample));
+        final dataUri = 'data:image/png;base64,$b64';
+
+        final first = UiRemoteImage.decodeDataUriBytes(dataUri);
+        final second = UiRemoteImage.decodeDataUriBytes(dataUri);
+        expect(first, isNotNull);
+        expect(identical(first, second), isTrue);
       },
     );
   });

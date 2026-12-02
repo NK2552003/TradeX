@@ -29,7 +29,22 @@ class CommunityVideoPlayerCard extends StatefulWidget {
 
 class _CommunityVideoPlayerCardState extends State<CommunityVideoPlayerCard> {
   bool _playing = false;
-  bool _hovered = false;
+  late ParsedCommunityVideo? _video;
+
+  @override
+  void initState() {
+    super.initState();
+    _video = CommunityVideoParser.parse(widget.url);
+  }
+
+  @override
+  void didUpdateWidget(covariant CommunityVideoPlayerCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _video = CommunityVideoParser.parse(widget.url);
+      _playing = false;
+    }
+  }
 
   Future<void> _openExternal(String url) async {
     final Uri? uri = Uri.tryParse(url);
@@ -40,7 +55,7 @@ class _CommunityVideoPlayerCardState extends State<CommunityVideoPlayerCard> {
 
   @override
   Widget build(BuildContext context) {
-    final ParsedCommunityVideo? video = CommunityVideoParser.parse(widget.url);
+    final ParsedCommunityVideo? video = _video;
     if (video == null) return const SizedBox.shrink();
 
     final UiTheme theme = context.ui;
@@ -48,6 +63,7 @@ class _CommunityVideoPlayerCardState extends State<CommunityVideoPlayerCard> {
 
     return ClipRRect(
       borderRadius: radius,
+      clipBehavior: Clip.hardEdge,
       child: Container(
         decoration: BoxDecoration(
           color: Colors.black,
@@ -63,10 +79,11 @@ class _CommunityVideoPlayerCardState extends State<CommunityVideoPlayerCard> {
                 // Keep poster backdrop behind the iframe while it loads so
                 // mobile browsers never flash a blank card.
                 if (video.thumbnailUrl != null)
-                  Image.network(
-                    video.thumbnailUrl!,
+                  UiRemoteImage(
+                    url: video.thumbnailUrl!,
                     fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => _fallbackBackdrop(theme, video),
+                    maxWidth: 640,
+                    fallback: _fallbackBackdrop(theme, video),
                   )
                 else
                   _fallbackBackdrop(theme, video),
@@ -112,76 +129,63 @@ class _CommunityVideoPlayerCardState extends State<CommunityVideoPlayerCard> {
     UiTheme theme,
     ParsedCommunityVideo video,
   ) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: () {
-          if (kIsWeb) {
-            setState(() => _playing = true);
-          } else {
-            _openExternal(video.url);
-          }
-        },
-        child: Stack(
-          fit: StackFit.expand,
-          children: <Widget>[
-            if (video.thumbnailUrl != null)
-              Image.network(
-                video.thumbnailUrl!,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) => _fallbackBackdrop(theme, video),
-              )
-            else
-              _fallbackBackdrop(theme, video),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        if (kIsWeb) {
+          setState(() => _playing = true);
+        } else {
+          _openExternal(video.url);
+        }
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          if (video.thumbnailUrl != null)
+            UiRemoteImage(
+              url: video.thumbnailUrl!,
+              fit: BoxFit.cover,
+              maxWidth: 640,
+              fallback: _fallbackBackdrop(theme, video),
+            )
+          else
+            _fallbackBackdrop(theme, video),
 
-            // Subtle dark scrim for crisp controls contrast
-            DecoratedBox(
+          // Subtle dark scrim for crisp controls contrast
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: <Color>[
+                  Colors.black.withValues(alpha: 0.08),
+                  Colors.black.withValues(alpha: 0.18),
+                  Colors.black.withValues(alpha: 0.56),
+                ],
+              ),
+            ),
+          ),
+
+          // Center Play Button
+          Center(
+            child: Container(
+              width: 58,
+              height: 58,
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: <Color>[
-                    Colors.black.withValues(alpha: 0.08),
-                    Colors.black.withValues(alpha: 0.18),
-                    Colors.black.withValues(alpha: 0.56),
-                  ],
+                color: Colors.black.withValues(alpha: 0.72),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.85),
+                  width: 1.8,
                 ),
               ),
-            ),
-
-            // Center Play Button
-            Center(
-              child: AnimatedScale(
-                scale: _hovered ? 1.08 : 1.0,
-                duration: const Duration(milliseconds: 160),
-                curve: Curves.easeOutCubic,
-                child: Container(
-                  width: 58,
-                  height: 58,
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.72),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.85),
-                      width: 1.8,
-                    ),
-                    boxShadow: <BoxShadow>[
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.45),
-                        blurRadius: 18,
-                      ),
-                    ],
-                  ),
-                  child: const Icon(
-                    Icons.play_arrow_rounded,
-                    size: 34,
-                    color: Colors.white,
-                  ),
-                ),
+              child: const Icon(
+                Icons.play_arrow_rounded,
+                size: 34,
+                color: Colors.white,
               ),
             ),
+          ),
 
             // Bottom-left provider pill badge (X/Twitter style)
             Positioned(
@@ -234,8 +238,7 @@ class _CommunityVideoPlayerCardState extends State<CommunityVideoPlayerCard> {
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 
   Widget _fallbackBackdrop(UiTheme theme, ParsedCommunityVideo video) {

@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
@@ -398,40 +396,29 @@ class CommunityPillTabBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
+    final bool isDark = theme.brightness == Brightness.dark;
     final bool isMobile = context.uiRes.isMobile;
+    final BorderRadius pillRadius = context.radius(theme.radii.pill);
     return RepaintBoundary(
       child: Container(
         height: context.sz(44),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
         decoration: BoxDecoration(
-          borderRadius: context.radius(theme.radii.pill),
+          color: theme.colors.surface.withValues(alpha: isDark ? 0.94 : 0.96),
+          borderRadius: pillRadius,
+          border: Border.all(
+            color: theme.colors.border.withValues(alpha: 0.72),
+            width: theme.borders.hairline,
+          ),
           boxShadow: <BoxShadow>[
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.24),
-              blurRadius: 16,
+              color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.08),
+              blurRadius: 14,
               offset: const Offset(0, 4),
-            ),
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.08),
-              blurRadius: 4,
-              offset: const Offset(0, 1),
             ),
           ],
         ),
-        child: ClipRRect(
-          borderRadius: context.radius(theme.radii.pill),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-            decoration: BoxDecoration(
-              color: theme.colors.surface.withValues(alpha: 0.88),
-              borderRadius: context.radius(theme.radii.pill),
-              border: Border.all(
-                color: theme.colors.border.withValues(alpha: 0.7),
-                width: theme.borders.hairline,
-              ),
-            ),
-            child: Row(
+        child: Row(
               children: <Widget>[
                 Expanded(
                   child: expandTabs
@@ -476,9 +463,6 @@ class CommunityPillTabBar extends StatelessWidget {
                 ],
               ],
             ),
-          ),
-        ),
-      ),
       ),
     );
   }
@@ -681,21 +665,24 @@ class _CommunityScrollFramedContainerState
           if (n.depth == 0) _updateFromMetrics(n.metrics);
           return false;
         },
-        child: TweenAnimationBuilder<double>(
-          tween: Tween<double>(end: _atBottom ? 1.0 : 0.0),
-          duration: duration,
-          curve: Curves.easeOutCubic,
-          child: RepaintBoundary(child: widget.child),
-          builder: (BuildContext ctx, double t, Widget? child) {
-            final double bottomR = r * t;
-            final double bottomPad = widget.bottomInsetWhenClosed * t;
-            final BorderRadius clipRadius = BorderRadius.vertical(
-              top: Radius.circular(r),
-              bottom: Radius.circular(bottomR),
-            );
-            return Padding(
-              padding: EdgeInsets.only(bottom: bottomPad),
-              child: DecoratedBox(
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: widget.initiallyClosedBottom
+                ? widget.bottomInsetWhenClosed
+                : 0.0,
+          ),
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(end: _atBottom ? 1.0 : 0.0),
+            duration: duration,
+            curve: Curves.easeOutCubic,
+            child: RepaintBoundary(child: widget.child),
+            builder: (BuildContext ctx, double t, Widget? child) {
+              final double bottomR = r * t;
+              final BorderRadius clipRadius = BorderRadius.vertical(
+                top: Radius.circular(r),
+                bottom: Radius.circular(bottomR),
+              );
+              return DecoratedBox(
                 key: widget.frameKey,
                 decoration: BoxDecoration(
                   color: Colors.transparent,
@@ -711,12 +698,13 @@ class _CommunityScrollFramedContainerState
                   ),
                   child: ClipRRect(
                     borderRadius: clipRadius,
+                    clipBehavior: Clip.hardEdge,
                     child: child,
                   ),
                 ),
-              ),
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );

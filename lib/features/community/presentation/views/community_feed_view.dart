@@ -1,6 +1,5 @@
 import 'package:alphajournal/core/navigation/feature_location_scope.dart';
 import 'dart:async' show unawaited;
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart' hide CommunityPostCard;
@@ -122,6 +121,9 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
 
   void _onFeedScroll() {
     if (!_forYouScrollController.hasClients) return;
+    if (widget.repository.isLoadingMore || !widget.repository.hasMorePosts) {
+      return;
+    }
     final pos = _forYouScrollController.position;
     if (pos.pixels >= pos.maxScrollExtent - 320) {
       unawaited(widget.repository.loadMorePosts());
@@ -405,58 +407,47 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
             : null,
         children: <Widget>[
           // Tab 0: For you
-          _CommunityKeepAliveTab(child: _buildForYouTab()),
+          _CommunityKeepAliveTab(builder: (_) => _buildForYouTab()),
           // Tab 1: Following
-          _CommunityKeepAliveTab(child: _buildFollowingTab()),
+          _CommunityKeepAliveTab(builder: (_) => _buildFollowingTab()),
           // Tab 2: Signals & Setups
-          _CommunityKeepAliveTab(child: _buildSignalsTab()),
+          _CommunityKeepAliveTab(builder: (_) => _buildSignalsTab()),
           // Tab 3: Market News
-          _CommunityKeepAliveTab(child: _buildNewsTab()),
+          _CommunityKeepAliveTab(builder: (_) => _buildNewsTab()),
           // Tab 4: Crypto
-          _CommunityKeepAliveTab(child: _buildCryptoTab()),
+          _CommunityKeepAliveTab(builder: (_) => _buildCryptoTab()),
           // Tab 5: Equities
-          _CommunityKeepAliveTab(child: _buildEquitiesTab()),
+          _CommunityKeepAliveTab(builder: (_) => _buildEquitiesTab()),
         ],
       ),
     );
   }
 
-  /// Floating capsule bar with frosted glass, hairline border, soft glow indicator,
-  /// and trailing tab customizer button.
+  /// Floating capsule bar with crisp translucent surface, hairline border,
+  /// active pill indicator, and trailing tab customizer button.
   Widget _buildFloatingBar(BuildContext context, UiTheme theme, bool isMobile) {
+    final bool isDark = theme.brightness == Brightness.dark;
+    final BorderRadius pillRadius = context.radius(theme.radii.pill);
     return RepaintBoundary(
       child: Container(
         height: context.sz(44),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
         decoration: BoxDecoration(
-          borderRadius: context.radius(theme.radii.pill),
+          color: theme.colors.surface.withValues(alpha: isDark ? 0.94 : 0.96),
+          borderRadius: pillRadius,
+          border: Border.all(
+            color: theme.colors.border.withValues(alpha: 0.72),
+            width: theme.borders.hairline,
+          ),
           boxShadow: <BoxShadow>[
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.24),
-              blurRadius: 16,
+              color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.08),
+              blurRadius: 14,
               offset: const Offset(0, 4),
-            ),
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.08),
-              blurRadius: 4,
-              offset: const Offset(0, 1),
             ),
           ],
         ),
-        child: ClipRRect(
-          borderRadius: context.radius(theme.radii.pill),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-            decoration: BoxDecoration(
-              color: theme.colors.surface.withValues(alpha: 0.88),
-              borderRadius: context.radius(theme.radii.pill),
-              border: Border.all(
-                color: theme.colors.border.withValues(alpha: 0.7),
-                width: theme.borders.hairline,
-              ),
-            ),
-            child: Row(
+        child: Row(
               children: <Widget>[
                 Expanded(
                   child: TabBar(
@@ -480,7 +471,7 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
                       horizontal: context.sp(theme.spacing.sm),
                     ),
                     indicatorSize: TabBarIndicatorSize.tab,
-                    splashBorderRadius: context.radius(theme.radii.pill),
+                    splashBorderRadius: pillRadius,
                     overlayColor: WidgetStateProperty.resolveWith<Color?>((
                       states,
                     ) {
@@ -494,18 +485,11 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
                     }),
                     indicator: BoxDecoration(
                       color: theme.colors.primary.withValues(alpha: 0.16),
-                      borderRadius: context.radius(theme.radii.pill),
+                      borderRadius: pillRadius,
                       border: Border.all(
                         color: theme.colors.primary.withValues(alpha: 0.4),
                         width: 1,
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: theme.colors.primary.withValues(alpha: 0.12),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
                     ),
                     dividerColor: Colors.transparent,
                     labelColor: theme.colors.primary,
@@ -549,9 +533,6 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
                 const SizedBox(width: 2),
               ],
             ),
-          ),
-        ),
-      ),
       ),
     );
   }
@@ -1038,10 +1019,11 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
   }
 }
 
-/// Helper wrapper that preserves scroll position and widget state across sub-tabs.
+/// Helper wrapper that lazily builds and preserves scroll position and widget
+/// state across sub-tabs so unvisited tabs do not allocate or filter posts.
 class _CommunityKeepAliveTab extends StatefulWidget {
-  const _CommunityKeepAliveTab({required this.child});
-  final Widget child;
+  const _CommunityKeepAliveTab({required this.builder});
+  final WidgetBuilder builder;
 
   @override
   State<_CommunityKeepAliveTab> createState() => _CommunityKeepAliveTabState();
@@ -1055,6 +1037,6 @@ class _CommunityKeepAliveTabState extends State<_CommunityKeepAliveTab>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return widget.child;
+    return widget.builder(context);
   }
 }

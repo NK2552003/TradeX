@@ -124,6 +124,10 @@ class CommunityPostCard extends StatefulWidget {
 }
 
 class _CommunityPostCardState extends State<CommunityPostCard> {
+  static final RegExp _leadingDollarRegex = RegExp(r'^\$+');
+  static final RegExp _leadingTagPrefixRegex = RegExp(r'^[#\$]+');
+  static final RegExp _nonAlphaNumRegex = RegExp(r'[^a-zA-Z0-9]');
+
   late bool _liked;
   late int _likes;
   String? _userReaction;
@@ -134,11 +138,49 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
   bool _shared = false;
   bool _commentsExpanded = false;
   bool _reactionSaving = false;
+  late List<String> _deduplicatedTickers;
+  late List<String> _deduplicatedTags;
+  String? _resolvedVideoUrl;
 
   CommunityRepository get _resolvedRepository =>
       widget.repository is CommunityRepository
       ? widget.repository as CommunityRepository
       : CommunityRepositoryScope.resolve();
+
+  void _recomputeDerivedPostMeta() {
+    final post = widget.post;
+    final Set<String> seenTickers = <String>{};
+    final List<String> tickers = <String>[];
+    for (final raw in post.tickers) {
+      final String clean = raw.trim().replaceFirst(_leadingDollarRegex, '');
+      if (clean.isEmpty) continue;
+      final String key = clean.replaceAll(_nonAlphaNumRegex, '').toLowerCase();
+      if (seenTickers.add(key)) {
+        tickers.add(clean);
+      }
+    }
+    _deduplicatedTickers = tickers;
+
+    final Set<String> seenTags = <String>{};
+    final List<String> tags = <String>[];
+    for (final raw in post.tags) {
+      final String clean = raw.trim().replaceFirst(_leadingTagPrefixRegex, '');
+      if (clean.isEmpty) continue;
+      final String key = clean.replaceAll(_nonAlphaNumRegex, '').toLowerCase();
+      if (seenTickers.contains(key)) continue;
+      if (seenTags.add(key)) {
+        tags.add(clean);
+      }
+    }
+    _deduplicatedTags = tags;
+
+    final String? explicitVideo = post.videoUrl?.trim();
+    if (explicitVideo != null && explicitVideo.isNotEmpty) {
+      _resolvedVideoUrl = explicitVideo;
+    } else {
+      _resolvedVideoUrl = CommunityVideoParser.extractFromText(post.body)?.url;
+    }
+  }
 
   @override
   void initState() {
@@ -150,11 +192,15 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
     _reposted = widget.post.reposted;
     _reposts = widget.post.reposts;
     _bookmarked = widget.post.bookmarked;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.repository is CommunityRepository) {
-        (widget.repository as CommunityRepository).recordView(widget.post.id);
-      }
-    });
+    _recomputeDerivedPostMeta();
+    final repo = widget.repository;
+    if (repo is CommunityRepository && !repo.hasViewedPost(widget.post.id)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !repo.hasViewedPost(widget.post.id)) {
+          repo.recordView(widget.post.id, notify: false);
+        }
+      });
+    }
   }
 
   @override
@@ -176,6 +222,13 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
     }
     if (oldWidget.post.bookmarked != widget.post.bookmarked) {
       _bookmarked = widget.post.bookmarked;
+    }
+    if (oldWidget.post.id != widget.post.id ||
+        oldWidget.post.body != widget.post.body ||
+        oldWidget.post.videoUrl != widget.post.videoUrl ||
+        oldWidget.post.tickers != widget.post.tickers ||
+        oldWidget.post.tags != widget.post.tags) {
+      _recomputeDerivedPostMeta();
     }
   }
 
@@ -420,46 +473,6 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
     if (mounted) {
       setState(() {});
     }
-  }
-
-  /// Tickers cleaned and deduplicated against redundant prefixes and duplicates.
-  List<String> get _deduplicatedTickers {
-    final Set<String> seen = <String>{};
-    final List<String> result = <String>[];
-    for (final raw in widget.post.tickers) {
-      final String clean = raw.trim().replaceFirst(RegExp(r'^\$+'), '');
-      if (clean.isEmpty) continue;
-      final String key = clean
-          .replaceAll(RegExp(r'[^a-zA-Z0-9]'), '')
-          .toLowerCase();
-      if (seen.add(key)) {
-        result.add(clean);
-      }
-    }
-    return result;
-  }
-
-  /// Tags deduplicated against tickers and redundant formatting, avoiding duplicacy.
-  List<String> get _deduplicatedTags {
-    final Set<String> tickerKeys = _deduplicatedTickers
-        .map((t) => t.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toLowerCase())
-        .toSet();
-    final Set<String> seen = <String>{};
-    final List<String> result = <String>[];
-
-    for (final raw in widget.post.tags) {
-      final String clean = raw.trim().replaceFirst(RegExp(r'^[#\$]+'), '');
-      if (clean.isEmpty) continue;
-      final String key = clean
-          .replaceAll(RegExp(r'[^a-zA-Z0-9]'), '')
-          .toLowerCase();
-      // Skip tag if it duplicates an active ticker symbol or was already seen
-      if (tickerKeys.contains(key)) continue;
-      if (seen.add(key)) {
-        result.add(clean);
-      }
-    }
-    return result;
   }
 
   @override
@@ -1097,49 +1110,22 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
         ],
 
         // Embedded Video Player (YouTube, Vimeo, Dailymotion, Twitch, MP4/WebM)
-        if ((post.videoUrl != null && post.videoUrl!.trim().isNotEmpty) ||
-            CommunityVideoParser.extractFromText(post.body) != null) ...<Widget>[
+        if (_resolvedVideoUrl != null) ...<Widget>[
           SizedBox(height: context.sp(theme.spacing.sm)),
-          CommunityVideoPlayerCard(
-            url: (post.videoUrl != null && post.videoUrl!.trim().isNotEmpty)
-                ? post.videoUrl!.trim()
-                : CommunityVideoParser.extractFromText(post.body)!.url,
-          ),
+          CommunityVideoPlayerCard(url: _resolvedVideoUrl!),
         ],
 
         // Quoted Post (if any)
         if (post.quoted != null) ...<Widget>[
           SizedBox(height: context.sp(theme.spacing.sm)),
           if (widget.repository is CommunityRepository)
-            ListenableBuilder(
-              listenable: widget.repository as CommunityRepository,
-              builder: (context, _) {
-                final original = (widget.repository as CommunityRepository)
-                    .loadPostById(post.quoted!.id);
-                if (original == null || !original.isPublic) {
-                  return const UiEmptyState(
-                    title: 'Original post unavailable',
-                    message:
-                        'The original post is private or has been removed.',
-                  );
-                }
-                return CommunityQuoteCard(
-                  post: original,
-                  onAuthorTap: widget.onAuthorTap,
-                  onOpenRef: widget.onOpenRef,
-                  onTagTap: widget.onTagTap,
-                  onTap: widget.onOpenRef != null
-                      ? () => widget.onOpenRef!(
-                          AppLinkRef(
-                            kind: AppLinkKind.communityPost,
-                            id: original.id,
-                            title: 'Post by @${original.author.handle}',
-                            isPublicContext: true,
-                          ),
-                        )
-                      : widget.onTap,
-                );
-              },
+            _SelectiveQuotedPostCard(
+              repository: widget.repository as CommunityRepository,
+              quotedPostId: post.quoted!.id,
+              onAuthorTap: widget.onAuthorTap,
+              onOpenRef: widget.onOpenRef,
+              onTagTap: widget.onTagTap,
+              fallbackOnTap: widget.onTap,
             )
           else
             const UiEmptyState(
@@ -1589,6 +1575,7 @@ class _ThreadsImageCarouselState extends State<_ThreadsImageCarousel> {
           ),
           child: ClipRRect(
             borderRadius: cardRadius,
+            clipBehavior: Clip.hardEdge,
             child: AspectRatio(
               aspectRatio: 16 / 10,
               child: UiInteractive(
@@ -1600,6 +1587,7 @@ class _ThreadsImageCarouselState extends State<_ThreadsImageCarousel> {
                 builder: (context, _) => UiRemoteImage(
                   url: url,
                   fit: BoxFit.cover,
+                  maxWidth: isMobile ? 420 : 620,
                   semanticLabel: 'Post image 1 of 1',
                 ),
               ),
@@ -1646,6 +1634,7 @@ class _ThreadsImageCarouselState extends State<_ThreadsImageCarousel> {
                       ),
                       child: ClipRRect(
                         borderRadius: cardRadius,
+                        clipBehavior: Clip.hardEdge,
                         child: Stack(
                           fit: StackFit.expand,
                           children: <Widget>[
@@ -1658,6 +1647,7 @@ class _ThreadsImageCarouselState extends State<_ThreadsImageCarousel> {
                               builder: (context, _) => UiRemoteImage(
                                 url: widget.imageUrls[index],
                                 fit: BoxFit.cover,
+                                maxWidth: tileWidth,
                                 semanticLabel:
                                     'Post image ${index + 1} of ${widget.imageUrls.length}',
                               ),
@@ -1761,6 +1751,105 @@ class _ThreadsImageCarouselState extends State<_ThreadsImageCarousel> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Selectively listens to [CommunityRepository] for a single quoted post so
+/// unrelated repository updates do not rebuild every quoted card on scroll.
+class _SelectiveQuotedPostCard extends StatefulWidget {
+  const _SelectiveQuotedPostCard({
+    required this.repository,
+    required this.quotedPostId,
+    this.onAuthorTap,
+    this.onOpenRef,
+    this.onTagTap,
+    this.fallbackOnTap,
+  });
+
+  final CommunityRepository repository;
+  final String quotedPostId;
+  final ValueChanged<CommunityAuthor>? onAuthorTap;
+  final ValueChanged<AppLinkRef>? onOpenRef;
+  final ValueChanged<String>? onTagTap;
+  final VoidCallback? fallbackOnTap;
+
+  @override
+  State<_SelectiveQuotedPostCard> createState() =>
+      _SelectiveQuotedPostCardState();
+}
+
+class _SelectiveQuotedPostCardState extends State<_SelectiveQuotedPostCard> {
+  CommunityPost? _original;
+
+  @override
+  void initState() {
+    super.initState();
+    _original = widget.repository.loadPostById(widget.quotedPostId);
+    widget.repository.addListener(_onRepoChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SelectiveQuotedPostCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.repository != widget.repository) {
+      oldWidget.repository.removeListener(_onRepoChanged);
+      widget.repository.addListener(_onRepoChanged);
+    }
+    if (oldWidget.repository != widget.repository ||
+        oldWidget.quotedPostId != widget.quotedPostId) {
+      _original = widget.repository.loadPostById(widget.quotedPostId);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.repository.removeListener(_onRepoChanged);
+    super.dispose();
+  }
+
+  void _onRepoChanged() {
+    if (!mounted) return;
+    final CommunityPost? next = widget.repository.loadPostById(
+      widget.quotedPostId,
+    );
+    if (identical(next, _original)) return;
+    if (next != null &&
+        _original != null &&
+        next.id == _original!.id &&
+        next.isPublic == _original!.isPublic &&
+        next.body == _original!.body &&
+        next.author.displayName == _original!.author.displayName &&
+        next.author.avatarUrl == _original!.author.avatarUrl) {
+      return;
+    }
+    setState(() => _original = next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final CommunityPost? original = _original;
+    if (original == null || !original.isPublic) {
+      return const UiEmptyState(
+        title: 'Original post unavailable',
+        message: 'The original post is private or has been removed.',
+      );
+    }
+    return CommunityQuoteCard(
+      post: original,
+      onAuthorTap: widget.onAuthorTap,
+      onOpenRef: widget.onOpenRef,
+      onTagTap: widget.onTagTap,
+      onTap: widget.onOpenRef != null
+          ? () => widget.onOpenRef!(
+              AppLinkRef(
+                kind: AppLinkKind.communityPost,
+                id: original.id,
+                title: 'Post by @${original.author.handle}',
+                isPublicContext: true,
+              ),
+            )
+          : widget.fallbackOnTap,
     );
   }
 }

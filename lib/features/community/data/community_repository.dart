@@ -97,6 +97,7 @@ class CommunityRepository extends ChangeNotifier {
   String? _activeCommentsPostId;
   bool _persistCacheScheduled = false;
   final Set<String> _pendingViewFlushIds = <String>{};
+  final Set<String> _pendingViewedCacheIds = <String>{};
   Timer? _viewFlushTimer;
   final Set<String> _pendingFollowWrites = <String>{};
   final Set<String> _loadedAuthorPostIds = <String>{};
@@ -537,6 +538,15 @@ class CommunityRepository extends ChangeNotifier {
   Future<bool> persistCacheNow({String? actorOverride}) async {
     if (_disposed) return false;
     final String actor = actorOverride ?? _resolveUserId();
+    if (_pendingViewedCacheIds.isNotEmpty) {
+      final List<String> viewedBatch = _pendingViewedCacheIds.toList();
+      _pendingViewedCacheIds.clear();
+      await StaleCacheStore.addToRecentIdSet(
+        _viewedPostsNamespace,
+        viewedBatch,
+        actor: actor,
+      );
+    }
     if (_forYouPosts.isEmpty && _notifications.isEmpty) return false;
     final snapshot = CommunityFeedCacheSnapshot(
       posts: _forYouPosts,
@@ -6863,10 +6873,27 @@ class CommunityRepository extends ChangeNotifier {
     return null;
   }
 
+  /// Returns true when [postId] has already been recorded as viewed in this
+  /// session or hydrated from persistent cache.
+  bool hasViewedPost(String postId) => _viewedPostIds.contains(postId.trim());
+
+  void _incrementPostViewsInPlace(List<CommunityPost> list, String postId) {
+    for (int i = 0; i < list.length; i++) {
+      final CommunityPost p = list[i];
+      if (p.id == postId) {
+        list[i] = p.copyWith(views: p.views + 1);
+        return;
+      }
+    }
+  }
+
   /// Records a view for the given post. Deduplicated across cold restarts via
   /// `StaleCacheStore` and flushed in batches via `increment_post_views_batch`
   /// to eliminate per-card RPC storms and log ingestion on scroll/reopen.
-  Future<void> recordView(String postId) async {
+  ///
+  /// Pass [notify] as `false` during passive feed scrolling so mounting cards
+  /// do not trigger full-feed rebuilds or per-card local storage writes.
+  Future<void> recordView(String postId, {bool notify = true}) async {
     final normalizedId = postId.trim();
     if (normalizedId.isEmpty) return;
     if (_viewedPostIds.contains(normalizedId)) return;
@@ -6884,26 +6911,29 @@ class CommunityRepository extends ChangeNotifier {
 
     _viewedPostIds.add(normalizedId);
 
-    CommunityPost updatePostViews(CommunityPost p) =>
-        p.id == normalizedId ? p.copyWith(views: p.views + 1) : p;
-
-    _forYouPosts = _forYouPosts.map(updatePostViews).toList();
-    _signalPosts = _signalPosts.map(updatePostViews).toList();
-    _followingPosts = _followingPosts.map(updatePostViews).toList();
-    _bookmarkedPosts = _bookmarkedPosts.map(updatePostViews).toList();
+    _incrementPostViewsInPlace(_forYouPosts, normalizedId);
+    _incrementPostViewsInPlace(_signalPosts, normalizedId);
+    _incrementPostViewsInPlace(_followingPosts, normalizedId);
+    _incrementPostViewsInPlace(_bookmarkedPosts, normalizedId);
 
     _insightsByPost.remove(normalizedId);
-    scheduleMicrotask(() {
-      if (!_disposed) notifyListeners();
-    });
+    if (notify) {
+      scheduleMicrotask(() {
+        if (!_disposed) notifyListeners();
+      });
+    }
 
     if (_isUuid(normalizedId)) {
       _pendingViewFlushIds.add(normalizedId);
-      await StaleCacheStore.addToRecentIdSet(
-        _viewedPostsNamespace,
-        <String>[normalizedId],
-        actor: _resolveUserId(),
-      );
+      if (notify) {
+        await StaleCacheStore.addToRecentIdSet(
+          _viewedPostsNamespace,
+          <String>[normalizedId],
+          actor: _resolveUserId(),
+        );
+      } else {
+        _pendingViewedCacheIds.add(normalizedId);
+      }
       if (SupabaseConfig.isConfigured) {
         if (_pendingViewFlushIds.length >= 15) {
           _viewFlushTimer?.cancel();
@@ -6923,6 +6953,15 @@ class CommunityRepository extends ChangeNotifier {
   /// (`increment_post_views_batch`) with graceful fallback when the migration
   /// has not yet been applied.
   Future<void> _flushPendingViews() async {
+    if (_pendingViewedCacheIds.isNotEmpty) {
+      final List<String> viewedBatch = _pendingViewedCacheIds.toList();
+      _pendingViewedCacheIds.clear();
+      await StaleCacheStore.addToRecentIdSet(
+        _viewedPostsNamespace,
+        viewedBatch,
+        actor: _resolveUserId(),
+      );
+    }
     if (_pendingViewFlushIds.isEmpty || !SupabaseConfig.isConfigured) return;
     final client = SupabaseConfig.client;
     if (client == null || client.auth.currentUser == null) {

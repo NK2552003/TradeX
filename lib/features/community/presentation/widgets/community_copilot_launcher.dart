@@ -1,5 +1,3 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 // ignore: unnecessary_import
@@ -455,53 +453,40 @@ class _CommunityCopilotLauncherState extends State<CommunityCopilotLauncher> {
         width: size,
         height: size,
         decoration: BoxDecoration(
+          color: theme.colors.surface.withValues(alpha: isDark ? 0.92 : 0.96),
           borderRadius: radius,
+          border: Border.all(
+            color: theme.colors.borderStrong.withValues(
+              alpha: isDark ? 0.65 : 0.75,
+            ),
+            width: 1.2,
+          ),
           boxShadow: <BoxShadow>[
             BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.10),
-              blurRadius: 18,
-              offset: const Offset(0, 6),
+              color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.10),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
             ),
           ],
         ),
-        child: ClipRRect(
-          borderRadius: radius,
-          child: BackdropFilter(
-            filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: theme.colors.surface.withValues(
-                  alpha: isDark ? 0.62 : 0.74,
-                ),
+        child: Material(
+          color: Colors.transparent,
+          child: Tooltip(
+            message: tooltip,
+            child: Semantics(
+              button: true,
+              label: tooltip,
+              child: InkWell(
                 borderRadius: radius,
-                border: Border.all(
-                  color: theme.colors.borderStrong.withValues(
-                    alpha: isDark ? 0.65 : 0.75,
-                  ),
-                  width: 1.2,
-                ),
-              ),
-              child: Material(
-                color: Colors.transparent,
-                child: Tooltip(
-                  message: tooltip,
-                  child: Semantics(
-                    button: true,
-                    label: tooltip,
-                    child: InkWell(
-                      borderRadius: radius,
-                      hoverColor: Colors.transparent,
-                      highlightColor: Colors.transparent,
-                      splashColor: Colors.transparent,
-                      onTap: onPressed,
-                      child: Center(
-                        child: Icon(
-                          icon,
-                          size: iconSize,
-                          color: theme.colors.foreground,
-                        ),
-                      ),
-                    ),
+                hoverColor: Colors.transparent,
+                highlightColor: Colors.transparent,
+                splashColor: Colors.transparent,
+                onTap: onPressed,
+                child: Center(
+                  child: Icon(
+                    icon,
+                    size: iconSize,
+                    color: theme.colors.foreground,
                   ),
                 ),
               ),

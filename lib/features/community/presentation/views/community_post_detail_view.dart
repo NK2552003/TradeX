@@ -1,7 +1,6 @@
 import 'package:alphajournal/core/utils/share_actions.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_composer_card.dart';
 import 'dart:async' show unawaited;
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../widgets/community_comment_composer.dart';
 import 'package:alphajournal/features/market_data/presentation/market_sidebar.dart';
@@ -314,39 +313,29 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
         post.tradeSetup?.ticker ??
         (post.tickers.isNotEmpty ? post.tickers.first : null);
 
+    final bool isDark = theme.brightness == Brightness.dark;
+    final BorderRadius pillRadius = context.radius(theme.radii.pill);
+
     return RepaintBoundary(
       child: Container(
         height: context.sz(44),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
         decoration: BoxDecoration(
-          borderRadius: context.radius(theme.radii.pill),
+          color: theme.colors.surface.withValues(alpha: isDark ? 0.94 : 0.96),
+          borderRadius: pillRadius,
+          border: Border.all(
+            color: theme.colors.border.withValues(alpha: 0.72),
+            width: theme.borders.hairline,
+          ),
           boxShadow: <BoxShadow>[
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.24),
-              blurRadius: 16,
+              color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.08),
+              blurRadius: 14,
               offset: const Offset(0, 4),
-            ),
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.08),
-              blurRadius: 4,
-              offset: const Offset(0, 1),
             ),
           ],
         ),
-        child: ClipRRect(
-          borderRadius: context.radius(theme.radii.pill),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-            decoration: BoxDecoration(
-              color: theme.colors.surface.withValues(alpha: 0.88),
-              borderRadius: context.radius(theme.radii.pill),
-              border: Border.all(
-                color: theme.colors.border.withValues(alpha: 0.7),
-                width: theme.borders.hairline,
-              ),
-            ),
-            child: Row(
+        child: Row(
               children: <Widget>[
                 UiIconButton(
                   icon: Icons.arrow_back_rounded,
@@ -463,9 +452,6 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
                 ),
               ],
             ),
-          ),
-        ),
-      ),
       ),
     );
   }
@@ -1489,48 +1475,35 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
       key: const ValueKey<String>('community-mobile-floating-reply-bar'),
       child: Container(
         decoration: BoxDecoration(
+          color: theme.colors.surface.withValues(alpha: isDark ? 0.94 : 0.96),
           borderRadius: radius,
+          border: Border.all(
+            color: theme.colors.borderStrong.withValues(
+              alpha: isDark ? 0.65 : 0.75,
+            ),
+            width: 1.2,
+          ),
           boxShadow: <BoxShadow>[
             BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.12),
-              blurRadius: 18,
-              offset: const Offset(0, 6),
+              color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.12),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
             ),
           ],
         ),
-        child: ClipRRect(
-          borderRadius: radius,
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: theme.colors.surface.withValues(
-                  alpha: isDark ? 0.78 : 0.88,
-                ),
-                borderRadius: radius,
-                border: Border.all(
-                  color: theme.colors.borderStrong.withValues(
-                    alpha: isDark ? 0.65 : 0.75,
-                  ),
-                  width: 1.2,
-                ),
-              ),
-              child: Padding(
-                padding: EdgeInsets.all(context.sp(theme.spacing.xs)),
-                child: CommunityCommentComposer(
-                  author: widget.currentUser,
-                  repository: widget.repository,
-                  currentPostId: widget.post.id,
-                  focusNode: _mobileReplyFocusNode,
-                  hintText:
-                      'Reply to @${widget.post.author.handle.replaceFirst(RegExp(r'^@'), '')}...',
-                  onSubmit: (text) => widget.repository.addComment(
-                    widget.post.id,
-                    text,
-                    author: widget.currentUser,
-                  ),
-                ),
-              ),
+        child: Padding(
+          padding: EdgeInsets.all(context.sp(theme.spacing.xs)),
+          child: CommunityCommentComposer(
+            author: widget.currentUser,
+            repository: widget.repository,
+            currentPostId: widget.post.id,
+            focusNode: _mobileReplyFocusNode,
+            hintText:
+                'Reply to @${widget.post.author.handle.replaceFirst(RegExp(r'^@'), '')}...',
+            onSubmit: (text) => widget.repository.addComment(
+              widget.post.id,
+              text,
+              author: widget.currentUser,
             ),
           ),
         ),

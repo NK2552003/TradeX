@@ -1,4 +1,4 @@
-import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../theme/ui_theme.dart';
@@ -221,15 +221,10 @@ class UiAvatarGroup extends StatelessWidget {
 
 ImageProvider _resolveImageProvider(String url, {int? targetWidthPx}) {
   if (url.startsWith('data:image')) {
-    final int commaIndex = url.indexOf(',');
-    if (commaIndex != -1) {
-      try {
-        final String base64Str = url.substring(commaIndex + 1);
-        final provider = MemoryImage(base64Decode(base64Str));
-        return ResizeImage.resizeIfNeeded(targetWidthPx, null, provider);
-      } catch (e) {
-        // Fall back to NetworkImage on parse failure
-      }
+    final Uint8List? bytes = UiRemoteImage.decodeDataUriBytes(url);
+    if (bytes != null) {
+      final provider = MemoryImage(bytes);
+      return ResizeImage.resizeIfNeeded(targetWidthPx, null, provider);
     }
   }
   final resizedUrl = UiRemoteImage.resizeImageUrl(

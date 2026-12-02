@@ -511,11 +511,7 @@ class CommunityEngagementButton extends StatelessWidget {
               ? TooltipTriggerMode.manual
               : TooltipTriggerMode.longPress,
           message: tooltip,
-          child: AnimatedContainer(
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : theme.motion.fast,
-            curve: theme.motion.curve,
+          child: Container(
             padding: EdgeInsets.symmetric(
               horizontal: ctx.sp(
                 isMobile ? theme.spacing.xs : theme.spacing.sm,
@@ -525,10 +521,6 @@ class CommunityEngagementButton extends StatelessWidget {
             constraints: isMobile
                 ? const BoxConstraints(minHeight: 44, minWidth: 44)
                 : const BoxConstraints(minHeight: 36, minWidth: 36),
-            decoration: BoxDecoration(
-              color: Colors.transparent,
-              borderRadius: context.radius(theme.radii.sm),
-            ),
             child: FittedBox(
               fit: BoxFit.scaleDown,
               child: Row(
