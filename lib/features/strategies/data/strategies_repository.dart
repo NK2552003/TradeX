@@ -143,10 +143,19 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
   DateTime? _lastSyncedAt;
   DateTime? _watermarkUpdatedAt;
   bool _subscribedToRealtime = false;
+  int _activeWatchers = 0;
   RealtimeChannel? _realtimeChannel;
   bool _persistScheduled = false;
 
   RealtimeChannel? get realtimeChannel => _realtimeChannel;
+
+  /// Number of active screen watchers currently subscribed via [watchAll].
+  @visibleForTesting
+  int get activeWatchers => _activeWatchers;
+
+  /// Whether Realtime is currently attached (only true while a screen watches).
+  @visibleForTesting
+  bool get isRealtimeSubscribed => _subscribedToRealtime;
 
   String _resolveUserId() {
     if (SupabaseConfig.isConfigured) {
@@ -169,6 +178,7 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
   Future<void> _init() async {
     final actor = _resolveUserId();
     if (_cacheActor != actor) {
+      _teardownRealtime();
       _strategies.clear();
       _versions.clear();
       _initialized = false;
@@ -185,7 +195,9 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
     }
 
     if (SupabaseConfig.isConfigured) {
-      _initRealtime();
+      if (_activeWatchers > 0) {
+        _initRealtime();
+      }
       final bool isFresh =
           hydrated &&
           _lastSyncedAt != null &&
@@ -389,16 +401,46 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
     }
   }
 
+  void _teardownRealtime() {
+    final RealtimeChannel? channel = _realtimeChannel;
+    _realtimeChannel = null;
+    _subscribedToRealtime = false;
+    if (channel != null && SupabaseConfig.isConfigured) {
+      try {
+        SupabaseConfig.client?.removeChannel(channel);
+      } catch (_) {}
+    }
+  }
+
+  void _attachWatcher() {
+    _activeWatchers += 1;
+    if (_activeWatchers == 1) {
+      _initRealtime();
+      if (_initialized &&
+          SupabaseConfig.isConfigured &&
+          _strategies.isNotEmpty &&
+          _watermarkUpdatedAt != null &&
+          (_lastSyncedAt == null ||
+              DateTime.now().toUtc().difference(_lastSyncedAt!) > _freshTtl)) {
+        unawaited(_syncDeltaFromSupabase());
+      }
+    }
+  }
+
+  void _detachWatcher() {
+    if (_activeWatchers > 0) {
+      _activeWatchers -= 1;
+    }
+    if (_activeWatchers == 0) {
+      _teardownRealtime();
+    }
+  }
+
   /// Releases the Realtime channel subscription when disposing this repository.
   void dispose() {
     _persistScheduled = false;
-    if (_realtimeChannel != null && SupabaseConfig.isConfigured) {
-      try {
-        SupabaseConfig.client?.removeChannel(_realtimeChannel!);
-      } catch (_) {}
-      _realtimeChannel = null;
-      _subscribedToRealtime = false;
-    }
+    _activeWatchers = 0;
+    _teardownRealtime();
     if (!_changes.isClosed) {
       _changes.close();
     }
@@ -746,16 +788,20 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
 
   @override
   Stream<List<AppStrategy>> watchAll() {
-    unawaited(_init());
     return Stream<List<AppStrategy>>.multi((
       MultiStreamController<List<AppStrategy>> controller,
     ) {
+      _attachWatcher();
+      unawaited(_init());
       controller.add(_snapshot());
       final StreamSubscription<List<AppStrategy>> sub = _changes.stream.listen(
         controller.add,
         onError: controller.addError,
       );
-      controller.onCancel = sub.cancel;
+      controller.onCancel = () async {
+        await sub.cancel();
+        _detachWatcher();
+      };
     });
   }
 

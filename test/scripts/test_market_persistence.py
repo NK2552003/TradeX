@@ -135,6 +135,51 @@ class PersistenceTests(unittest.TestCase):
             self.assertFalse(report['symbols']['AAPL']['persisted'])
             self.assertEqual(db.verified['stock_quotes'], 1)
 
+    def test_stock_details_sync_skips_unchanged_hash_and_upserts_on_change(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = StoredDatabase(str(Path(tmp) / 'saved.sqlite'))
+            self.addCleanup(db.connection.close)
+            from datetime import datetime, timezone
+            ts = datetime.now(timezone.utc).timestamp()
+
+            # 1st sync: writes stock_details with content detail_hash
+            rows_v1 = pipeline.market_rows(
+                'AAPL',
+                {'meta': {'regularMarketPrice': 150.0, 'regularMarketTime': ts}},
+                {'marketCap': 3000000000000},
+            )
+            report1 = {'symbols': {}, 'errors': [], 'warnings': []}
+            with patch.object(pipeline, 'fetch_symbol', return_value=(rows_v1, [])):
+                pipeline.sync_market(db, ['AAPL'], 'quotes', 1, report1)
+            self.assertEqual(db.verified['stock_details'], 1)
+            self.assertEqual(report1['market'].get('details_updated'), 1)
+            self.assertEqual(report1['market'].get('details_skipped_unchanged', 0), 0)
+
+            # 2nd sync: identical payload with different volatile fetched_at/updated_at -> skipped
+            rows_v1_repeat = pipeline.market_rows(
+                'AAPL',
+                {'meta': {'regularMarketPrice': 150.0, 'regularMarketTime': ts}},
+                {'marketCap': 3000000000000},
+            )
+            rows_v1_repeat['detail']['fetched_at'] = '2099-01-01T00:00:00Z'
+            report2 = {'symbols': {}, 'errors': [], 'warnings': []}
+            with patch.object(pipeline, 'fetch_symbol', return_value=(rows_v1_repeat, [])):
+                pipeline.sync_market(db, ['AAPL'], 'quotes', 1, report2)
+            self.assertEqual(db.verified['stock_details'], 1)
+            self.assertEqual(report2['market'].get('details_skipped_unchanged'), 1)
+
+            # 3rd sync: price changed -> detail_hash differs -> upserts again
+            rows_v2 = pipeline.market_rows(
+                'AAPL',
+                {'meta': {'regularMarketPrice': 155.25, 'regularMarketTime': ts}},
+                {'marketCap': 3000000000000},
+            )
+            report3 = {'symbols': {}, 'errors': [], 'warnings': []}
+            with patch.object(pipeline, 'fetch_symbol', return_value=(rows_v2, [])):
+                pipeline.sync_market(db, ['AAPL'], 'quotes', 1, report3)
+            self.assertEqual(db.verified['stock_details'], 2)
+            self.assertEqual(report3['market'].get('details_updated'), 1)
+
     def test_finalization_rejects_fetch_only_or_dry_run_success(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'market-sync-report-0.json'

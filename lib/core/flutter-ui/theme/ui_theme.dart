@@ -302,10 +302,10 @@ extension UiThemeContext on BuildContext {
   ///
   /// The shell keeps the real system bottom inset on [MediaQuery] so [SafeArea]
   /// pages do not render an opaque dead band, while scrollable pages add the
-  /// floating mobile dock clearance here.
+  /// floating dock clearance here on phones and tablets.
   double get uiDockInset =>
       MediaQuery.paddingOf(this).bottom +
-      (uiRes.isMobile ? 68.0 : 0.0) +
+      (uiRes.usesDockShell ? 68.0 : 0.0) +
       sp(uiSpace.lg);
 
   /// [uiDockInset], or room for the keyboard when it is open.

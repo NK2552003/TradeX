@@ -139,7 +139,7 @@ class CustomerTierQuota {
       ..addAll(next);
   }
 
-  static const String _catalogueCacheNamespace = 'pricing_catalogue_v1';
+  static const String _catalogueCacheNamespace = 'pricing_catalogue_v2';
   static const Duration _catalogueFreshTtl = Duration(hours: 1);
   static const Duration _catalogueMaxStaleAge = Duration(hours: 24);
   static DateTime? _catalogueFetchedAt;

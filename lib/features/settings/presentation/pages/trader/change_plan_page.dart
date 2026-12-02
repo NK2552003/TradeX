@@ -857,7 +857,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
             context.sp(theme.spacing.lg),
             MediaQuery.paddingOf(context).top + context.sp(theme.spacing.lg),
             context.sp(theme.spacing.lg),
-            responsive.isMobile
+            responsive.usesDockShell
                 ? context.uiPageBottomInset
                 : context.sp(theme.spacing.lg),
           ),
@@ -909,7 +909,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
         hPad,
         MediaQuery.paddingOf(context).top + vPad,
         hPad,
-        responsive.isMobile ? context.uiPageBottomInset : vPad,
+        responsive.usesDockShell ? context.uiPageBottomInset : vPad,
       ),
       child: Center(
         child: ConstrainedBox(
@@ -1215,7 +1215,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
           ],
         ),
         (
-          heading: 'Community & Markets',
+          heading: 'Community, Markets & Sync',
           items: [
             (
               icon: Icons.forum_outlined,
@@ -1224,14 +1224,22 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
             ),
             (
               icon: Icons.show_chart_rounded,
-              label: 'Market previews & basic calculators',
+              label: 'Bounded market previews & core calculators',
+            ),
+            (
+              icon: Icons.auto_awesome_outlined,
+              label: '${q.maxAiQueriesPerMonth} AI Copilot prompts / mo',
+            ),
+            (
+              icon: Icons.bolt_rounded,
+              label: 'Instant offline cache & live delta sync',
             ),
           ],
         ),
       ],
       AppTier.premium => [
         (
-          heading: 'Markets & Desk',
+          heading: 'Markets, Desk & Messaging',
           items: [
             (
               icon: Icons.candlestick_chart_rounded,
@@ -1245,20 +1253,20 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
             ),
             (
               icon: Icons.insights_rounded,
-              label: 'Full Market Intelligence & screeners',
+              label: 'Full Market Intelligence, World Indices & screeners',
             ),
             (
               icon: Icons.calculate_outlined,
-              label: 'Advanced risk & position calculators',
+              label: 'All core & advanced risk/options calculators',
             ),
             (
-              icon: Icons.mail_outline_rounded,
-              label: 'Direct messages & trader network',
+              icon: Icons.lock_outline_rounded,
+              label: 'Encrypted Private Messages (E2EE) & push alerts',
             ),
           ],
         ),
         (
-          heading: 'AI & Alerts',
+          heading: 'AI, Alerts & Experience',
           items: [
             (
               icon: Icons.auto_awesome_rounded,
@@ -1273,6 +1281,10 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
               label:
                   '${q.maxCommunityPostsPerDay} posts & ${q.maxCommunityCommentsPerDay} replies / day',
             ),
+            (
+              icon: Icons.visibility_off_outlined,
+              label: 'Ad-free across Community & workspace',
+            ),
           ],
         ),
       ],
@@ -1284,6 +1296,11 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
               icon: Icons.layers_outlined,
               label:
                   '${formatQuota(q.maxNotes, 'note', 'notes')} & ${formatQuota(q.maxTrades, 'trade', 'trades')}',
+            ),
+            (
+              icon: Icons.track_changes_rounded,
+              label:
+                  '${formatQuota(q.maxLiveStrategies, 'playbook', 'playbooks')} & ${formatQuota(q.maxWatchlists, 'watchlist', 'watchlists')}',
             ),
             (
               icon: Icons.picture_as_pdf_outlined,
@@ -1300,7 +1317,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
           ],
         ),
         (
-          heading: 'AI & Priority',
+          heading: 'AI, Quotas & Priority',
           items: [
             (
               icon: Icons.bolt_rounded,
@@ -1314,6 +1331,10 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
               icon: Icons.verified_outlined,
               label:
                   '${q.maxCommunityPostsPerDay} posts & ${q.maxCommunityCommentsPerDay} replies / day',
+            ),
+            (
+              icon: Icons.cloud_done_outlined,
+              label: 'Priority Smart CDN media & archive sync',
             ),
           ],
         ),
@@ -1628,36 +1649,33 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                         ),
                         Expanded(
                           flex: 2,
-                          child: Center(
-                            child: Text(
-                              'Free',
-                              style: context.uiText.bodyStrong.copyWith(
-                                fontSize: 13,
-                              ),
-                            ),
+                          child: _buildMatrixPlanHeader(
+                            context,
+                            colors,
+                            plans,
+                            AppTier.free,
+                            fallbackName: 'Free',
                           ),
                         ),
                         Expanded(
                           flex: 2,
-                          child: Center(
-                            child: Text(
-                              'Basic',
-                              style: context.uiText.bodyStrong.copyWith(
-                                fontSize: 13,
-                                color: colors.primary,
-                              ),
-                            ),
+                          child: _buildMatrixPlanHeader(
+                            context,
+                            colors,
+                            plans,
+                            AppTier.premium,
+                            fallbackName: 'Basic',
+                            isPrimary: true,
                           ),
                         ),
                         Expanded(
                           flex: 2,
-                          child: Center(
-                            child: Text(
-                              'Pro',
-                              style: context.uiText.bodyStrong.copyWith(
-                                fontSize: 13,
-                              ),
-                            ),
+                          child: _buildMatrixPlanHeader(
+                            context,
+                            colors,
+                            plans,
+                            AppTier.enterprise,
+                            fallbackName: 'Pro',
                           ),
                         ),
                       ],
@@ -1694,11 +1712,29 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                           children: <Widget>[
                             Expanded(
                               flex: 3,
-                              child: Text(
-                                row.title,
-                                style: context.uiText.body.copyWith(
-                                  fontSize: 12.5,
-                                ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    row.title,
+                                    style: context.uiText.bodyStrong.copyWith(
+                                      fontSize: 12.5,
+                                    ),
+                                  ),
+                                  if (row.tooltip != null &&
+                                      row.tooltip!.trim().isNotEmpty) ...<Widget>[
+                                    SizedBox(
+                                      height: context.sp(theme.spacing.xxs),
+                                    ),
+                                    Text(
+                                      row.tooltip!,
+                                      style: context.uiText.caption.copyWith(
+                                        color: colors.foregroundMuted,
+                                        fontSize: 11.5,
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
                             Expanded(
@@ -1750,6 +1786,51 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
     );
   }
 
+  Widget _buildMatrixPlanHeader(
+    BuildContext context,
+    UiColors colors,
+    List<PricingPlanModel> plans,
+    AppTier tier, {
+    required String fallbackName,
+    bool isPrimary = false,
+  }) {
+    PricingPlanModel? match;
+    for (final PricingPlanModel plan in plans) {
+      if (plan.tier == tier) {
+        match = plan;
+        break;
+      }
+    }
+    final String label = match?.name ?? fallbackName;
+    final String priceCaption = match == null
+        ? ''
+        : (match.monthlyAmount <= 0
+              ? '${match.currencySymbol}0'
+              : '${match.priceLabel(isAnnual: _isAnnual)}/mo');
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(
+          label,
+          textAlign: TextAlign.center,
+          style: context.uiText.bodyStrong.copyWith(
+            fontSize: 13,
+            color: isPrimary ? colors.primary : colors.foreground,
+          ),
+        ),
+        if (priceCaption.isNotEmpty)
+          Text(
+            priceCaption,
+            textAlign: TextAlign.center,
+            style: context.uiText.caption.copyWith(
+              fontSize: 11,
+              color: colors.foregroundMuted,
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _renderMatrixValue(
     BuildContext context,
     UiColors colors,
@@ -1757,17 +1838,19 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
     bool isBoolean, {
     bool isPrimary = false,
   }) {
-    if (isBoolean) {
+    if (isBoolean || value is bool) {
       final bool checked = value == true;
       if (checked) {
         return Icon(
           Icons.check_circle_rounded,
+          semanticLabel: 'Included',
           size: context.sz(16),
           color: isPrimary ? colors.primary : colors.bullish,
         );
       }
       return Text(
         '—',
+        semanticsLabel: 'Not included',
         style: context.uiText.body.copyWith(color: colors.foregroundSubtle),
       );
     }

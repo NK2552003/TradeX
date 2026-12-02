@@ -35,7 +35,9 @@ class AppMobileDockMetrics {
 
   static AppMobileDockMetrics of(BuildContext context, {int slots = 5}) {
     final double screenWidth = MediaQuery.sizeOf(context).width;
-    final double edgeInset = screenWidth < 380 ? 10.0 : 12.0;
+    final double edgeInset = screenWidth >= 600
+        ? 20.0
+        : (screenWidth < 380 ? 10.0 : 12.0);
     final double minSideGap = screenWidth < 380 ? 8.0 : 10.0;
     final int effectiveSlots = math.max(2, slots);
     // Reserve space for the two flanking circular buttons (2 * height), the
@@ -59,10 +61,11 @@ class AppMobileDockMetrics {
     );
   }
 
-  /// Bottom scroll padding needed on mobile screens so the final items in a
-  /// scrollable view clear the floating dock and its bottom margin cleanly.
+  /// Bottom scroll padding needed on phone and tablet dock-shell screens so
+  /// the final items in a scrollable view clear the floating dock and its
+  /// bottom margin cleanly.
   static double bottomClearance(BuildContext context, {double extra = 16.0}) {
-    if (!context.uiRes.isMobile) return 0.0;
+    if (!context.uiRes.usesDockShell) return 0.0;
     final AppMobileDockMetrics metrics = of(context);
     final double dockMargin =
         !kIsWeb && defaultTargetPlatform == TargetPlatform.android ? 8.0 : 16.0;
@@ -501,11 +504,16 @@ class _AppQuietDockScaffoldState extends State<AppQuietDockScaffold>
                   t.height +
                   t.margin * 2 +
                   MediaQuery.paddingOf(context).bottom,
-              child: _FrostedQuickGrid(
-                action: action,
-                theme: t,
-                lockedIndices: widget.lockedCenterIndices,
-                onClose: () => setState(() => _menuOpen = false),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 460),
+                  child: _FrostedQuickGrid(
+                    action: action,
+                    theme: t,
+                    lockedIndices: widget.lockedCenterIndices,
+                    onClose: () => setState(() => _menuOpen = false),
+                  ),
+                ),
               ),
             ),
           ],

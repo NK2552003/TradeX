@@ -8,6 +8,7 @@ import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 import math
 import os
@@ -36,6 +37,28 @@ REFERENCE_MARKET_SYMBOLS = [
 
 def now_iso():
     return datetime.now(timezone.utc).isoformat()
+
+
+_VOLATILE_DETAIL_KEYS = frozenset({'fetched_at', 'updated_at', 'generated_at', 'recorded_at'})
+
+
+def _strip_volatile_detail_fields(value):
+    if isinstance(value, dict):
+        return {
+            key: _strip_volatile_detail_fields(val)
+            for key, val in value.items()
+            if key not in _VOLATILE_DETAIL_KEYS
+        }
+    if isinstance(value, list):
+        return [_strip_volatile_detail_fields(item) for item in value]
+    return value
+
+
+def compute_detail_hash(detail):
+    """Canonical SHA-256 hash of stock_details content ignoring volatile timestamps."""
+    normalized = _strip_volatile_detail_fields(detail or {})
+    canonical = json.dumps(normalized, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False)
+    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
 
 
 def load_env():
@@ -402,6 +425,16 @@ def sync_market(db, symbols, scope, workers, report):
             batch = symbols[start:start + 50]
             known_quotes = {row['ticker']: row.get('updated_at') for row in
                             selected_rows(db, 'stock_quotes', batch, 'ticker,updated_at')} if db and scope in ('all', 'history') else {}
+            known_detail_hashes = {}
+            if db and scope in ('all', 'quotes'):
+                try:
+                    known_detail_hashes = {
+                        row['ticker']: row.get('detail_hash')
+                        for row in selected_rows(db, 'stock_details', batch, 'ticker,detail_hash')
+                        if row.get('ticker') and row.get('detail_hash')
+                    }
+                except PipelineError:
+                    known_detail_hashes = {}
             pending = {pool.submit(fetch_symbol, symbol, scope, '2mo'): symbol for symbol in batch}
             writes = defaultdict(list)
             ticker_news = {}
@@ -505,8 +538,18 @@ def sync_market(db, symbols, scope, workers, report):
                 if scope in ('all', 'quotes'):
                     if rows['fundamental']:
                         writes['stock_fundamentals'].append(rows['fundamental'])
-                    writes['stock_details'].append({'ticker': symbol,
-                        'detail': rows['detail'], 'fetched_at': now_iso()})
+                    detail_hash = compute_detail_hash(rows['detail'])
+                    if known_detail_hashes.get(symbol) == detail_hash:
+                        counts['details_skipped_unchanged'] += 1
+                    else:
+                        writes['stock_details'].append({
+                            'ticker': symbol,
+                            'detail': rows['detail'],
+                            'detail_hash': detail_hash,
+                            'fetched_at': now_iso(),
+                        })
+                        known_detail_hashes[symbol] = detail_hash
+                        counts['details_updated'] += 1
                     for table, extra in (rows.get('extras') or {}).items():
                         writes[table].extend(extra)
                     if rows['detail'].get('news'):

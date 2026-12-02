@@ -819,18 +819,19 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
                     : _buildDesktopLayout(context));
 
           final bool isMobile = r.isMobile;
+          final bool useDock = r.usesDockShell;
           final bool onFeedTab = _tabController.index == 0;
           final double safeBottom = MediaQuery.paddingOf(context).bottom;
           final bool compactAndroid =
               !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
           final double dockMargin = compactAndroid ? 8.0 : 16.0;
-          // Align mobile floating buttons flush with the bottom dock baseline.
-          final double floatingBottom = isMobile
+          // Align phone & tablet floating buttons flush with the bottom dock baseline.
+          final double floatingBottom = useDock
               ? (widget.embedInScaffold
                     ? (safeBottom + dockMargin)
                     : (context.sz(74) + safeBottom))
               : context.sp(theme.spacing.lg);
-          final double floatingRight = isMobile
+          final double floatingRight = useDock
               ? AppMobileDockMetrics.of(context).edgeInset
               : context.sp(theme.spacing.lg);
 
@@ -850,8 +851,8 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
                 bottom: floatingBottom,
                 child: CommunityCopilotLauncher(
                   onCompose: _showComposer,
-                  showCompose: isMobile && onFeedTab,
-                  syncWithMobileDock: isMobile,
+                  showCompose: useDock && onFeedTab,
+                  syncWithMobileDock: useDock,
                 ),
               ),
             ],
@@ -1020,12 +1021,15 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
 
   Widget _buildTabletLayout(BuildContext context) {
     final UiTheme theme = context.ui;
+    final double safeTop = MediaQuery.paddingOf(context).top;
+    final double dockClearance = AppMobileDockMetrics.bottomClearance(context);
+    final double sidePad = context.sp(theme.spacing.md);
 
     return Scaffold(
       backgroundColor: theme.colors.background,
       body: Column(
         children: <Widget>[
-          _buildTopTabBar(context, showIcons: true),
+          if (!widget.embedInScaffold) _buildTopTabBar(context, showIcons: true),
           Expanded(
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1061,7 +1065,12 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
                       controller: _tabletSidebarController,
                       child: SingleChildScrollView(
                         controller: _tabletSidebarController,
-                        padding: EdgeInsets.all(context.sp(theme.spacing.md)),
+                        padding: EdgeInsets.fromLTRB(
+                          sidePad,
+                          safeTop + sidePad,
+                          sidePad,
+                          sidePad + dockClearance,
+                        ),
                         child: CommunitySidebar(
                           repository: _repo,
                           onFollow: (author) => _repo.toggleFollow(author.id),
@@ -1128,7 +1137,14 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
               controller: _desktopSidebarController,
               child: SingleChildScrollView(
                 controller: _desktopSidebarController,
-                padding: EdgeInsets.all(context.sp(theme.spacing.md)),
+                padding: EdgeInsets.fromLTRB(
+                  context.sp(theme.spacing.md),
+                  MediaQuery.paddingOf(context).top +
+                      context.sp(theme.spacing.md),
+                  context.sp(theme.spacing.md),
+                  context.sp(theme.spacing.md) +
+                      AppMobileDockMetrics.bottomClearance(context),
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,

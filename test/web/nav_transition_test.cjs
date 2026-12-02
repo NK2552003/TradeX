@@ -517,6 +517,8 @@ test('transition chrome mirrors AppTopBar card, swap_vert, desktop/mobile titles
   const styleEl = env.document.getElementById('aj-transition-styles');
   assert.ok(styleEl.textContent.includes('backdrop-filter:blur(18px)'));
   assert.ok(styleEl.textContent.includes('.aj-scroll{flex:1;overflow:hidden;padding:var(--aj-pad);padding-bottom:16px;}'));
+  assert.ok(styleEl.textContent.includes('@media(min-width:1025px){.aj-sidebar{display:flex;}}'));
+  assert.ok(styleEl.textContent.includes('@media(min-width:1025px){.aj-dock-wrap{display:none;}}'));
 
   // Filled apps/grid Material icons on dock vs outlined icons
   const dockSlots = env.document.querySelectorAll('.aj-dock-slot');

@@ -112,6 +112,7 @@ class CommunityRepository extends ChangeNotifier {
   bool _hasMorePosts = true;
   int _loadedPostRows = 0;
   RealtimeChannel? _realtimeChannel;
+  RealtimeChannel? _followsChannel;
   Timer? _realtimeDebounceTimer;
   bool _pendingRealtimeRefresh = false;
   DateTime? _suppressRealtimeUntil;
@@ -515,6 +516,60 @@ class CommunityRepository extends ChangeNotifier {
         )
         .toList();
     _signalPosts = _forYouPosts.where((p) => p.tradeSetup != null).toList();
+  }
+
+  static const String feedBroadcastTopic = 'community:feed_updates';
+  static const String feedBroadcastPostPublishedEvent = 'post_published';
+  static const String feedBroadcastPostDeletedEvent = 'post_deleted';
+
+  /// Processes a lightweight Realtime Broadcast ping on `community:feed_updates`
+  /// (replacing unfiltered `postgres_changes` WAL fanout on `community_posts`).
+  @visibleForTesting
+  void handleBroadcastPostEvent({
+    required String event,
+    required Map<String, dynamic> payload,
+  }) {
+    if (_disposed) return;
+    final dynamic nested = payload['payload'];
+    final Map<String, dynamic> record = nested is Map
+        ? Map<String, dynamic>.from(nested)
+        : Map<String, dynamic>.from(payload);
+    final String rawEventType =
+        record['event_type']?.toString().toUpperCase().trim() ?? '';
+    final PostgresChangeEvent eventType =
+        event == feedBroadcastPostDeletedEvent || rawEventType == 'DELETE'
+        ? PostgresChangeEvent.delete
+        : (rawEventType == 'UPDATE'
+              ? PostgresChangeEvent.update
+              : PostgresChangeEvent.insert);
+    handleRealtimePostChange(
+      eventType: eventType,
+      newRecord: eventType == PostgresChangeEvent.delete
+          ? const <String, dynamic>{}
+          : record,
+      oldRecord: eventType == PostgresChangeEvent.delete
+          ? record
+          : const <String, dynamic>{},
+    );
+  }
+
+  void _broadcastFeedEvent({
+    required String event,
+    required Map<String, dynamic> payload,
+  }) {
+    final RealtimeChannel? channel = _realtimeChannel;
+    if (!SupabaseConfig.isConfigured ||
+        channel == null ||
+        !_isRealtimeConnected) {
+      return;
+    }
+    try {
+      unawaited(
+        channel
+            .sendBroadcastMessage(event: event, payload: payload)
+            .then<void>((_) {}, onError: (_) {}),
+      );
+    } catch (_) {}
   }
 
   /// Processes a Supabase Realtime event on `public.community_posts` without
@@ -1538,40 +1593,62 @@ class CommunityRepository extends ChangeNotifier {
 
     try {
       final client = SupabaseConfig.client!;
-      _realtimeChannel =
-          client
-              .channel('public:community_posts_channel')
-              .onPostgresChanges(
-                event: PostgresChangeEvent.all,
-                schema: 'public',
-                table: 'community_posts',
-                callback: (PostgresChangePayload payload) {
-                  handleRealtimePostChange(
-                    eventType: payload.eventType,
-                    newRecord: payload.newRecord,
-                    oldRecord: payload.oldRecord,
-                  );
-                },
-              )
-              .onPostgresChanges(
-                event: PostgresChangeEvent.all,
-                schema: 'public',
-                table: 'community_follows',
-                callback: (PostgresChangePayload payload) {
-                  _handleRealtimeFollowChange(payload);
-                },
-              )
-            ..subscribe((status, [error]) {
-              if (_disposed) return;
-              final bool nowConnected =
-                  status == RealtimeSubscribeStatus.subscribed;
-              if (_isRealtimeConnected != nowConnected) {
-                _isRealtimeConnected = nowConnected;
-                if (_newPostsWatchers > 0) {
-                  _startNewPostsPollTimer();
-                }
-              }
-            });
+      // Use lightweight Realtime Broadcast on `community:feed_updates` instead
+      // of unfiltered `postgres_changes` on `community_posts`, eliminating
+      // per-subscriber RLS fanout and `realtime.list_changes` WAL overhead.
+      _realtimeChannel = client
+          .channel(feedBroadcastTopic)
+          .onBroadcast(
+            event: feedBroadcastPostPublishedEvent,
+            callback: (Map<String, dynamic> payload) {
+              handleBroadcastPostEvent(
+                event: feedBroadcastPostPublishedEvent,
+                payload: payload,
+              );
+            },
+          )
+          .onBroadcast(
+            event: feedBroadcastPostDeletedEvent,
+            callback: (Map<String, dynamic> payload) {
+              handleBroadcastPostEvent(
+                event: feedBroadcastPostDeletedEvent,
+                payload: payload,
+              );
+            },
+          )
+        ..subscribe((status, [error]) {
+          if (_disposed) return;
+          final bool nowConnected =
+              status == RealtimeSubscribeStatus.subscribed;
+          if (_isRealtimeConnected != nowConnected) {
+            _isRealtimeConnected = nowConnected;
+            if (_newPostsWatchers > 0) {
+              _startNewPostsPollTimer();
+            }
+          }
+        });
+
+      // Scope follow realtime updates strictly to the signed-in user rather
+      // than replicating every follow row globally.
+      final String targetUserId = _resolveUserId();
+      if (_isUuid(targetUserId)) {
+        _followsChannel = client
+            .channel('public:community_follows:$targetUserId')
+            .onPostgresChanges(
+              event: PostgresChangeEvent.all,
+              schema: 'public',
+              table: 'community_follows',
+              filter: PostgresChangeFilter(
+                type: PostgresChangeFilterType.eq,
+                column: 'follower_id',
+                value: targetUserId,
+              ),
+              callback: (PostgresChangePayload payload) {
+                _handleRealtimeFollowChange(payload);
+              },
+            )
+          ..subscribe();
+      }
     } catch (e) {
       debugPrint('[CommunityRepository] Realtime subscription error: $e');
     }
@@ -3245,9 +3322,11 @@ class CommunityRepository extends ChangeNotifier {
       AppVisibility.instance.removeListener(_onVisibilityChanged);
     }
     final realtime = _realtimeChannel;
+    final follows = _followsChannel;
     final notifications = _notificationsChannel;
     final comments = _activeCommentsChannel;
     _realtimeChannel = null;
+    _followsChannel = null;
     _notificationsChannel = null;
     _activeCommentsChannel = null;
     _activeCommentsPostId = null;
@@ -3256,6 +3335,9 @@ class CommunityRepository extends ChangeNotifier {
       if (client != null) {
         if (realtime != null) {
           unawaited(client.removeChannel(realtime).catchError((_) => ''));
+        }
+        if (follows != null) {
+          unawaited(client.removeChannel(follows).catchError((_) => ''));
         }
         if (notifications != null) {
           unawaited(client.removeChannel(notifications).catchError((_) => ''));
@@ -5053,6 +5135,20 @@ class CommunityRepository extends ChangeNotifier {
         debugPrint('[CommunityRepository] createPost Supabase error: $e');
         rethrow;
       }
+      if (post.isPublic &&
+          post.moderationStatus.toLowerCase().trim() == 'approved') {
+        _broadcastFeedEvent(
+          event: feedBroadcastPostPublishedEvent,
+          payload: <String, dynamic>{
+            'event_type': 'INSERT',
+            'id': post.id,
+            'author_id': post.author.id,
+            'is_public': true,
+            'moderation_status': post.moderationStatus,
+            'created_at': post.createdAt.toUtc().toIso8601String(),
+          },
+        );
+      }
     } else if (attachment != null) {
       try {
         await WorkspaceAttachmentService().setVisibility(
@@ -5237,6 +5333,15 @@ class CommunityRepository extends ChangeNotifier {
         'community_posts',
         postId,
         ownerColumn: 'author_id',
+      );
+      _broadcastFeedEvent(
+        event: feedBroadcastPostDeletedEvent,
+        payload: <String, dynamic>{
+          'event_type': 'DELETE',
+          'id': postId,
+          'author_id': actor,
+          'is_public': false,
+        },
       );
     } else if (post == null) {
       throw StateError('This post is no longer available.');
@@ -5668,6 +5773,19 @@ class CommunityRepository extends ChangeNotifier {
         'is_public': isPublic,
         'visibility': isPublic ? 'public' : 'private',
       }, ownerColumn: 'author_id');
+      _broadcastFeedEvent(
+        event: isPublic
+            ? feedBroadcastPostPublishedEvent
+            : feedBroadcastPostDeletedEvent,
+        payload: <String, dynamic>{
+          'event_type': 'UPDATE',
+          'id': postId,
+          'author_id': actor,
+          'is_public': isPublic,
+          'moderation_status': existing.moderationStatus,
+          'created_at': existing.createdAt.toUtc().toIso8601String(),
+        },
+      );
     }
     final updated = existing.copyWith(isPublic: isPublic);
     CommunityPost replace(CommunityPost post) =>

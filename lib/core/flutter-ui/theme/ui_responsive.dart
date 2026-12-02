@@ -104,6 +104,12 @@ class UiResponsive {
       deviceType == UiDeviceType.largeDesktop;
   bool get isLargeDesktop => deviceType == UiDeviceType.largeDesktop;
   bool get isCompact => isMobile;
+
+  /// True on phones and tablets (widths up to 1024 logical px — covering
+  /// portrait/landscape iPads, Surface tablets, and Android tablets) where the
+  /// application shell renders the floating bottom dock instead of the desktop
+  /// sidebar.
+  bool get usesDockShell => isMobile || isTablet || width <= 1024;
   bool get isLandscape => orientation == Orientation.landscape;
 
   /// Scale a spacing value.

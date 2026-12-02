@@ -327,10 +327,15 @@ class _AppShellState extends State<AppShell> {
     final MediaQueryData mediaQuery = MediaQuery.of(context);
     final bool keyboardVisible = mediaQuery.viewInsets.bottom > 0;
 
+    // Phones and tablets (widths <= 1024px) render the floating QuietDock shell
+    // instead of a side rail / sidebar; wider desktop viewports render the
+    // collapsible desktop sidebar.
+    final bool useDock = r.usesDockShell;
+
     // One page slot: the chrome around a screen, plus the transition between
-    // whatever two things occupy it. On a phone every dock slot builds its own,
-    // so a slot can cross-fade its skeleton into the real screen independently
-    // of its neighbours.
+    // whatever two things occupy it. On dock viewports every dock slot builds
+    // its own, so a slot can cross-fade its skeleton into the real screen
+    // independently of its neighbours.
     Widget surface({required Widget child, required String childKey}) {
       final BorderRadius borderRadius = context.radius(theme.radii.xl);
       final Widget switcher = UiStaggeredPageTransition(
@@ -339,7 +344,7 @@ class _AppShellState extends State<AppShell> {
 
       return Container(
         key: const ValueKey<String>('app-content-surface'),
-        margin: r.isMobile
+        margin: useDock
             ? EdgeInsets.zero
             : EdgeInsets.fromLTRB(
                 0,
@@ -347,7 +352,7 @@ class _AppShellState extends State<AppShell> {
                 context.sp(theme.spacing.xs + 3),
                 context.sp(theme.spacing.xs + 3),
               ),
-        decoration: r.isMobile
+        decoration: useDock
             ? null
             : BoxDecoration(
                 borderRadius: borderRadius,
@@ -356,7 +361,7 @@ class _AppShellState extends State<AppShell> {
                   width: theme.borders.hairline,
                 ),
               ),
-        child: r.isMobile
+        child: useDock
             ? RepaintBoundary(child: switcher)
             : ClipRRect(
                 borderRadius: borderRadius,
@@ -395,7 +400,7 @@ class _AppShellState extends State<AppShell> {
         AppTopBar(
           researchVisible: researchVisible,
           onResearch: onResearch,
-          onCalculator: (r.isMobile || widget.selectedId == 'calculators')
+          onCalculator: (useDock || widget.selectedId == 'calculators')
               ? null
               : _toggleCalculator,
           calculatorVisible: _calculatorVisible,
@@ -427,7 +432,7 @@ class _AppShellState extends State<AppShell> {
           mobileMoreItems: widget.mobileMoreItems,
           pageIcon: widget.pageIcon,
           onBack: widget.onBack,
-          leading: r.isMobile
+          leading: useDock
               ? null
               : UiIconButton(
                   icon: _collapsed
@@ -439,7 +444,7 @@ class _AppShellState extends State<AppShell> {
                 ),
         );
 
-    if (r.isMobile) {
+    if (useDock) {
       final AppMobileDockMetrics dockMetrics = AppMobileDockMetrics.of(context);
       final double dockHeight = dockMetrics.height;
       final double dockMargin = _isNativeAndroid ? 8 : 16;
@@ -673,36 +678,22 @@ class _AppShellState extends State<AppShell> {
       userMenuItems: widget.userMenuItems,
     );
 
-    final Widget adaptiveSidebar = r.isTablet
-        ? AppSidebar(
-            sections: widget.sections,
-            selectedId: widget.selectedId,
-            onSelect: widget.onSelect,
-            collapsed: true,
-            trader: widget.trader,
-            workspaceName: widget.workspaceName,
-            tierLabel: widget.tierLabel,
-            footer: widget.sidebarFooter,
-            onNavigate: widget.onSelect,
-            onUserLogout: widget.onLogout,
-            userMenuItems: widget.userMenuItems,
-          )
-        : ClipRect(
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 320),
-              curve: Curves.easeInOutCubic,
-              width: _collapsed ? 0 : context.sz(244),
-              child: OverflowBox(
-                alignment: Alignment.centerRight,
-                minWidth: context.sz(244),
-                maxWidth: context.sz(244),
-                child: IgnorePointer(
-                  ignoring: _collapsed,
-                  child: RepaintBoundary(child: expandedSidebar),
-                ),
-              ),
-            ),
-          );
+    final Widget adaptiveSidebar = ClipRect(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeInOutCubic,
+        width: _collapsed ? 0 : context.sz(244),
+        child: OverflowBox(
+          alignment: Alignment.centerRight,
+          minWidth: context.sz(244),
+          maxWidth: context.sz(244),
+          child: IgnorePointer(
+            ignoring: _collapsed,
+            child: RepaintBoundary(child: expandedSidebar),
+          ),
+        ),
+      ),
+    );
 
     return Scaffold(
       backgroundColor: theme.colors.background,
@@ -787,7 +778,7 @@ class _AppShellState extends State<AppShell> {
                     },
                   ),
                 ),
-                if (!r.isMobile && widget.selectedId != 'calculators')
+                if (!useDock && widget.selectedId != 'calculators')
                   ClipRect(
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 320),
@@ -1708,9 +1699,10 @@ class AppTopBar extends StatelessWidget {
   Widget _buildHeader(BuildContext context, double availableWidth) {
     final UiTheme theme = context.ui;
     final bool isMobile = context.uiRes.isMobile;
+    final bool useDock = context.uiRes.usesDockShell;
     final bool compactAndroid = isMobile && _isNativeAndroid;
     final bool isCompactHeader =
-        isMobile || context.uiRes.isTablet || availableWidth < context.sz(860);
+        useDock || availableWidth < context.sz(860);
 
     String sectionTitle = this.sectionTitle ?? 'Terminal';
     String pageTitle = title ?? 'Dashboard';
@@ -1783,7 +1775,7 @@ class AppTopBar extends StatelessWidget {
       context,
     );
     final Widget titleWidget = Text(
-      isMobile || sectionTitle.isEmpty
+      useDock || sectionTitle.isEmpty
           ? pageTitle
           : '$sectionTitle / $pageTitle',
       maxLines: 1,
@@ -1823,7 +1815,7 @@ class AppTopBar extends StatelessWidget {
             ),
           ),
           UiGap.h(theme.spacing.sm),
-        ] else if (onSearch != null && !isMobile)
+        ] else if (onSearch != null && !useDock)
           UiIconButton(
             icon: Icons.search_rounded,
             tooltip: 'Search',
@@ -1881,24 +1873,24 @@ class AppTopBar extends StatelessWidget {
       ],
     );
 
-    final EdgeInsets headerPadding = isMobile
+    final EdgeInsets headerPadding = useDock
         ? const EdgeInsets.symmetric(horizontal: 14)
         : EdgeInsets.symmetric(
             horizontal: context.sp(theme.spacing.sm),
             vertical: context.sp(theme.spacing.xs),
           );
-    final BorderRadius headerRadius = isMobile
+    final BorderRadius headerRadius = useDock
         ? BorderRadius.circular(22)
         : context.radius(theme.radii.lg);
 
     return SafeArea(
       bottom: false,
       child: Padding(
-        padding: isMobile
+        padding: useDock
             ? EdgeInsets.fromLTRB(
-                12,
+                isMobile ? 12 : 20,
                 compactAndroid ? 6 : 8,
-                12,
+                isMobile ? 12 : 20,
                 0,
               )
             : EdgeInsets.fromLTRB(
@@ -1907,7 +1899,7 @@ class AppTopBar extends StatelessWidget {
                 context.sp(theme.spacing.sm),
                 context.sp(theme.spacing.xs),
               ),
-        child: isMobile
+        child: useDock
             ? RepaintBoundary(
                 child: Container(
                   key: const ValueKey<String>('app-header-surface'),

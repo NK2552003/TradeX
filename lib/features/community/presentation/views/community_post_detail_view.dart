@@ -805,7 +805,8 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
               context.sp(theme.spacing.sm) +
               context.sp(theme.spacing.xs))
         : context.sp(theme.spacing.xs);
-    final AppQuietDockScaffold? dockAncestor = isMobile
+    final bool useDock = context.uiRes.usesDockShell;
+    final AppQuietDockScaffold? dockAncestor = useDock
         ? context.findAncestorWidgetOfExactType<AppQuietDockScaffold>()
         : null;
     final bool hasVisibleDockShell =
@@ -818,7 +819,7 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
         ? dockAncestor.theme.margin
         : 0.0;
     final double replyGap = context.sp(theme.spacing.sm);
-    final double scrollBottomPadding = isMobile
+    final double scrollBottomPadding = useDock
         ? safeBottom +
               (hasVisibleDockShell ? dockMargin + dockHeight + replyGap : 0.0) +
               context.sz(96)

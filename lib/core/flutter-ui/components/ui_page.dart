@@ -78,7 +78,9 @@ class UiPage extends StatelessWidget {
           pad.left + safePad.left,
           pad.top + safePad.top,
           pad.right + safePad.right,
-          r.isMobile ? context.uiPageBottomInset : (pad.bottom + safePad.bottom),
+          r.usesDockShell
+              ? context.uiPageBottomInset
+              : (pad.bottom + safePad.bottom),
         ),
         child: Align(alignment: Alignment.topCenter, child: body),
       );

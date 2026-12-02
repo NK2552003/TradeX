@@ -278,6 +278,110 @@ class _BillingSettingsPageState extends State<BillingSettingsPage> {
     return '$price · $next$coupon';
   }
 
+  Widget _buildPlanEntitlementsOverview(
+    BuildContext context,
+    UiTheme theme,
+    UiColors colors,
+    SubscriptionSummary sub, {
+    required bool isAffiliate,
+    required bool selfServe,
+  }) {
+    final AppTier tier = sub.tier;
+    final CustomerTierQuota quota = CustomerTierQuota.forTier(tier);
+    final bool isPaid = tier != AppTier.free;
+    final bool isPro = tier == AppTier.enterprise;
+
+    return UiCard(
+      key: const ValueKey<String>('billing-plan-entitlements-card'),
+      title: 'Included in ${sub.planName}',
+      subtitle: 'Capabilities and workspace entitlements active on this account',
+      trailing: selfServe
+          ? UiButton(
+              label: 'Compare plans',
+              variant: UiVariant.outline,
+              size: UiSize.xs,
+              onPressed: () {
+                openSettingsSubpage(
+                  context,
+                  title: 'Choose a plan',
+                  subtitle: 'Compare every plan, quota, and entitlement',
+                  icon: Icons.workspace_premium_outlined,
+                  desktopWidthRatio: 0.86,
+                  maxWidth: 1260.0,
+                  minDesktopWidth: 900.0,
+                  page: ChangePlanPage(
+                    repository: _repo,
+                    isAffiliate: isAffiliate,
+                    onPlanChanged: (AppTier nextTier) async {
+                      widget.onSubscriptionTierChanged?.call(nextTier);
+                      await _loadBillingData(silent: true);
+                    },
+                  ),
+                );
+              },
+            )
+          : null,
+      child: UiKeyValueTable(
+        labelHeader: 'Capability',
+        valueHeader: 'Access',
+        valueWidth: 170,
+        showShareBars: false,
+        rows: <UiKeyValueRow>[
+          UiKeyValueRow(
+            label: 'Market Intelligence & Screeners',
+            detail: isPaid
+                ? 'Full workspace, World Indices, Commodities, FX & Crypto'
+                : 'Bounded Community market previews only',
+            value: isPaid ? 'Full access' : 'Preview only',
+            intent: isPaid ? UiIntent.bullish : UiIntent.neutral,
+            icon: Icons.insights_rounded,
+          ),
+          UiKeyValueRow(
+            label: 'Encrypted Private Messages (E2EE)',
+            detail: isPaid
+                ? 'End-to-end encrypted direct messaging & push alerts'
+                : 'Requires Basic or Pro',
+            value: isPaid ? 'Included' : 'Not included',
+            intent: isPaid ? UiIntent.bullish : UiIntent.neutral,
+            icon: Icons.lock_outline_rounded,
+          ),
+          UiKeyValueRow(
+            label: 'Trading & Risk Calculators',
+            detail: isPaid
+                ? 'Core + Options, Black-Scholes, Forex, Margin & Tax'
+                : 'Core position-sizing & R:R calculators',
+            value: isPaid ? 'All tools' : 'Core tools',
+            intent: isPaid ? UiIntent.bullish : UiIntent.neutral,
+            icon: Icons.calculate_outlined,
+          ),
+          UiKeyValueRow(
+            label: 'AI Copilot Prompts',
+            detail: 'Unified multi-provider AI for trade, chat & note analysis',
+            value: '${quota.maxAiQueriesPerMonth} / mo',
+            intent: UiIntent.primary,
+            icon: Icons.auto_awesome_rounded,
+          ),
+          UiKeyValueRow(
+            label: 'PDF/CSV Exports & Backtesting',
+            detail: isPro
+                ? 'Tax-ready exports + deep expectancy & drawdown analytics'
+                : 'Available on Pro',
+            value: isPro ? 'Included' : 'Pro only',
+            intent: isPro ? UiIntent.bullish : UiIntent.neutral,
+            icon: Icons.picture_as_pdf_outlined,
+          ),
+          UiKeyValueRow(
+            label: 'Experience & Offline Sync',
+            detail: 'Instant offline stale-cache, delta sync & cross-subdomain SSO',
+            value: isPaid ? 'Ad-free + Sync' : 'Ad-supported + Sync',
+            intent: isPaid ? UiIntent.bullish : UiIntent.neutral,
+            icon: Icons.bolt_rounded,
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
@@ -304,7 +408,7 @@ class _BillingSettingsPageState extends State<BillingSettingsPage> {
             context.sp(theme.spacing.lg),
             MediaQuery.paddingOf(context).top + context.sp(theme.spacing.lg),
             context.sp(theme.spacing.lg),
-            context.uiRes.isMobile
+            context.uiRes.usesDockShell
                 ? context.uiPageBottomInset
                 : context.sp(theme.spacing.lg),
           ),
@@ -418,7 +522,7 @@ class _BillingSettingsPageState extends State<BillingSettingsPage> {
         pagePad,
         MediaQuery.paddingOf(context).top + pagePad,
         pagePad,
-        isMobile ? context.uiPageBottomInset : pagePad,
+        context.uiRes.usesDockShell ? context.uiPageBottomInset : pagePad,
       ),
       child: Align(
         alignment: Alignment.topCenter,
@@ -581,6 +685,15 @@ class _BillingSettingsPageState extends State<BillingSettingsPage> {
                 communityPostsToday: sub.communityPostsToday,
                 communityCommentsToday: sub.communityCommentsToday,
                 showFeatureCards: true,
+              ),
+              SizedBox(height: context.sp(theme.spacing.lg)),
+              _buildPlanEntitlementsOverview(
+                context,
+                theme,
+                colors,
+                sub,
+                isAffiliate: isAffiliate,
+                selfServe: selfServe,
               ),
               SizedBox(height: context.sp(theme.spacing.lg)),
 

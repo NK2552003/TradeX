@@ -445,8 +445,8 @@ class _CommunityCopilotLauncherState extends State<CommunityCopilotLauncher> {
     final theme = context.ui;
     final bool isDark = theme.brightness == Brightness.dark;
     final AppMobileDockMetrics m = AppMobileDockMetrics.of(context);
-    final double size = context.uiRes.isMobile ? m.height : 56.0;
-    final double iconSize = context.uiRes.isMobile ? m.iconSize : 22.0;
+    final double size = context.uiRes.usesDockShell ? m.height : 56.0;
+    final double iconSize = context.uiRes.usesDockShell ? m.iconSize : 22.0;
     final BorderRadius radius = BorderRadius.circular(size / 2);
     return RepaintBoundary(
       child: Container(

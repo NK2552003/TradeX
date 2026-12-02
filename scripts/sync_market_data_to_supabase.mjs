@@ -12,6 +12,7 @@
  *   node scripts/sync_market_data_to_supabase.mjs [--scope=all|quotes|history|news|screeners] [--live=true]
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -160,6 +161,61 @@ async function upsertBatch(table, rows, onConflict, chunkSize = 150) {
     }
   }
   return total;
+}
+
+const VOLATILE_DETAIL_KEYS = new Set(['fetched_at', 'updated_at', 'generated_at', 'recorded_at']);
+
+function canonicalizeDetail(value) {
+  if (Array.isArray(value)) {
+    return value.map(canonicalizeDetail);
+  }
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const key of Object.keys(value).sort()) {
+      if (!VOLATILE_DETAIL_KEYS.has(key)) {
+        out[key] = canonicalizeDetail(value[key]);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+function computeDetailHash(detail) {
+  const canonical = JSON.stringify(canonicalizeDetail(detail || {}));
+  return crypto.createHash('sha256').update(canonical).digest('hex');
+}
+
+async function fetchExistingDetailHashes(tickers) {
+  const existing = new Map();
+  if (!Array.isArray(tickers) || tickers.length === 0) return existing;
+  for (let i = 0; i < tickers.length; i += 100) {
+    const slice = tickers.slice(i, i + 100);
+    const inList = slice.map((t) => `"${String(t).replace(/"/g, '\\"')}"`).join(',');
+    try {
+      const res = await fetch(
+        `${SUPABASE_URL}/rest/v1/stock_details?select=ticker,detail_hash&ticker=in.(${encodeURIComponent(inList)})`,
+        {
+          headers: {
+            apikey: SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${bearerToken}`,
+          },
+        }
+      );
+      if (!res.ok) return new Map();
+      const rows = await res.json();
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          if (row?.ticker && row?.detail_hash) {
+            existing.set(row.ticker, row.detail_hash);
+          }
+        }
+      }
+    } catch {
+      return new Map();
+    }
+  }
+  return existing;
 }
 
 async function deleteQuery(tableAndQuery) {
@@ -515,19 +571,28 @@ async function syncTickersAndQuotes() {
         detailRows.push({
           ticker: symbol,
           detail: wholeDetail,
+          detail_hash: computeDetailHash(wholeDetail),
           fetched_at: new Date().toISOString(),
         });
       })
     );
   }
 
+  const existingDetailHashes = await fetchExistingDetailHashes(
+    detailRows.map((row) => row.ticker)
+  );
+  const changedDetailRows = detailRows.filter(
+    (row) => existingDetailHashes.get(row.ticker) !== row.detail_hash
+  );
+  const skippedDetails = detailRows.length - changedDetailRows.length;
+
   const uTickers = await upsertBatch('tickers', tickerRows, 'ticker');
   const uQuotes = await upsertBatch('stock_quotes', quoteRows, 'ticker');
   const uFund = await upsertBatch('stock_fundamentals', fundamentalRows, 'ticker');
   const uHist = await upsertBatch('stock_price_history', historyRows, 'ticker,date', 250);
-  const uDetail = await upsertBatch('stock_details', detailRows, 'ticker', 50);
+  const uDetail = await upsertBatch('stock_details', changedDetailRows, 'ticker', 50);
 
-  console.log(`[sync] Upserted ${uTickers} tickers, ${uQuotes} quotes, ${uFund} fundamentals, ${uHist} history, ${uDetail} whole details`);
+  console.log(`[sync] Upserted ${uTickers} tickers, ${uQuotes} quotes, ${uFund} fundamentals, ${uHist} history, ${uDetail} whole details (${skippedDetails} unchanged skipped)`);
   return { quoteRows, symbols };
 }
 

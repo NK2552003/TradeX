@@ -2487,7 +2487,7 @@ class _AppScaffoldState extends State<AppScaffold> {
             pageTitle: _pageTitleOverride,
             pageIcon: _pageIconOverride,
             onBack:
-                context.uiRes.isMobile &&
+                context.uiRes.usesDockShell &&
                     _isWritingFeature &&
                     _activeSubpageOnBack != null
                 ? null

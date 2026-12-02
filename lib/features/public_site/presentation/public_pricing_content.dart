@@ -67,7 +67,7 @@ class PublicPricingContent extends StatelessWidget {
           ],
         ),
         (
-          heading: 'Community & Markets',
+          heading: 'Community, Markets & Sync',
           items: [
             (
               icon: Icons.forum_outlined,
@@ -76,14 +76,22 @@ class PublicPricingContent extends StatelessWidget {
             ),
             (
               icon: Icons.show_chart_rounded,
-              label: 'Market previews & basic calculators',
+              label: 'Bounded market previews & core calculators',
+            ),
+            (
+              icon: Icons.auto_awesome_outlined,
+              label: '${q.maxAiQueriesPerMonth} AI Copilot prompts / mo',
+            ),
+            (
+              icon: Icons.bolt_rounded,
+              label: 'Instant offline cache & live delta sync',
             ),
           ],
         ),
       ],
       AppTier.premium => [
         (
-          heading: 'Markets & Desk',
+          heading: 'Markets, Desk & Messaging',
           items: [
             (
               icon: Icons.candlestick_chart_rounded,
@@ -97,20 +105,20 @@ class PublicPricingContent extends StatelessWidget {
             ),
             (
               icon: Icons.insights_rounded,
-              label: 'Full Market Intelligence & screeners',
+              label: 'Full Market Intelligence, World Indices & screeners',
             ),
             (
               icon: Icons.calculate_outlined,
-              label: 'Advanced risk & position calculators',
+              label: 'All core & advanced risk/options calculators',
             ),
             (
-              icon: Icons.mail_outline_rounded,
-              label: 'Direct messages & trader network',
+              icon: Icons.lock_outline_rounded,
+              label: 'Encrypted Private Messages (E2EE) & push alerts',
             ),
           ],
         ),
         (
-          heading: 'AI & Alerts',
+          heading: 'AI, Alerts & Experience',
           items: [
             (
               icon: Icons.auto_awesome_rounded,
@@ -125,6 +133,10 @@ class PublicPricingContent extends StatelessWidget {
               label:
                   '${q.maxCommunityPostsPerDay} posts & ${q.maxCommunityCommentsPerDay} replies / day',
             ),
+            (
+              icon: Icons.visibility_off_outlined,
+              label: 'Ad-free across Community & workspace',
+            ),
           ],
         ),
       ],
@@ -136,6 +148,11 @@ class PublicPricingContent extends StatelessWidget {
               icon: Icons.layers_outlined,
               label:
                   '${formatQuota(q.maxNotes, 'note', 'notes')} & ${formatQuota(q.maxTrades, 'trade', 'trades')}',
+            ),
+            (
+              icon: Icons.track_changes_rounded,
+              label:
+                  '${formatQuota(q.maxLiveStrategies, 'playbook', 'playbooks')} & ${formatQuota(q.maxWatchlists, 'watchlist', 'watchlists')}',
             ),
             (
               icon: Icons.picture_as_pdf_outlined,
@@ -152,7 +169,7 @@ class PublicPricingContent extends StatelessWidget {
           ],
         ),
         (
-          heading: 'AI & Priority',
+          heading: 'AI, Quotas & Priority',
           items: [
             (
               icon: Icons.bolt_rounded,
@@ -166,6 +183,10 @@ class PublicPricingContent extends StatelessWidget {
               icon: Icons.verified_outlined,
               label:
                   '${q.maxCommunityPostsPerDay} posts & ${q.maxCommunityCommentsPerDay} replies / day',
+            ),
+            (
+              icon: Icons.cloud_done_outlined,
+              label: 'Priority Smart CDN media & archive sync',
             ),
           ],
         ),
@@ -671,8 +692,11 @@ class PublicPricingContent extends StatelessWidget {
                           return value is bool
                               ? Icon(
                                   value
-                                      ? Icons.check_rounded
+                                      ? Icons.check_circle_rounded
                                       : Icons.remove_rounded,
+                                  semanticLabel: value
+                                      ? 'Included'
+                                      : 'Not included',
                                   size: context.sz(18),
                                   color: value
                                       ? theme.colors.success
@@ -680,7 +704,11 @@ class PublicPricingContent extends StatelessWidget {
                                 )
                               : Text(
                                   '${value ?? "—"}',
-                                  style: context.uiText.body,
+                                  style: context.uiText.body.copyWith(
+                                    fontWeight: plan.tier == AppTier.premium
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
                                 );
                         },
                       ),

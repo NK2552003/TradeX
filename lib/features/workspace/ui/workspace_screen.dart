@@ -768,16 +768,16 @@ class WorkspaceScreenState extends State<WorkspaceScreen> {
 
         // ── Floating Action Button (+) with top stack ──────────────────
         Positioned(
-          right: context.uiRes.isMobile
+          right: context.uiRes.usesDockShell
               ? AppMobileDockMetrics.of(context).edgeInset
               : gutter,
-          bottom: context.uiRes.isMobile
+          bottom: context.uiRes.usesDockShell
               ? MediaQuery.paddingOf(context).bottom +
                     (!kIsWeb && defaultTargetPlatform == TargetPlatform.android
                         ? 8.0
                         : 16.0)
               : context.uiPageBottomInset + gutter,
-          child: context.uiRes.isMobile
+          child: context.uiRes.usesDockShell
               ? AppDockSyncedFab(
                   child: _WorkspaceFab(
                     key: _fabKey,
@@ -1401,7 +1401,7 @@ class _WorkspaceFabState extends State<_WorkspaceFab>
                   final AppMobileDockMetrics m = AppMobileDockMetrics.of(
                     itemCtx,
                   );
-                  final double btnSize = itemCtx.uiRes.isMobile
+                  final double btnSize = itemCtx.uiRes.usesDockShell
                       ? m.height
                       : 56.0;
                   final BorderRadius btnRadius = BorderRadius.circular(
@@ -1525,8 +1525,10 @@ class _WorkspaceFabState extends State<_WorkspaceFab>
             Builder(
               builder: (BuildContext fabCtx) {
                 final AppMobileDockMetrics m = AppMobileDockMetrics.of(fabCtx);
-                final double fabSize = fabCtx.uiRes.isMobile ? m.height : 56.0;
-                final double fabIconSize = fabCtx.uiRes.isMobile
+                final double fabSize = fabCtx.uiRes.usesDockShell
+                    ? m.height
+                    : 56.0;
+                final double fabIconSize = fabCtx.uiRes.usesDockShell
                     ? m.iconSize
                     : ctx.sz(26);
                 final BorderRadius fabRadius = BorderRadius.circular(
