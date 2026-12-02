@@ -150,12 +150,15 @@ jobs:
           cache: true
 
       - name: Import macOS signing certificate (optional)
-        if: ${{ secrets.MACOS_CERT_P12_BASE64 != '' && secrets.MACOS_CERT_PASSWORD != '' }}
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
           KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD || 'alphajournal-ci-temp' }}
         run: |
+          if [ -z "$MACOS_CERT_P12_BASE64" ] || [ -z "$MACOS_CERT_PASSWORD" ]; then
+            echo "macOS signing secrets not configured; skipping certificate import."
+            exit 0
+          fi
           KEYCHAIN_PATH="$RUNNER_TEMP/alphajournal-signing.keychain-db"
           CERT_PATH="$RUNNER_TEMP/cert.p12"
           echo "$MACOS_CERT_P12_BASE64" | base64 --decode > "$CERT_PATH"
@@ -349,13 +352,16 @@ jobs:
           cache: true
 
       - name: Configure Android release keystore (optional)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "ANDROID_KEYSTORE_BASE64 not configured; skipping release keystore setup."
+            exit 0
+          fi
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload-keystore.jks"
           cat > android/key.properties <<EOF
           storePassword=${ANDROID_KEYSTORE_PASSWORD}
@@ -629,15 +635,29 @@ jobs:
             echo "web/app-update.json is already up to date."
           fi
 
+      - name: Check Cloudflare Pages deployment configuration
+        id: cloudflare-check
+        if: ${{ needs.build-web.result == 'success' && needs.prepare.outputs.is_draft != 'true' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Cloudflare Pages secrets not configured; skipping web deployment."
+          fi
+
       - name: Deploy web bundle to Cloudflare Pages (optional)
-        if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' && needs.build-web.result == 'success' && needs.prepare.outputs.is_draft != 'true' }}
+        if: ${{ steps.cloudflare-check.outputs.enabled == 'true' }}
         uses: actions/download-artifact@v4
         with:
           name: web-deploy-bundle
           path: build/web
 
       - name: Publish Cloudflare Pages deployment
-        if: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' && needs.build-web.result == 'success' && needs.prepare.outputs.is_draft != 'true' }}
+        if: ${{ steps.cloudflare-check.outputs.enabled == 'true' }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
