@@ -22,12 +22,21 @@ test('native identity and AlphaJournal callbacks are consistent', () => {
   for (const file of [
     'lib/features/auth/presentation/pages/login_page.dart',
     'lib/features/auth/presentation/pages/signup_page.dart',
+    'lib/features/auth/data/services/google_direct_oauth_service.dart',
     'lib/features/auth/data/services/supabase_auth_backend_service.dart',
     'lib/features/auth/data/repositories/supabase_auth_otp_repository.dart',
     'lib/features/settings/data/repositories/profile_settings_repository.dart',
   ]) {
     assert.doesNotMatch(read(file), /alphajournal:\/\/auth\/callback/);
   }
+  assert.doesNotMatch(
+    read('scripts/prepare_client_config.py'),
+    /GOOGLE_CLIENT_SECRET/,
+  );
+  assert.equal(
+    fs.existsSync(path.join(root, 'web/icons/google-oauth-logo-120.png')),
+    true,
+  );
 
   assert.match(read('supabase/config.toml'), /alphajournal:\/\/auth\/callback/);
   assert.doesNotMatch(read('supabase/config.toml'), /tradex:\/\//);

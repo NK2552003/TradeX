@@ -205,6 +205,31 @@ test('resolves per-subdomain canonical, robots, and social metadata', () => {
   assert.equal(profileSeo.canonical, 'https://community.alphajournal.in/@nitish');
   assert.match(profileSeo.title, /Nitish \(@nitish\)/);
   assert.equal(profileSeo.image, 'https://cdn.alphajournal.in/a.png');
+
+  // Exact AlphaJournal brand casing + crawler-readable Privacy & Terms metadata
+  // required for Google OAuth Brand Verification.
+  const rootSeo = resolvePageSeo(new URL('https://alphajournal.in/'));
+  assert.match(rootSeo.title, /^AlphaJournal\b/);
+  assert.doesNotMatch(rootSeo.title, /\balphajournal\b/);
+  assert.match(communitySeo.title, /^AlphaJournal Community\b/);
+  assert.match(marketSeo.title, /^AlphaJournal Markets\b/);
+  assert.match(affiliateSeo.title, /^AlphaJournal Affiliate\b/);
+  assert.match(adminSeo.title, /^AlphaJournal Admin\b/);
+
+  const privacySeo = resolvePageSeo(new URL('https://alphajournal.in/help/privacy'));
+  assert.equal(privacySeo.title, 'Privacy Policy — AlphaJournal');
+  assert.equal(privacySeo.canonical, 'https://alphajournal.in/help/privacy');
+  assert.equal(privacySeo.noindex, false);
+  assert.match(privacySeo.legalNoscriptHtml, /AlphaJournal Privacy Policy/);
+  assert.match(privacySeo.legalNoscriptHtml, /Sign in with Google/);
+  assert.match(privacySeo.legalNoscriptHtml, /alphajournalin@gmail\.com/);
+
+  const termsSeo = resolvePageSeo(new URL('https://alphajournal.in/help/terms'));
+  assert.equal(termsSeo.title, 'Terms of Service — AlphaJournal');
+  assert.equal(termsSeo.canonical, 'https://alphajournal.in/help/terms');
+  assert.equal(termsSeo.noindex, false);
+  assert.match(termsSeo.legalNoscriptHtml, /AlphaJournal Terms of Service/);
+  assert.match(termsSeo.legalNoscriptHtml, /alphajournalin@gmail\.com/);
 });
 
 test('serves host-aware robots.txt, noindex header on admin, and dynamic sitemap.xml', async () => {
@@ -258,6 +283,8 @@ test('serves host-aware robots.txt, noindex header on admin, and dynamic sitemap
       SUPABASE_ANON_KEY: 'anon-key',
     });
     assert.match(xml, /<loc>https:\/\/alphajournal\.in\/<\/loc>/);
+    assert.match(xml, /<loc>https:\/\/alphajournal\.in\/help\/privacy<\/loc>/);
+    assert.match(xml, /<loc>https:\/\/alphajournal\.in\/help\/terms<\/loc>/);
     assert.match(xml, /<loc>https:\/\/community\.alphajournal\.in\/community_feed<\/loc>/);
     assert.match(
       xml,

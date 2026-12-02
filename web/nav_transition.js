@@ -354,7 +354,7 @@
   function hasAuthCallbackParams(search, hash) {
     var combined = ((search || '') + '&' + (hash || '')).toLowerCase();
     return (
-      /[?&#](code|error|error_code|token_hash|access_token|refresh_token)=/.test(
+      /[?&#](code|error|error_code|token_hash|access_token|refresh_token|id_token)=/.test(
         combined,
       )
     );
@@ -1873,13 +1873,13 @@
   var SUBDOMAIN_SPLASH_BRANDS = {
     app: {
       word: 'WORKSPACE',
-      ariaLabel: 'AlphaJournal Trading Workspace',
-      subtitle: 'AlphaJournal · Trading Desk',
+      ariaLabel: 'AlphaJournal Workspace',
+      subtitle: 'AlphaJournal · Trading Workspace',
     },
     community: {
-      word: 'PULSE',
-      ariaLabel: 'AlphaJournal Trader Pulse',
-      subtitle: 'AlphaJournal · Live Trader Threads',
+      word: 'COMMUNITY',
+      ariaLabel: 'AlphaJournal Community',
+      subtitle: 'AlphaJournal · Trader Community',
     },
     affiliate: {
       word: 'PARTNERS',

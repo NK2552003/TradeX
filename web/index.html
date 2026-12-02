@@ -328,8 +328,8 @@
               return { word: 'ALPHAJOURNAL', ariaLabel: 'AlphaJournal', subtitle: 'Intelligent market execution' };
             }
             const curated = {
-              app: { word: 'WORKSPACE', ariaLabel: 'AlphaJournal Trading Workspace', subtitle: 'AlphaJournal · Trading Desk' },
-              community: { word: 'PULSE', ariaLabel: 'AlphaJournal Trader Pulse', subtitle: 'AlphaJournal · Live Trader Threads' },
+              app: { word: 'WORKSPACE', ariaLabel: 'AlphaJournal Workspace', subtitle: 'AlphaJournal · Trading Workspace' },
+              community: { word: 'COMMUNITY', ariaLabel: 'AlphaJournal Community', subtitle: 'AlphaJournal · Trader Community' },
               affiliate: { word: 'PARTNERS', ariaLabel: 'AlphaJournal Partner Portal', subtitle: 'AlphaJournal · Growth & Payouts' },
               admin: { word: 'CONSOLE', ariaLabel: 'AlphaJournal Control Console', subtitle: 'AlphaJournal · Governance & Ops' },
               docs: { word: 'DOCS', ariaLabel: 'AlphaJournal Documentation', subtitle: 'AlphaJournal · Guides & Policies' },
@@ -478,8 +478,15 @@
   <script src="flutter_bootstrap.js" async></script>
   <noscript>
     <main style="max-width:760px;margin:40px auto;padding:24px;color:#F5F2EE;font-family:system-ui,-apple-system,sans-serif;line-height:1.6;">
-      <h1>AlphaJournal — Institutional Trading Journal, AI Playbooks &amp; Market Community</h1>
-      <p>Log trades, write linked research notes, track strategy playbooks, analyze market screeners, and connect with verified traders across web and mobile.</p>
+      <header style="display:flex;align-items:center;gap:16px;margin-bottom:16px;">
+        <img src="/icons/google-oauth-logo-120.png" width="60" height="60" alt="AlphaJournal logo" style="border-radius:14px;">
+        <div>
+          <h1 style="margin:0;">AlphaJournal</h1>
+          <p style="margin:4px 0 0;opacity:0.85;">Institutional Trading Journal, AI Playbooks &amp; Market Community</p>
+        </div>
+      </header>
+      <p>AlphaJournal is a self-directed trading journal, linked research notes workspace, strategy playbook tracker, market screener, and verified trader community across web and mobile.</p>
+      <p>Users may optionally sign in with Google (using basic OpenID Connect profile name, email address, and profile photo scopes) solely to authenticate their AlphaJournal account and synchronize their private trading workspace across devices.</p>
       <nav aria-label="Primary links">
         <ul>
           <li><a href="https://app.alphajournal.in/" style="color:#F5F2EE;">Open Trader Workspace</a></li>
@@ -487,8 +494,11 @@
           <li><a href="https://community.alphajournal.in/community_feed" style="color:#F5F2EE;">Browse Trader Community</a></li>
           <li><a href="https://affiliate.alphajournal.in/affiliate_application" style="color:#F5F2EE;">Affiliate Partner Program</a></li>
           <li><a href="https://alphajournal.in/help" style="color:#F5F2EE;">Help, Security &amp; Policies</a></li>
+          <li><a href="https://alphajournal.in/help/privacy" style="color:#F5F2EE;">Privacy Policy</a></li>
+          <li><a href="https://alphajournal.in/help/terms" style="color:#F5F2EE;">Terms of Service</a></li>
         </ul>
       </nav>
+      <p>Support &amp; privacy inquiries: <a href="mailto:alphajournalin@gmail.com" style="color:#F5F2EE;">alphajournalin@gmail.com</a></p>
     </main>
   </noscript>
 </body>

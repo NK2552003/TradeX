@@ -236,8 +236,8 @@ export function resolvePageSeo(url, { post = null, profile = null } = {}) {
 
   if (host === `admin.${ROOT_DOMAIN}` || ADMIN_SEGMENTS.has(firstSegment) || firstSegment.startsWith('admin_') || firstSegment.startsWith('org_')) {
     return {
-      title: 'alphajournal Admin Console',
-      description: 'Restricted administration console for alphajournal.',
+      title: 'AlphaJournal Admin Console',
+      description: 'Restricted administration console for AlphaJournal.',
       canonical: `${origin}${pathname}`,
       image: fallbackImage,
       ogType: 'website',
@@ -268,8 +268,8 @@ export function resolvePageSeo(url, { post = null, profile = null } = {}) {
       ? `/community/post/${postMatch[1]}`
       : pathname;
     return {
-      title: `${name}${handle} on alphajournal`,
-      description: excerpt(post.body, 200) || 'Verified trade commentary on alphajournal Community.',
+      title: `${name}${handle} on AlphaJournal`,
+      description: excerpt(post.body, 200) || 'Verified trade commentary on AlphaJournal Community.',
       canonical: `https://community.${ROOT_DOMAIN}${canonicalPath}?public=true`,
       image: img || `https://community.${ROOT_DOMAIN}/icons/Icon-512.png`,
       ogType: 'article',
@@ -284,10 +284,10 @@ export function resolvePageSeo(url, { post = null, profile = null } = {}) {
     const display = profile.display_name || `@${cleanHandle}` || 'Trader';
     const avatar = /^https?:\/\//.test(profile.avatar_url || '') ? profile.avatar_url : '';
     return {
-      title: `${display} (@${cleanHandle}) — alphajournal Trader Profile`,
+      title: `${display} (@${cleanHandle}) — AlphaJournal Trader Profile`,
       description:
         excerpt(profile.bio, 200) ||
-        `Follow @${cleanHandle} on alphajournal Community for trading insights, execution breakdowns, and market notes.`,
+        `Follow @${cleanHandle} on AlphaJournal Community for trading insights, execution breakdowns, and market notes.`,
       canonical: `https://community.${ROOT_DOMAIN}/@${cleanHandle}`,
       image: avatar || `https://community.${ROOT_DOMAIN}/icons/Icon-512.png`,
       ogType: 'profile',
@@ -299,9 +299,9 @@ export function resolvePageSeo(url, { post = null, profile = null } = {}) {
 
   if (host === `community.${ROOT_DOMAIN}`) {
     return {
-      title: 'alphajournal Community — Live Trade Ideas & Verified Traders',
+      title: 'AlphaJournal Community — Live Trade Ideas & Verified Traders',
       description:
-        'Browse real-time trade setups, market commentary, and verified trader profiles on alphajournal Community.',
+        'Browse real-time trade setups, market commentary, and verified trader profiles on AlphaJournal Community.',
       canonical: `https://community.${ROOT_DOMAIN}${pathname === '/' ? '/' : pathname}`,
       image: `https://community.${ROOT_DOMAIN}/icons/Icon-512.png`,
       ogType: 'website',
@@ -313,9 +313,9 @@ export function resolvePageSeo(url, { post = null, profile = null } = {}) {
 
   if (host === `affiliate.${ROOT_DOMAIN}`) {
     return {
-      title: 'alphajournal Affiliate Partner Program — Earn Recurring Commissions',
+      title: 'AlphaJournal Affiliate Partner Program — Earn Recurring Commissions',
       description:
-        'Partner with alphajournal. Share institutional trading journal and AI market tools with your audience and track live referrals and payouts.',
+        'Partner with AlphaJournal. Share institutional trading journal and AI market tools with your audience and track live referrals and payouts.',
       canonical: `https://affiliate.${ROOT_DOMAIN}${pathname === '/' ? '/affiliate_application' : pathname}`,
       image: `https://affiliate.${ROOT_DOMAIN}/icons/Icon-512.png`,
       ogType: 'website',
@@ -331,8 +331,8 @@ export function resolvePageSeo(url, { post = null, profile = null } = {}) {
       const symbol = segments.length >= 2 ? decodeURIComponent(segments[1]).toUpperCase() : '';
       if (symbol) {
         return {
-          title: `${symbol} Live Quote, Charts & Analysis — alphajournal Markets`,
-          description: `View ${symbol} real-time market price, technical charts, fundamentals, and company news on alphajournal.`,
+          title: `${symbol} Live Quote, Charts & Analysis — AlphaJournal Markets`,
+          description: `View ${symbol} real-time market price, technical charts, fundamentals, and company news on AlphaJournal.`,
           canonical: `https://app.${ROOT_DOMAIN}/market/${encodeURIComponent(symbol)}`,
           image: `https://app.${ROOT_DOMAIN}/icons/Icon-512.png`,
           ogType: 'website',
@@ -342,9 +342,9 @@ export function resolvePageSeo(url, { post = null, profile = null } = {}) {
         };
       }
       return {
-        title: 'alphajournal Markets — Live Quotes, Screeners & Market Movers',
+        title: 'AlphaJournal Markets — Live Quotes, Screeners & Market Movers',
         description:
-          'Track live market movers, instruments, news, and institutional screeners inside alphajournal.',
+          'Track live market movers, instruments, news, and institutional screeners inside AlphaJournal.',
         canonical: `https://app.${ROOT_DOMAIN}${pathname}`,
         image: `https://app.${ROOT_DOMAIN}/icons/Icon-512.png`,
         ogType: 'website',
@@ -360,9 +360,9 @@ export function resolvePageSeo(url, { post = null, profile = null } = {}) {
           ? 'Shared Strategy Playbook'
           : 'Shared Research Note';
       return {
-        title: `${shareLabel} — alphajournal`,
+        title: `${shareLabel} — AlphaJournal`,
         description:
-          'View shared trading research, execution breakdowns, and risk analytics published from alphajournal Workspace.',
+          'View shared trading research, execution breakdowns, and risk analytics published from AlphaJournal Workspace.',
         canonical: `https://app.${ROOT_DOMAIN}${pathname}?public=true`,
         image: `https://app.${ROOT_DOMAIN}/icons/Icon-512.png`,
         ogType: 'article',
@@ -372,9 +372,9 @@ export function resolvePageSeo(url, { post = null, profile = null } = {}) {
       };
     }
     return {
-      title: 'alphajournal Workspace — Trading Journal, Research Notes & AI Copilot',
+      title: 'AlphaJournal Workspace — Trading Journal, Research Notes & AI Copilot',
       description:
-        'Log executions, build linked strategy notes, analyze risk metrics, and run real-time AI market research on alphajournal.',
+        'Log executions, build linked strategy notes, analyze risk metrics, and run real-time AI market research on AlphaJournal.',
       canonical: `https://app.${ROOT_DOMAIN}${pathname === '/' ? '/' : pathname}`,
       image: `https://app.${ROOT_DOMAIN}/icons/Icon-512.png`,
       ogType: 'website',
@@ -384,11 +384,59 @@ export function resolvePageSeo(url, { post = null, profile = null } = {}) {
     };
   }
 
+  if (lower === '/help/privacy' || lower === '/help/privacy/') {
+    return {
+      title: 'Privacy Policy — AlphaJournal',
+      description:
+        'How AlphaJournal handles account, Google Sign-In, trading journal, community, and DPDP Act 2023 privacy rights.',
+      canonical: `https://${ROOT_DOMAIN}/help/privacy`,
+      image: `https://${ROOT_DOMAIN}/icons/Icon-512.png`,
+      ogType: 'website',
+      robots: DEFAULT_ROBOTS_INDEX,
+      noindex: false,
+      hasCustomImage: false,
+      legalNoscriptHtml:
+        '<main style="max-width:760px;margin:40px auto;padding:24px;color:#F5F2EE;font-family:system-ui,-apple-system,sans-serif;line-height:1.6;">' +
+        '<h1>AlphaJournal Privacy Policy</h1>' +
+        '<p>Effective 9 November 2026. This Privacy Policy explains how AlphaJournal collects, uses, protects, and deletes information when you use AlphaJournal web and mobile apps.</p>' +
+        '<h2>Google Sign-In &amp; Account Information</h2>' +
+        '<p>When you choose Sign in with Google, AlphaJournal requests only standard OpenID Connect scopes (openid, email, profile) to receive your Google email address, display name, and profile picture. We use this information strictly to authenticate your account, provision your trader profile, and synchronize your workspace across alphajournal.in subdomains. We never sell personal data or access Google Drive, Gmail, or third-party Google user data.</p>' +
+        '<h2>Data Retention &amp; Privacy Requests</h2>' +
+        '<p>AlphaJournal is intended for adults aged 18 or older under the DPDP Act, 2023. You may review, export, or request account deletion in Privacy settings or by emailing <a href="mailto:alphajournalin@gmail.com" style="color:#F5F2EE;">alphajournalin@gmail.com</a>.</p>' +
+        '<p><a href="https://alphajournal.in/" style="color:#F5F2EE;">AlphaJournal Home</a> · <a href="https://alphajournal.in/help/terms" style="color:#F5F2EE;">Terms of Service</a></p>' +
+        '</main>',
+    };
+  }
+
+  if (lower === '/help/terms' || lower === '/help/terms/') {
+    return {
+      title: 'Terms of Service — AlphaJournal',
+      description:
+        'Terms of Service governing access to AlphaJournal trading journals, linked research notes, AI workspace, and verified trader community.',
+      canonical: `https://${ROOT_DOMAIN}/help/terms`,
+      image: `https://${ROOT_DOMAIN}/icons/Icon-512.png`,
+      ogType: 'website',
+      robots: DEFAULT_ROBOTS_INDEX,
+      noindex: false,
+      hasCustomImage: false,
+      legalNoscriptHtml:
+        '<main style="max-width:760px;margin:40px auto;padding:24px;color:#F5F2EE;font-family:system-ui,-apple-system,sans-serif;line-height:1.6;">' +
+        '<h1>AlphaJournal Terms of Service</h1>' +
+        '<p>Effective 9 November 2026. These Terms of Service govern access to AlphaJournal and its free and paid features.</p>' +
+        '<h2>Eligibility &amp; Service Scope</h2>' +
+        '<p>You must be at least 18 years old and legally able to enter a binding agreement. AlphaJournal provides self-directed trading journals, linked research notes, strategy playbooks, calculators, and community tools. AlphaJournal is not a bank, custodian, or brokerage and does not provide investment, legal, or tax advice.</p>' +
+        '<h2>Contact</h2>' +
+        '<p>For support or legal inquiries, contact <a href="mailto:alphajournalin@gmail.com" style="color:#F5F2EE;">alphajournalin@gmail.com</a>.</p>' +
+        '<p><a href="https://alphajournal.in/" style="color:#F5F2EE;">AlphaJournal Home</a> · <a href="https://alphajournal.in/help/privacy" style="color:#F5F2EE;">Privacy Policy</a></p>' +
+        '</main>',
+    };
+  }
+
   if (lower === '/help' || lower.startsWith('/help/')) {
     return {
-      title: 'alphajournal Help, Security & Legal Policies',
+      title: 'AlphaJournal Help, Security & Legal Policies',
       description:
-        'Documentation, end-to-end encryption overview, privacy policy, and platform guides for alphajournal.',
+        'Documentation, end-to-end encryption overview, privacy policy, and platform guides for AlphaJournal.',
       canonical: `https://${ROOT_DOMAIN}${pathname}`,
       image: `https://${ROOT_DOMAIN}/icons/Icon-512.png`,
       ogType: 'website',
@@ -399,9 +447,9 @@ export function resolvePageSeo(url, { post = null, profile = null } = {}) {
   }
 
   return {
-    title: 'alphajournal — Institutional Trading Journal, AI Playbooks & Market Community',
+    title: 'AlphaJournal — Institutional Trading Journal, AI Playbooks & Market Community',
     description:
-      'Log trades, write linked research notes, track strategy playbooks, and collaborate with verified traders on alphajournal. Available in Free, Basic (₹299/mo), and Pro (₹499/mo) tiers.',
+      'Log trades, write linked research notes, track strategy playbooks, and collaborate with verified traders on AlphaJournal. Available in Free, Basic (₹299/mo), and Pro (₹499/mo) tiers.',
     canonical: `${origin}${pathname === '/' ? '/' : pathname}`,
     image: fallbackImage,
     ogType: 'website',
@@ -503,6 +551,8 @@ export async function buildDynamicSitemapXml(env) {
   const staticUrls = [
     { loc: `https://${ROOT_DOMAIN}/`, changefreq: 'daily', priority: '1.0' },
     { loc: `https://${ROOT_DOMAIN}/help`, changefreq: 'weekly', priority: '0.6' },
+    { loc: `https://${ROOT_DOMAIN}/help/privacy`, changefreq: 'monthly', priority: '0.5' },
+    { loc: `https://${ROOT_DOMAIN}/help/terms`, changefreq: 'monthly', priority: '0.5' },
     { loc: `https://app.${ROOT_DOMAIN}/`, changefreq: 'daily', priority: '0.9' },
     { loc: `https://app.${ROOT_DOMAIN}/market`, changefreq: 'hourly', priority: '0.9' },
     { loc: `https://community.${ROOT_DOMAIN}/`, changefreq: 'hourly', priority: '0.9' },
@@ -601,6 +651,14 @@ function applySeoRewriter(response, seo) {
     rewriter = rewriter
       .on('meta', setMeta('property', 'og:image:width', '1200'))
       .on('meta', setMeta('property', 'og:image:height', '630'));
+  }
+
+  if (seo.legalNoscriptHtml) {
+    rewriter = rewriter.on('noscript', {
+      element(el) {
+        el.setInnerContent(seo.legalNoscriptHtml, { html: true });
+      },
+    });
   }
 
   return rewriter.transform(response);

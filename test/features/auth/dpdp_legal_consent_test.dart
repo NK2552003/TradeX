@@ -544,5 +544,51 @@ void main() {
         expect(summary.hasVerifiedAdultDob, isTrue);
       },
     );
+
+    testWidgets(
+      'pre-checks Terms & Privacy when already accepted before Google OAuth redirect',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final fakeLegalRepo = _FakeLegalConsentRepository();
+        var completed = false;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: OAuthLegalOnboardingPage(
+              userId: 'usr_google_2',
+              email: 'google2.trader@alphajournal.in',
+              displayName: 'Google Trader 2',
+              initialTermsAccepted: true,
+              initialPrivacyAccepted: true,
+              legalConsentRepository: fakeLegalRepo,
+              onCompleted: () => completed = true,
+              onSignOut: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final dobField = find.descendant(
+          of: find.byKey(const ValueKey<String>('oauth-onboarding-dob-input')),
+          matching: find.byType(TextField),
+        );
+        final submitBtn = find.byKey(
+          const ValueKey<String>('oauth-onboarding-submit-button'),
+        );
+
+        await tester.enterText(dobField, '20/05/1995');
+        await tester.ensureVisible(submitBtn);
+        await tester.tap(submitBtn);
+        await tester.pumpAndSettle();
+
+        expect(completed, isTrue);
+        final summary = await fakeLegalRepo.getConsentSummary();
+        expect(summary.hasVerifiedAdultDob, isTrue);
+      },
+    );
   });
 }

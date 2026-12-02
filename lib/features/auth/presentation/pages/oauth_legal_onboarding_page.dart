@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/config/startup_ready.dart';
 import 'package:alphajournal/core/privacy/legal_consent_record.dart';
 import 'package:alphajournal/core/privacy/legal_consent_repository.dart';
 import 'package:alphajournal/features/settings/presentation/widgets/help/publication_reader.dart';
@@ -16,6 +17,8 @@ class OAuthLegalOnboardingPage extends StatefulWidget {
     required this.displayName,
     required this.onCompleted,
     required this.onSignOut,
+    this.initialTermsAccepted = false,
+    this.initialPrivacyAccepted = false,
     this.legalConsentRepository,
   });
 
@@ -24,6 +27,8 @@ class OAuthLegalOnboardingPage extends StatefulWidget {
   final String displayName;
   final VoidCallback onCompleted;
   final VoidCallback onSignOut;
+  final bool initialTermsAccepted;
+  final bool initialPrivacyAccepted;
   final LegalConsentRepository? legalConsentRepository;
 
   @override
@@ -34,8 +39,8 @@ class OAuthLegalOnboardingPage extends StatefulWidget {
 class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
   late final LegalConsentRepository _legalRepo;
   final TextEditingController _dobController = TextEditingController();
-  bool _acceptedTerms = false;
-  bool _acceptedPrivacy = false;
+  late bool _acceptedTerms;
+  late bool _acceptedPrivacy;
   bool _consentValidationTriggered = false;
   bool _submitting = false;
   String? _errorText;
@@ -45,6 +50,11 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
     super.initState();
     _legalRepo =
         widget.legalConsentRepository ?? LegalConsentRepositoryImpl.instance;
+    _acceptedTerms = widget.initialTermsAccepted;
+    _acceptedPrivacy = widget.initialPrivacyAccepted;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) finishWebStartup();
+    });
   }
 
   @override

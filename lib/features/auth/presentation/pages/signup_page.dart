@@ -1,10 +1,9 @@
 import 'package:alphajournal/core/privacy/legal_consent_record.dart';
 import 'package:alphajournal/core/privacy/legal_consent_repository.dart';
 import 'package:alphajournal/features/affiliate_program/data/affiliate_attribution.dart';
+import 'package:alphajournal/features/auth/data/services/google_direct_oauth_service.dart';
 import 'package:alphajournal/features/auth/data/services/supabase_auth_backend_service.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:alphajournal/core/config/app_constants.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
@@ -1249,19 +1248,7 @@ class _SignupPageState extends State<SignupPage> {
           'Google sign-in is unavailable in this environment. Use email sign-in.',
         );
       }
-      final launched = await client.auth.signInWithOAuth(
-        OAuthProvider.google,
-        redirectTo: kIsWeb
-            ? Uri.base.origin
-            : AppConstants.nativeAuthCallbackUrl,
-        authScreenLaunchMode: kIsWeb
-            ? LaunchMode.platformDefault
-            : LaunchMode.inAppBrowserView,
-        queryParams: const <String, String>{'prompt': 'select_account'},
-      );
-      if (!launched) {
-        throw StateError('Could not open Google sign-in. Please retry.');
-      }
+      await GoogleDirectOAuthService.instance.signInWithGoogle(client: client);
     } catch (error) {
       if (mounted) {
         setState(

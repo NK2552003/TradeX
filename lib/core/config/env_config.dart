@@ -48,6 +48,10 @@ class EnvConfig {
     ),
     'APP_SEMVER_VERSION': String.fromEnvironment('APP_SEMVER_VERSION'),
     'APP_BUILD_NUMBER': String.fromEnvironment('APP_BUILD_NUMBER'),
+    'GOOGLE_WEB_CLIENT_ID': String.fromEnvironment('GOOGLE_WEB_CLIENT_ID'),
+    'GOOGLE_DIRECT_OAUTH_ENABLED': String.fromEnvironment(
+      'GOOGLE_DIRECT_OAUTH_ENABLED',
+    ),
   };
 
   /// Only allowlisted public settings are bundled. Provider secrets belong in
@@ -153,6 +157,20 @@ class EnvConfig {
   }
 
   static String get copilotApiUrl => _get('COPILOT_API_URL');
+
+  /// Public Google OAuth 2.0 Web Client ID used for first-party web OIDC
+  /// sign-in (`signInWithIdToken`) so Google's consent screen displays
+  /// AlphaJournal / alphajournal.in instead of the raw Supabase project host.
+  /// Never store a Google client secret in client configuration.
+  static String get googleWebClientId => _get('GOOGLE_WEB_CLIENT_ID');
+
+  /// Enables first-party Google OIDC on supported web origins when
+  /// [googleWebClientId] is configured (unless explicitly disabled).
+  static bool get googleDirectOAuthEnabled {
+    final flag = _get('GOOGLE_DIRECT_OAUTH_ENABLED').toLowerCase();
+    if (flag == 'false' || flag == '0') return false;
+    return googleWebClientId.isNotEmpty;
+  }
 
   static String get appUpdateManifestUrl => _get(
     'APP_UPDATE_MANIFEST_URL',

@@ -22,6 +22,7 @@ import 'package:alphajournal/features/auth/data/repositories/auth_repository.dar
 import 'package:alphajournal/features/auth/data/repositories/supabase_auth_otp_repository.dart';
 import 'package:alphajournal/features/auth/data/services/auth_backend_service.dart';
 import 'package:alphajournal/features/auth/data/services/auth_session_storage.dart';
+import 'package:alphajournal/features/auth/data/services/google_direct_oauth_service.dart';
 import 'package:alphajournal/features/auth/data/services/supabase_auth_backend_service.dart';
 import 'package:alphajournal/features/auth/models/affiliate_profile_model.dart';
 import 'package:alphajournal/features/auth/models/auth_state.dart';
@@ -97,6 +98,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
   AffiliateProfileModel? _authenticatedAffProfile;
   UserRole? _authenticatedRole;
   bool _requiresOAuthLegalOnboarding = false;
+  bool _oauthTermsPreAccepted = false;
+  bool _oauthPrivacyPreAccepted = false;
   String _initialAppDestination = 'community';
   String? _oauthErrorNotice;
   int _restoreGeneration = 0;
@@ -368,40 +371,65 @@ class _AuthWrapperState extends State<AuthWrapper> {
       await AuthSessionStorage.removeLegacyToken();
       if (!mounted || gen != _restoreGeneration) return;
 
-      // 0. On Web, if URL contains OAuth callback code or access token, exchange it first:
+      // 0. On Web, handle first-party Google OIDC (#id_token=) or Supabase OAuth
+      // (?code= / #access_token=) callbacks before checking the active session.
       if (kIsWeb && SupabaseConfig.isConfigured) {
         final uri = Uri.base;
-        final fragmentParams = uri.fragment.contains('=')
-            ? Uri.splitQueryString(uri.fragment)
-            : const <String, String>{};
-        final oauthError =
-            uri.queryParameters['error_description'] ??
-            uri.queryParameters['error'] ??
-            fragmentParams['error_description'] ??
-            fragmentParams['error'];
-        final hasActiveSession =
-            SupabaseConfig.client?.auth.currentSession != null;
-        if (oauthError != null && oauthError.isNotEmpty) {
-          if (hasActiveSession) {
-            AuthWrapper._pendingOAuthLinkError = oauthError;
-          } else {
-            _oauthErrorNotice = oauthError;
+        final directOAuthResult = await GoogleDirectOAuthService.instance
+            .consumeWebCallbackIfPresent(
+              uri: uri,
+              client: SupabaseConfig.client,
+            );
+        if (!mounted || gen != _restoreGeneration) return;
+        if (directOAuthResult.handled) {
+          if (!directOAuthResult.authenticated &&
+              directOAuthResult.errorMessage != null &&
+              directOAuthResult.errorMessage!.isNotEmpty) {
+            _oauthErrorNotice = directOAuthResult.errorMessage;
           }
-        }
-        final hasOAuthPayload =
-            uri.queryParameters.containsKey('code') ||
-            (uri.fragment.isNotEmpty && uri.fragment.contains('access_token='));
-        if (hasOAuthPayload) {
-          try {
-            await SupabaseConfig.client?.auth.getSessionFromUrl(uri);
-          } catch (e) {
-            debugPrint('[AuthWrapper] getSessionFromUrl error: $e');
-            if (hasActiveSession &&
-                (AuthWrapper._pendingOAuthLinkError == null ||
-                    AuthWrapper._pendingOAuthLinkError!.isEmpty)) {
-              AuthWrapper._pendingOAuthLinkError = e is AuthException
-                  ? e.message
-                  : '$e';
+        } else {
+          final fragmentParams = uri.fragment.contains('=')
+              ? Uri.splitQueryString(uri.fragment)
+              : const <String, String>{};
+          final oauthError =
+              uri.queryParameters['error_description'] ??
+              uri.queryParameters['error'] ??
+              fragmentParams['error_description'] ??
+              fragmentParams['error'];
+          final hasActiveSession =
+              SupabaseConfig.client?.auth.currentSession != null;
+          if (oauthError != null && oauthError.isNotEmpty) {
+            if (hasActiveSession) {
+              AuthWrapper._pendingOAuthLinkError = oauthError;
+            } else {
+              _oauthErrorNotice = oauthError;
+            }
+          }
+          final hasOAuthPayload =
+              uri.queryParameters.containsKey('code') ||
+              (uri.fragment.isNotEmpty &&
+                  uri.fragment.contains('access_token='));
+          final bool isSecurityAccountLinking = uri.path.toLowerCase().contains(
+            'settings_security',
+          );
+          // Supabase.initialize() already exchanges PKCE `?code=` callbacks on
+          // web when `detectSessionInUri` is enabled. Only invoke
+          // getSessionFromUrl() when no session was established yet (or during
+          // explicit connected-account linking on /settings_security) so we
+          // never re-consume a used PKCE verifier and poison auth state.
+          if (hasOAuthPayload &&
+              (!hasActiveSession || isSecurityAccountLinking)) {
+            try {
+              await SupabaseConfig.client?.auth.getSessionFromUrl(uri);
+            } catch (e) {
+              debugPrint('[AuthWrapper] getSessionFromUrl error: $e');
+              if (hasActiveSession &&
+                  (AuthWrapper._pendingOAuthLinkError == null ||
+                      AuthWrapper._pendingOAuthLinkError!.isEmpty)) {
+                AuthWrapper._pendingOAuthLinkError = e is AuthException
+                    ? e.message
+                    : '$e';
+              }
             }
           }
         }
@@ -501,11 +529,15 @@ class _AuthWrapperState extends State<AuthWrapper> {
               final consentSummary = await LegalConsentRepositoryImpl.instance
                   .getConsentSummary(userId: signedInId);
               if (!mounted || gen != _restoreGeneration) return;
+              _oauthTermsPreAccepted = consentSummary.hasActiveTerms;
+              _oauthPrivacyPreAccepted = consentSummary.hasActivePrivacy;
               _requiresOAuthLegalOnboarding =
                   !consentSummary.hasVerifiedAdultDob ||
                   !consentSummary.hasActiveTerms ||
                   !consentSummary.hasActivePrivacy;
             } else {
+              _oauthTermsPreAccepted = false;
+              _oauthPrivacyPreAccepted = false;
               _requiresOAuthLegalOnboarding = false;
             }
             var workspaceRole = await AuthSessionStorage.workspaceRoleFor(
@@ -673,6 +705,9 @@ class _AuthWrapperState extends State<AuthWrapper> {
     _authenticatedProfile = null;
     _authenticatedAffProfile = null;
     _authenticatedRole = null;
+    _requiresOAuthLegalOnboarding = false;
+    _oauthTermsPreAccepted = false;
+    _oauthPrivacyPreAccepted = false;
     _pendingResolvedStage = AuthStage.login;
     _initialAppDestination = 'community';
     SupabaseAuthBackendService.instance.setCurrentProfile(
@@ -1014,10 +1049,15 @@ class _AuthWrapperState extends State<AuthWrapper> {
               if (_requiresOAuthLegalOnboarding &&
                   activeProfile != null &&
                   activeProfile.role != UserRole.userAdmin) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) finishWebStartup();
+                });
                 return OAuthLegalOnboardingPage(
                   userId: activeProfile.id,
                   email: activeProfile.email,
                   displayName: activeProfile.displayName,
+                  initialTermsAccepted: _oauthTermsPreAccepted,
+                  initialPrivacyAccepted: _oauthPrivacyPreAccepted,
                   onCompleted: () {
                     if (!mounted) return;
                     setState(() => _requiresOAuthLegalOnboarding = false);

@@ -1,11 +1,10 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:alphajournal/core/config/app_constants.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/features/auth/data/repositories/auth_repository.dart';
 import 'package:alphajournal/features/auth/data/services/auth_backend_service.dart';
+import 'package:alphajournal/features/auth/data/services/google_direct_oauth_service.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/auth/widgets/auth_carousel_panel.dart';
 import 'package:alphajournal/features/auth/widgets/role_selector_tab.dart';
@@ -729,19 +728,7 @@ class _LoginPageState extends State<LoginPage> {
           'Google sign-in is unavailable in this environment. Use email sign-in.',
         );
       }
-      final launched = await client.auth.signInWithOAuth(
-        OAuthProvider.google,
-        redirectTo: kIsWeb
-            ? Uri.base.origin
-            : AppConstants.nativeAuthCallbackUrl,
-        authScreenLaunchMode: kIsWeb
-            ? LaunchMode.platformDefault
-            : LaunchMode.inAppBrowserView,
-        queryParams: const <String, String>{'prompt': 'select_account'},
-      );
-      if (!launched) {
-        throw StateError('Could not open Google sign-in. Please retry.');
-      }
+      await GoogleDirectOAuthService.instance.signInWithGoogle(client: client);
     } catch (error) {
       if (mounted) {
         setState(

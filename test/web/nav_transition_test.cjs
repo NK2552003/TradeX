@@ -412,6 +412,7 @@ test('default loader is preserved when logged out, signed out marker is set, or 
     'https://app.alphajournal.in/auth/signup',
     'https://app.alphajournal.in/auth/forgot-password',
     'https://app.alphajournal.in/?code=oauth_code_123',
+    'https://app.alphajournal.in/auth/callback#id_token=google_jwt&state=csrf123',
     'https://alphajournal.in/',
   ]) {
     const authEnv = createFakeDom({
@@ -764,14 +765,14 @@ test('resolveSplashBrand maps root domain to AlphaJournal and subdomains to tail
   });
   assert.deepEqual({ ...api.resolveSplashBrand('app.alphajournal.in') }, {
     word: 'WORKSPACE',
-    ariaLabel: 'AlphaJournal Trading Workspace',
-    subtitle: 'AlphaJournal · Trading Desk',
+    ariaLabel: 'AlphaJournal Workspace',
+    subtitle: 'AlphaJournal · Trading Workspace',
     isSubdomain: true,
   });
   assert.deepEqual({ ...api.resolveSplashBrand('community.alphajournal.in') }, {
-    word: 'PULSE',
-    ariaLabel: 'AlphaJournal Trader Pulse',
-    subtitle: 'AlphaJournal · Live Trader Threads',
+    word: 'COMMUNITY',
+    ariaLabel: 'AlphaJournal Community',
+    subtitle: 'AlphaJournal · Trader Community',
     isSubdomain: true,
   });
   assert.deepEqual({ ...api.resolveSplashBrand('affiliate.alphajournal.in') }, {
@@ -840,10 +841,10 @@ test('production subdomain navigation shows compact subdomain splash until the d
     requestAnimationFrame: (callback) => frames.push(callback),
   });
 
-  // Subdomain splash displays tailored brand copy (PULSE + Live Trader Threads) instead of raw COMMUNITY.
-  assert.equal(word.getAttribute('aria-label'), 'AlphaJournal Trader Pulse');
-  assert.equal(soon.textContent, 'AlphaJournal · Live Trader Threads');
-  assert.equal(word.children.length, 'PULSE'.length);
+  // Subdomain splash displays COMMUNITY on community.alphajournal.in.
+  assert.equal(word.getAttribute('aria-label'), 'AlphaJournal Community');
+  assert.equal(soon.textContent, 'AlphaJournal · Trader Community');
+  assert.equal(word.children.length, 'COMMUNITY'.length);
   assert.equal(document.getElementById('splash-loader'), splash);
 
   window.alphajournalReady();
@@ -859,4 +860,40 @@ test('production subdomain navigation shows compact subdomain splash until the d
   assert.equal(fadeTimer.ms, 240);
   fadeTimer.cb();
   assert.equal(document.getElementById('splash-loader'), null);
+});
+
+test('web/index.html inline fallback displays WORKSPACE on app. and COMMUNITY on community.', () => {
+  const html = fs.readFileSync(path.resolve(__dirname, '../../web/index.html'), 'utf8');
+  const [, startup] = html.match(/<script>\s*(\(function\(\) \{[\s\S]*?)<\/script>/);
+  assert.doesNotMatch(html, /word:\s*'PULSE'/);
+
+  for (const [host, expectedWord, expectedSubtitle] of [
+    ['app.alphajournal.in', 'WORKSPACE', 'AlphaJournal · Trading Workspace'],
+    ['community.alphajournal.in', 'COMMUNITY', 'AlphaJournal · Trader Community'],
+  ]) {
+    const { document, window } = createFakeDom({ url: `https://${host}/` });
+    // Force the inline fallback branch in web/index.html (no nav_transition.js loaded).
+    delete window.alphajournalTransition;
+    const splash = document.createElement('div');
+    splash.id = 'splash-loader';
+    const word = document.createElement('h1');
+    word.id = 'word';
+    const soon = document.createElement('p');
+    soon.id = 'soon';
+    splash.appendChild(word);
+    splash.appendChild(soon);
+    document.body.appendChild(splash);
+
+    vm.runInNewContext(startup, {
+      window,
+      document,
+      sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      requestAnimationFrame: (cb) => cb(),
+    });
+
+    assert.equal(word.children.length, expectedWord.length);
+    assert.equal(soon.textContent, expectedSubtitle);
+  }
 });

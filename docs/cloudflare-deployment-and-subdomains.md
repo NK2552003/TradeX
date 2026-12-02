@@ -168,6 +168,7 @@ In **Cloudflare Dashboard -> Workers & Pages -> alphajournal -> Settings -> Envi
 - `SUPABASE_ANON_KEY` = *(your anon key from `.env`)*
 - `SUPABASE_PUBLISHABLE_KEY` = *(your publishable key from `.env`)*
 - `ENVIRONMENT` = `production`
+- `GOOGLE_WEB_CLIENT_ID` = *(optional public Google OAuth 2.0 Web Client ID for first-party web Google Sign-In; see [Google Sign-In Branding Setup](google-oauth-branding-setup.md))*
 
 > [!WARNING]
 > Do not add `OPEN_AI_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, or any other provider secret to Cloudflare Pages public build variables, `assets/config/client.env`, or Flutter `--dart-define` arguments. A client bundle cannot keep a server provider key secret.

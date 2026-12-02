@@ -169,7 +169,7 @@ class LegalConsentRepositoryImpl implements LegalConsentRepository {
               .select(
                 'id, consent_type, document_version, legal_framework, status, '
                 'consent_source, accepted_at, revoked_at, revocation_reason, '
-                'deletion_request_id',
+                'deletion_request_id, date_of_birth',
               )
               .eq('user_id', targetUserId)
               .order('created_at', ascending: false)
@@ -196,7 +196,23 @@ class LegalConsentRepositoryImpl implements LegalConsentRepository {
             }
           }
 
-          if (terms != null || privacy != null) {
+          if (remoteDob == null) {
+            try {
+              final profileRow = await client
+                  .from('profiles')
+                  .select('date_of_birth')
+                  .eq('id', targetUserId)
+                  .maybeSingle();
+              final profileDobRaw = profileRow?['date_of_birth']?.toString();
+              if (profileDobRaw != null && profileDobRaw.isNotEmpty) {
+                remoteDob = LegalConsentConstants.parseDateOfBirth(
+                  profileDobRaw,
+                );
+              }
+            } catch (_) {}
+          }
+
+          if (terms != null || privacy != null || remoteDob != null) {
             final remoteSummary = LegalConsentSummary(
               termsConsent: terms ?? local?.termsConsent,
               privacyConsent: privacy ?? local?.privacyConsent,
