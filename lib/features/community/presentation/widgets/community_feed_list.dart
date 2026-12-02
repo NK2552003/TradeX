@@ -514,26 +514,28 @@ class _CollapsibleHeaderFramedShellState
     final UiTheme theme = context.ui;
     final Duration duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
-        : const Duration(milliseconds: 220);
+        : const Duration(milliseconds: 160);
     final double availableHeight = (widget.maxHeight - widget.topOffset).clamp(
       120.0,
       double.infinity,
     );
 
-    final Widget frame = NotificationListener<ScrollNotification>(
-      onNotification: (ScrollNotification n) {
-        if (n.depth == 0) _handleScrollMetrics(n.metrics);
-        return false;
-      },
-      child: CommunityScrollFramedContainer(
-        frameKey: const ValueKey<String>('community-feed-inner-frame'),
-        bottomInsetWhenClosed: widget.bottomInset,
-        initiallyClosedBottom: widget.shrinkToContent,
-        child: MediaQuery.removePadding(
-          context: context,
-          removeTop: true,
-          removeBottom: true,
-          child: widget.innerScrollable,
+    final Widget frame = RepaintBoundary(
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (ScrollNotification n) {
+          if (n.depth == 0) _handleScrollMetrics(n.metrics);
+          return false;
+        },
+        child: CommunityScrollFramedContainer(
+          frameKey: const ValueKey<String>('community-feed-inner-frame'),
+          bottomInsetWhenClosed: widget.bottomInset,
+          initiallyClosedBottom: widget.shrinkToContent,
+          child: MediaQuery.removePadding(
+            context: context,
+            removeTop: true,
+            removeBottom: true,
+            child: widget.innerScrollable,
+          ),
         ),
       ),
     );
@@ -543,23 +545,25 @@ class _CollapsibleHeaderFramedShellState
       children: <Widget>[
         if (widget.topOffset > 0) SizedBox(height: widget.topOffset),
         if (widget.header != null)
-          ClipRect(
-            child: AnimatedAlign(
-              alignment: Alignment.topCenter,
-              duration: duration,
-              curve: Curves.easeOutCubic,
-              heightFactor: _scrolledDown ? 0.0 : 1.0,
-              child: AnimatedOpacity(
+          RepaintBoundary(
+            child: ClipRect(
+              child: AnimatedAlign(
+                alignment: Alignment.topCenter,
                 duration: duration,
                 curve: Curves.easeOutCubic,
-                opacity: _scrolledDown ? 0.0 : 1.0,
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    left: widget.leftInset,
-                    right: widget.rightInset,
-                    bottom: context.sp(theme.spacing.xs),
+                heightFactor: _scrolledDown ? 0.0 : 1.0,
+                child: AnimatedOpacity(
+                  duration: duration,
+                  curve: Curves.easeOutCubic,
+                  opacity: _scrolledDown ? 0.0 : 1.0,
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      left: widget.leftInset,
+                      right: widget.rightInset,
+                      bottom: context.sp(theme.spacing.xs),
+                    ),
+                    child: widget.header!,
                   ),
-                  child: widget.header!,
                 ),
               ),
             ),

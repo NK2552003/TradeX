@@ -5322,11 +5322,26 @@ class CommunityRepository extends ChangeNotifier {
                     .where((e) => e.isNotEmpty)
                     .toList(growable: false)
               : null);
+    String? resolvedCoverUrl = meta['cover_url']?.toString().trim();
+    if (resolvedCoverUrl != null &&
+        resolvedCoverUrl.isNotEmpty &&
+        SupabaseConfig.isConfigured &&
+        !resolvedCoverUrl.startsWith('data:')) {
+      try {
+        resolvedCoverUrl = SupabaseStorageEgress.resolvePublicCdnUrl(
+          client: client,
+          bucket: SupabaseStorageEgress.communityAttachments.bucketId,
+          ref: resolvedCoverUrl,
+        );
+      } catch (_) {}
+    }
     return CommunityAudioAttachment(
       url: resolvedUrl,
       title: resolvedTitle.isEmpty ? 'Audio clip' : resolvedTitle,
       artist: meta['artist']?.toString(),
-      coverUrl: meta['cover_url']?.toString(),
+      coverUrl: (resolvedCoverUrl != null && resolvedCoverUrl.isNotEmpty)
+          ? resolvedCoverUrl
+          : null,
       durationSeconds: (meta['duration_seconds'] as num?)?.toInt(),
       highlightText: meta['highlight_text']?.toString(),
       lyrics: (lyrics != null && lyrics.isNotEmpty) ? lyrics : null,

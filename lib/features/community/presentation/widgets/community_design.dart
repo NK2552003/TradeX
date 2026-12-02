@@ -669,7 +669,7 @@ class _CommunityScrollFramedContainerState
     final double strokeWidth = theme.borders.hairline;
     final Duration duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
-        : const Duration(milliseconds: 220);
+        : const Duration(milliseconds: 160);
 
     return NotificationListener<ScrollMetricsNotification>(
       onNotification: (ScrollMetricsNotification n) {
@@ -685,7 +685,7 @@ class _CommunityScrollFramedContainerState
           tween: Tween<double>(end: _atBottom ? 1.0 : 0.0),
           duration: duration,
           curve: Curves.easeOutCubic,
-          child: widget.child,
+          child: RepaintBoundary(child: widget.child),
           builder: (BuildContext ctx, double t, Widget? child) {
             final double bottomR = r * t;
             final double bottomPad = widget.bottomInsetWhenClosed * t;

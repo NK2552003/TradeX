@@ -153,6 +153,7 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
   bool _postPanelOpen = false;
   int _postRequestVersion = 0;
   String? _pendingPostId;
+  bool _feedScrolledPastHeader = false;
 
   final ScrollController _desktopSidebarController = ScrollController();
   final ScrollController _tabletSidebarController = ScrollController();
@@ -855,7 +856,7 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
                 bottom: floatingBottom,
                 child: CommunityCopilotLauncher(
                   onCompose: _showComposer,
-                  showCompose: useDock && onFeedTab,
+                  showCompose: onFeedTab && (useDock || _feedScrolledPastHeader),
                   syncWithMobileDock: useDock,
                 ),
               ),
@@ -880,6 +881,11 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
       onCompose: _showComposer,
       onOpenRef: _openLinkedFeature,
       onTagTap: _handleTagTap,
+      onScrolledPastHeaderChanged: (bool scrolled) {
+        if (_feedScrolledPastHeader != scrolled && mounted) {
+          setState(() => _feedScrolledPastHeader = scrolled);
+        }
+      },
       searchQuery: widget.searchQuery,
     ),
     // 1 — Explore

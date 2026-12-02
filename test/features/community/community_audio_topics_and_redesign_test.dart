@@ -14,6 +14,7 @@ import 'package:alphajournal/features/community/presentation/views/community_has
 import 'package:alphajournal/features/community/presentation/widgets/community_audio_attachment_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_composer_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_composer_trigger_card.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_copilot_launcher.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_engagement_bar.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_feed_list.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_new_posts_pill.dart';
@@ -22,6 +23,7 @@ import 'package:alphajournal/features/community/presentation/widgets/universal_c
 import 'package:alphajournal/features/settings/presentation/pages/shared/trader_profile_preview_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:shared_preferences/shared_preferences.dart';
 
 CommunityAuthor _author(
@@ -741,7 +743,7 @@ void main() {
     );
 
     testWidgets(
-      'CommunityFeedView reveals desktop floating + button when scrolled down and hides it on mobile',
+      'CommunityFeedView notifies launcher on scroll to show + button beside AI Copilot button on desktop',
       (WidgetTester tester) async {
         await tester.binding.setSurfaceSize(const Size(1280, 860));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -761,9 +763,37 @@ void main() {
         addTearDown(repo.dispose);
         repo.seedFeedForTesting(posts: posts);
 
+        bool composeTapped = false;
+        bool scrolledPastHeader = false;
+        late StateSetter setHostState;
+
         await tester.pumpWidget(
           _wrap(
-            CommunityFeedView(repository: repo, currentUser: me),
+            StatefulBuilder(
+              builder: (BuildContext ctx, StateSetter setState) {
+                setHostState = setState;
+                return Stack(
+                  children: <Widget>[
+                    CommunityFeedView(
+                      repository: repo,
+                      currentUser: me,
+                      onScrolledPastHeaderChanged: (bool scrolled) {
+                        setHostState(() => scrolledPastHeader = scrolled);
+                      },
+                    ),
+                    Positioned(
+                      right: 20,
+                      bottom: 20,
+                      child: CommunityCopilotLauncher(
+                        showCompose: scrolledPastHeader,
+                        syncWithMobileDock: false,
+                        onCompose: () => composeTapped = true,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
             width: 1280,
             height: 860,
           ),
@@ -773,43 +803,33 @@ void main() {
         final fabFinder = find.byKey(
           const ValueKey<String>('desktop-floating-compose-btn'),
         );
+        final aiIconFinder = find.byIcon(Icons.auto_awesome_rounded);
         final frameFinder = find.byKey(
           const ValueKey<String>('community-feed-inner-frame'),
         );
 
-        // At scroll top: composer card is above frame, desktop floating + is hidden.
+        // At scroll top: composer card is above frame, desktop + button beside AI is hidden.
         expect(fabFinder, findsNothing);
+        expect(aiIconFinder, findsOneWidget);
         expect(find.byType(CommunityComposerTriggerCard), findsOneWidget);
 
-        // Scroll down inside the framed list on desktop -> floating + appears.
+        // Scroll down inside the framed list -> + button slides in right beside AI button.
         await tester.drag(frameFinder, const Offset(0, -320));
         await tester.pumpAndSettle();
 
         expect(fabFinder, findsOneWidget);
-        expect(tester.getSize(fabFinder).width, greaterThanOrEqualTo(44));
-        expect(tester.getSize(fabFinder).height, greaterThanOrEqualTo(44));
+        final Rect plusRect = tester.getRect(fabFinder);
+        final Rect aiRect = tester.getRect(aiIconFinder);
+        expect(plusRect.width, greaterThanOrEqualTo(44));
+        expect(plusRect.height, greaterThanOrEqualTo(44));
+        // Positioned directly beside (left of) the AI button on the same baseline
+        expect(plusRect.right, lessThan(aiRect.left));
+        expect((plusRect.center.dy - aiRect.center.dy).abs(), lessThan(4));
 
-        // Tapping floating + opens the desktop Create Post side sheet.
+        // Tapping + triggers compose callback cleanly
         await tester.tap(fabFinder);
-        await tester.pumpAndSettle();
-        expect(find.text('Create Post'), findsOneWidget);
-
-        // Close sheet, switch to mobile width -> desktop floating + is never rendered.
-        await tester.tapAt(const Offset(20, 20));
-        await tester.pumpAndSettle();
-
-        await tester.binding.setSurfaceSize(const Size(390, 844));
-        await tester.pumpWidget(
-          _wrap(
-            CommunityFeedView(repository: repo, currentUser: me),
-            width: 390,
-            height: 844,
-          ),
-        );
-        await tester.pumpAndSettle();
-        await tester.drag(frameFinder, const Offset(0, -320));
-        await tester.pumpAndSettle();
-        expect(fabFinder, findsNothing);
+        await tester.pump();
+        expect(composeTapped, isTrue);
         expect(tester.takeException(), isNull);
       },
     );
@@ -903,6 +923,196 @@ void main() {
         expect(compressed.bytes[0], 0xFF);
         expect(compressed.bytes[1], 0xFB);
         expect(compressed.savingsRatio, greaterThan(0.95));
+      },
+    );
+
+    test(
+      'compressAudio extracts embedded ID3v2 APIC album art, title, and artist before stripping MP3 tag bloat',
+      () async {
+        // Synthesize a valid 16x16 PNG album cover
+        final coverImg = img.Image(width: 16, height: 16);
+        img.fill(coverImg, color: img.ColorRgb8(24, 160, 251));
+        final pngBytes = Uint8List.fromList(img.encodePng(coverImg));
+
+        Uint8List buildTextFrame(String id, String text) {
+          final textBytes = utf8.encode(text);
+          final bodyLen = 1 + textBytes.length;
+          final frame = Uint8List(10 + bodyLen);
+          for (var i = 0; i < 4; i++) {
+            frame[i] = id.codeUnitAt(i);
+          }
+          frame[4] = (bodyLen >> 24) & 0xFF;
+          frame[5] = (bodyLen >> 16) & 0xFF;
+          frame[6] = (bodyLen >> 8) & 0xFF;
+          frame[7] = bodyLen & 0xFF;
+          frame[10] = 0x03; // UTF-8
+          frame.setRange(11, 11 + textBytes.length, textBytes);
+          return frame;
+        }
+
+        // Build ID3v2.3 APIC frame (enc=0, mime="image/png\0", picType=3 front cover, desc="\0", pngBytes)
+        final mimeBytes = ascii.encode('image/png');
+        final apicBodyLen = 1 + mimeBytes.length + 1 + 1 + 1 + pngBytes.length;
+        final apicFrame = Uint8List(10 + apicBodyLen);
+        apicFrame.setRange(0, 4, ascii.encode('APIC'));
+        apicFrame[4] = (apicBodyLen >> 24) & 0xFF;
+        apicFrame[5] = (apicBodyLen >> 16) & 0xFF;
+        apicFrame[6] = (apicBodyLen >> 8) & 0xFF;
+        apicFrame[7] = apicBodyLen & 0xFF;
+        var off = 10;
+        apicFrame[off++] = 0x00; // ISO-8859-1
+        apicFrame.setRange(off, off + mimeBytes.length, mimeBytes);
+        off += mimeBytes.length;
+        apicFrame[off++] = 0x00; // MIME null terminator
+        apicFrame[off++] = 0x03; // Front Cover
+        apicFrame[off++] = 0x00; // Empty description null terminator
+        apicFrame.setRange(off, off + pngBytes.length, pngBytes);
+
+        final tit2 = buildTextFrame('TIT2', 'Opening Bell Brief');
+        final tpe1 = buildTextFrame('TPE1', 'AlphaJournal Desk');
+        final tagPayloadLen = tit2.length + tpe1.length + apicFrame.length;
+        final mp3 = Uint8List(10 + tagPayloadLen + 256);
+        mp3.setRange(0, 3, ascii.encode('ID3'));
+        mp3[3] = 0x03; // ID3v2.3
+        mp3[4] = 0x00;
+        mp3[5] = 0x00;
+        mp3[6] = (tagPayloadLen >> 21) & 0x7F;
+        mp3[7] = (tagPayloadLen >> 14) & 0x7F;
+        mp3[8] = (tagPayloadLen >> 7) & 0x7F;
+        mp3[9] = tagPayloadLen & 0x7F;
+        var cursor = 10;
+        mp3.setRange(cursor, cursor + tit2.length, tit2);
+        cursor += tit2.length;
+        mp3.setRange(cursor, cursor + tpe1.length, tpe1);
+        cursor += tpe1.length;
+        mp3.setRange(cursor, cursor + apicFrame.length, apicFrame);
+        cursor += apicFrame.length;
+        // Valid MPEG audio sync bytes immediately after ID3v2
+        mp3[cursor] = 0xFF;
+        mp3[cursor + 1] = 0xFB;
+
+        final compressed = await AttachmentCompressionService.compressAudio(
+          bytes: mp3,
+          filename: 'morning_brief.mp3',
+        );
+
+        expect(compressed.isAudio, isTrue);
+        expect(compressed.detectedTitle, 'Opening Bell Brief');
+        expect(compressed.detectedArtist, 'AlphaJournal Desk');
+        expect(compressed.coverArtBytes, isNotNull);
+        expect(compressed.coverArtBytes!, isNotEmpty);
+        expect(compressed.coverArtMimeType, 'image/webp');
+        // Audio stream itself has ID3v2 bloat cleanly stripped
+        expect(compressed.bytes.length, 256);
+        expect(compressed.bytes[0], 0xFF);
+        expect(compressed.bytes[1], 0xFB);
+      },
+    );
+
+    testWidgets(
+      'CommunityVinylAlbumArt renders opaque album-art sleeve with 20% tucked vinyl when paused, sliding out and spinning when playing',
+      (WidgetTester tester) async {
+        final coverImg = img.Image(width: 24, height: 24);
+        img.fill(coverImg, color: img.ColorRgb8(230, 80, 50));
+        final pngBytes = Uint8List.fromList(img.encodePng(coverImg));
+
+        Widget buildSubject(bool playing) => _wrap(
+          Center(
+            child: CommunityVinylAlbumArt(
+              isPlaying: playing,
+              size: 64,
+              coverBytes: pngBytes,
+              semanticLabel: 'Track artwork',
+            ),
+          ),
+          width: 300,
+          height: 200,
+        );
+
+        await tester.pumpWidget(buildSubject(false));
+        await tester.pump();
+
+        final sleeveFinder = find.byKey(
+          const ValueKey<String>('audio-album-sleeve'),
+        );
+        final discFinder = find.byKey(
+          const ValueKey<String>('audio-vinyl-disc'),
+        );
+        expect(sleeveFinder, findsOneWidget);
+        expect(discFinder, findsOneWidget);
+
+        // Sleeve has a strictly opaque base color (alpha == 1.0) preventing bleed-through
+        final sleeveBox = tester.widget<DecoratedBox>(sleeveFinder);
+        final sleeveDeco = sleeveBox.decoration as BoxDecoration;
+        expect(sleeveDeco.color?.a, 1.0);
+
+        // Album art is displayed both on the sleeve and on the vinyl center label
+        expect(find.byType(Image), findsNWidgets(2));
+
+        // At rest (not playing), vinyl peeks out right edge by exactly ~20% of disc width
+        final Rect pausedSleeve = tester.getRect(sleeveFinder);
+        final Rect pausedDisc = tester.getRect(discFinder);
+        final double pausedPeekFraction =
+            (pausedDisc.right - pausedSleeve.right) / pausedDisc.width;
+        expect(pausedPeekFraction, closeTo(0.20, 0.02));
+        // Left edge of disc remains completely hidden behind the opaque sleeve
+        expect(pausedDisc.left, greaterThan(pausedSleeve.left));
+
+        final rotFinder = find.descendant(
+          of: discFinder,
+          matching: find.byType(RotationTransition),
+        );
+
+        // Rotation stays stationary while paused
+        final RotationTransition rotPaused = tester.widget<RotationTransition>(
+          rotFinder,
+        );
+        expect(rotPaused.turns.value, 0.0);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(rotPaused.turns.value, 0.0);
+
+        // Transition to playing -> vinyl smoothly slides out and rotates continuously
+        await tester.pumpWidget(buildSubject(true));
+        await tester.pump(const Duration(milliseconds: 500));
+
+        final Rect playingSleeve = tester.getRect(sleeveFinder);
+        final Rect playingDisc = tester.getRect(discFinder);
+        final double playingPeekFraction =
+            (playingDisc.right - playingSleeve.right) / playingDisc.width;
+        expect(playingPeekFraction, greaterThan(0.50));
+
+        final double angle1 = tester
+            .widget<RotationTransition>(rotFinder)
+            .turns
+            .value;
+        await tester.pump(const Duration(milliseconds: 500));
+        final double angle2 = tester
+            .widget<RotationTransition>(rotFinder)
+            .turns
+            .value;
+        expect(angle2, isNot(equals(angle1)));
+
+        // Transition back to paused -> vinyl stops rotating at current angle & glides back to 20%
+        await tester.pumpWidget(buildSubject(false));
+        final double pausedAngle = tester
+            .widget<RotationTransition>(rotFinder)
+            .turns
+            .value;
+        await tester.pump(const Duration(milliseconds: 500));
+
+        expect(
+          tester
+              .widget<RotationTransition>(rotFinder)
+              .turns
+              .value,
+          closeTo(pausedAngle, 0.001),
+        );
+        final Rect returnedSleeve = tester.getRect(sleeveFinder);
+        final Rect returnedDisc = tester.getRect(discFinder);
+        final double returnedPeek =
+            (returnedDisc.right - returnedSleeve.right) / returnedDisc.width;
+        expect(returnedPeek, closeTo(0.20, 0.02));
+        expect(tester.takeException(), isNull);
       },
     );
   });

@@ -132,11 +132,14 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
   // ---- Community Topic / Sub-community tag ---------------------------------
   String? _selectedTopic;
 
-  // ---- Attached Audio Clip (MP3, M4A, WAV, AAC, OGG, WebM) -----------------
+  // ---- Attached Audio Clip (MP3, M4A, WAV, AAC, OGG, WebM, FLAC) -----------
   CommunityAudioAttachment? _audioAttachment;
   Uint8List? _pendingAudioBytes;
   String? _pendingAudioFilename;
   String? _uploadedAudioUrl;
+  Uint8List? _pendingAudioCoverBytes;
+  String? _pendingAudioCoverFilename;
+  String? _uploadedAudioCoverUrl;
 
   CommunityPost? get _effectiveQuotedPost =>
       _linkedQuotedPost ?? widget.quotedPost;
@@ -1202,6 +1205,29 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         _uploadedAudioUrl = uploadedUrl;
         finalAudio = finalAudio.copyWith(url: uploadedUrl);
       }
+      if (finalAudio != null &&
+          _pendingAudioCoverBytes != null &&
+          _pendingAudioCoverBytes!.isNotEmpty) {
+        try {
+          final uploadedCoverUrl =
+              _uploadedAudioCoverUrl ??
+              await widget.repository.uploadAttachment(
+                postId: _uploadBatchId,
+                bytes: _pendingAudioCoverBytes!,
+                filename: _pendingAudioCoverFilename ?? 'audio_cover.webp',
+              );
+          if (uploadedCoverUrl.trim().isNotEmpty) {
+            _uploadedAudioCoverUrl = uploadedCoverUrl;
+            finalAudio = finalAudio.copyWith(coverUrl: uploadedCoverUrl);
+          }
+        } catch (coverError) {
+          if (kDebugMode) {
+            debugPrint(
+              '[CommunityComposerCard] audio cover upload skipped: $coverError',
+            );
+          }
+        }
+      }
 
       try {
         if (widget.postToEdit != null) {
@@ -1311,6 +1337,9 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         _pendingAudioBytes = null;
         _pendingAudioFilename = null;
         _uploadedAudioUrl = null;
+        _pendingAudioCoverBytes = null;
+        _pendingAudioCoverFilename = null;
+        _uploadedAudioCoverUrl = null;
         _sentiment = null;
         _timeframe = null;
         _conviction = null;
@@ -1991,13 +2020,14 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         // Active Badges Row: Sentiment, Conviction, Tickers, Tags
         _buildActiveBadgesRow(theme, spacingXs),
 
-        // Attached audio clip preview (Threads-style cover / lyrics card)
+        // Attached audio clip preview (album-art sleeve + spinning vinyl disc)
         if (_audioAttachment != null) ...<Widget>[
           SizedBox(height: spacingSm),
           CommunityAudioAttachmentCard(
             audio: _audioAttachment!,
             compact: false,
             localBytes: _pendingAudioBytes,
+            localCoverBytes: _pendingAudioCoverBytes,
             onEdit: _submitting ? null : _openAudioPicker,
             onRemove: _submitting ? null : _removeAudioAttachment,
           ),
@@ -3539,6 +3569,9 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
                       _pendingAudioBytes = null;
                       _pendingAudioFilename = null;
                       _uploadedAudioUrl = null;
+                      _pendingAudioCoverBytes = null;
+                      _pendingAudioCoverFilename = null;
+                      _uploadedAudioCoverUrl = null;
                       _selectedTopic = null;
                       _sentiment = null;
                       _timeframe = null;
@@ -3612,6 +3645,8 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
       initialAudio: _audioAttachment,
       initialBytes: _pendingAudioBytes,
       initialFilename: _pendingAudioFilename,
+      initialCoverBytes: _pendingAudioCoverBytes,
+      initialCoverFilename: _pendingAudioCoverFilename,
       defaultArtist: widget.author.displayName,
     );
     if (result == null || !mounted) return;
@@ -3619,23 +3654,36 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
       _audioAttachment = result.attachment;
       _pendingAudioBytes = result.bytes;
       _pendingAudioFilename = result.filename;
+      _pendingAudioCoverBytes = result.coverBytes;
+      _pendingAudioCoverFilename = result.coverFilename;
       if (result.bytes != null) {
         _uploadedAudioUrl = null;
+      }
+      if (result.coverBytes != null) {
+        _uploadedAudioCoverUrl = null;
       }
     });
   }
 
   void _removeAudioAttachment() {
     if (_submitting) return;
-    final uploaded = _uploadedAudioUrl;
-    if (uploaded != null && uploaded.isNotEmpty) {
-      unawaited(widget.repository.discardUnusedAttachments(<String>[uploaded]));
+    final toDiscard = <String>[
+      if (_uploadedAudioUrl != null && _uploadedAudioUrl!.isNotEmpty)
+        _uploadedAudioUrl!,
+      if (_uploadedAudioCoverUrl != null && _uploadedAudioCoverUrl!.isNotEmpty)
+        _uploadedAudioCoverUrl!,
+    ];
+    if (toDiscard.isNotEmpty) {
+      unawaited(widget.repository.discardUnusedAttachments(toDiscard));
     }
     setState(() {
       _audioAttachment = null;
       _pendingAudioBytes = null;
       _pendingAudioFilename = null;
       _uploadedAudioUrl = null;
+      _pendingAudioCoverBytes = null;
+      _pendingAudioCoverFilename = null;
+      _uploadedAudioCoverUrl = null;
     });
   }
 

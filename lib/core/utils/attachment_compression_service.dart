@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -19,6 +21,10 @@ class CompressedAttachment {
     required this.isImage,
     this.isAudio = false,
     this.durationSeconds,
+    this.coverArtBytes,
+    this.coverArtMimeType,
+    this.detectedTitle,
+    this.detectedArtist,
     required this.originalByteSize,
     required this.compressedByteSize,
   });
@@ -41,6 +47,19 @@ class CompressedAttachment {
 
   /// Optional detected audio clip duration in whole seconds.
   final int? durationSeconds;
+
+  /// Optional compressed album cover artwork extracted from embedded audio tags
+  /// (ID3v2 APIC/PIC, MP4/M4A covr, FLAC PICTURE).
+  final Uint8List? coverArtBytes;
+
+  /// MIME type of [coverArtBytes] (typically `image/webp`).
+  final String? coverArtMimeType;
+
+  /// Optional track title read from embedded audio tags (TIT2 / ©nam / TITLE).
+  final String? detectedTitle;
+
+  /// Optional artist/speaker read from embedded audio tags (TPE1 / ©ART / ARTIST).
+  final String? detectedArtist;
 
   /// Original byte size prior to compression.
   final int originalByteSize;
@@ -410,7 +429,34 @@ class AttachmentCompressionService {
     String bestMime = pureResult.mimeType;
     int? durationSeconds = pureResult.durationSeconds;
 
-    // 2. On Web, optionally leverage Web Audio API for additional savings or
+    // 2. Compress extracted album artwork (if embedded in MP3/M4A/FLAC) into a
+    //    crisp, lightweight WebP thumbnail (<= 60 KB, 512px) for fast preview
+    //    and storage upload.
+    Uint8List? compressedCoverBytes;
+    String? compressedCoverMime;
+    final rawCover = pureResult.coverArtBytes;
+    if (rawCover != null && rawCover.isNotEmpty) {
+      try {
+        final coverExt = _extensionForImageMime(pureResult.coverArtMimeType);
+        final optimizedCover = await compressAttachment(
+          bytes: rawCover,
+          filename: 'album_cover.$coverExt',
+          mimeType: pureResult.coverArtMimeType,
+          maxSizeBytes: 60 * 1024,
+          maxDimension: avatarMaxDimension,
+        );
+        compressedCoverBytes = optimizedCover.bytes;
+        compressedCoverMime = optimizedCover.mimeType;
+      } catch (_) {
+        if (rawCover.length <= 256 * 1024) {
+          compressedCoverBytes = rawCover;
+          compressedCoverMime =
+              pureResult.coverArtMimeType ?? _detectImageMime(rawCover);
+        }
+      }
+    }
+
+    // 3. On Web, optionally leverage Web Audio API for additional savings or
     //    accurate duration extraction when pure-Dart didn't already shrink WAV.
     if (kIsWeb) {
       final browserResult = await browser_audio_codec.compressAudioInBrowser(
@@ -435,6 +481,10 @@ class AttachmentCompressionService {
       isImage: false,
       isAudio: true,
       durationSeconds: durationSeconds,
+      coverArtBytes: compressedCoverBytes,
+      coverArtMimeType: compressedCoverMime,
+      detectedTitle: pureResult.detectedTitle,
+      detectedArtist: pureResult.detectedArtist,
       originalByteSize: originalLength,
       compressedByteSize: bestBytes.length,
     );
@@ -446,6 +496,10 @@ class AttachmentCompressionService {
     String filename,
     String mimeType,
     int? durationSeconds,
+    Uint8List? coverArtBytes,
+    String? coverArtMimeType,
+    String? detectedTitle,
+    String? detectedArtist,
   }) optimizeAudioSync(
     Uint8List rawBytes, {
     required String filename,
@@ -465,6 +519,10 @@ class AttachmentCompressionService {
       filename: res.filename,
       mimeType: res.mimeType,
       durationSeconds: res.durationSeconds,
+      coverArtBytes: res.coverArtBytes,
+      coverArtMimeType: res.coverArtMimeType,
+      detectedTitle: res.detectedTitle,
+      detectedArtist: res.detectedArtist,
     );
   }
 
@@ -473,6 +531,9 @@ class AttachmentCompressionService {
   ) {
     final bytes = params.rawBytes;
     final lower = params.filename.toLowerCase().trim();
+
+    // Extract embedded album art & title/artist metadata BEFORE stripping tags.
+    final meta = _extractAudioMetadata(bytes);
 
     // Detect RIFF/WAVE header regardless of extension
     final bool isWav =
@@ -495,6 +556,10 @@ class AttachmentCompressionService {
           filename: '$base.wav',
           mimeType: 'audio/wav',
           durationSeconds: wavOut.durationSeconds,
+          coverArtBytes: meta.coverBytes,
+          coverArtMimeType: meta.coverMime,
+          detectedTitle: meta.title,
+          detectedArtist: meta.artist,
         );
       }
     }
@@ -515,6 +580,10 @@ class AttachmentCompressionService {
           filename: params.filename,
           mimeType: 'audio/mpeg',
           durationSeconds: null,
+          coverArtBytes: meta.coverBytes,
+          coverArtMimeType: meta.coverMime,
+          detectedTitle: meta.title,
+          detectedArtist: meta.artist,
         );
       }
     }
@@ -524,6 +593,541 @@ class AttachmentCompressionService {
       filename: params.filename,
       mimeType: params.mimeType,
       durationSeconds: null,
+      coverArtBytes: meta.coverBytes,
+      coverArtMimeType: meta.coverMime,
+      detectedTitle: meta.title,
+      detectedArtist: meta.artist,
+    );
+  }
+
+  /// Extracts embedded album artwork and track metadata from MP3 (ID3v2.2/2.3/2.4),
+  /// MP4/M4A (`covr` / `©nam` / `©ART`), and FLAC (`PICTURE` / `VORBIS_COMMENT`).
+  static ({
+    Uint8List? coverBytes,
+    String? coverMime,
+    String? title,
+    String? artist,
+  }) _extractAudioMetadata(Uint8List bytes) {
+    try {
+      if (bytes.length >= 10 &&
+          bytes[0] == 0x49 &&
+          bytes[1] == 0x44 &&
+          bytes[2] == 0x33) {
+        return _extractId3v2Metadata(bytes);
+      }
+      if (bytes.length >= 12 &&
+          bytes[4] == 0x66 &&
+          bytes[5] == 0x74 &&
+          bytes[6] == 0x79 &&
+          bytes[7] == 0x70) {
+        return _extractMp4Metadata(bytes);
+      }
+      if (bytes.length >= 8 &&
+          bytes[0] == 0x66 &&
+          bytes[1] == 0x4C &&
+          bytes[2] == 0x61 &&
+          bytes[3] == 0x43) {
+        return _extractFlacMetadata(bytes);
+      }
+    } catch (_) {}
+    return (coverBytes: null, coverMime: null, title: null, artist: null);
+  }
+
+  static int _synchsafe32(Uint8List b, int off) =>
+      ((b[off] & 0x7F) << 21) |
+      ((b[off + 1] & 0x7F) << 14) |
+      ((b[off + 2] & 0x7F) << 7) |
+      (b[off + 3] & 0x7F);
+
+  static int _uint32BE(Uint8List b, int off) =>
+      (b[off] << 24) |
+      (b[off + 1] << 16) |
+      (b[off + 2] << 8) |
+      b[off + 3];
+
+  static int _uint32LE(Uint8List b, int off) =>
+      b[off] |
+      (b[off + 1] << 8) |
+      (b[off + 2] << 16) |
+      (b[off + 3] << 24);
+
+  static Uint8List _undoUnsync(Uint8List src) {
+    final out = BytesBuilder(copy: false);
+    for (int i = 0; i < src.length; i++) {
+      out.addByte(src[i]);
+      if (src[i] == 0xFF && i + 1 < src.length && src[i + 1] == 0x00) {
+        i++;
+      }
+    }
+    return out.takeBytes();
+  }
+
+  static String? _detectImageMime(Uint8List data) {
+    if (data.length >= 3 &&
+        data[0] == 0xFF &&
+        data[1] == 0xD8 &&
+        data[2] == 0xFF) {
+      return 'image/jpeg';
+    }
+    if (data.length >= 8 &&
+        data[0] == 0x89 &&
+        data[1] == 0x50 &&
+        data[2] == 0x4E &&
+        data[3] == 0x47) {
+      return 'image/png';
+    }
+    if (data.length >= 12 &&
+        data[0] == 0x52 &&
+        data[1] == 0x49 &&
+        data[2] == 0x46 &&
+        data[3] == 0x46 &&
+        data[8] == 0x57 &&
+        data[9] == 0x45 &&
+        data[10] == 0x42 &&
+        data[11] == 0x50) {
+      return 'image/webp';
+    }
+    if (data.length >= 6 &&
+        data[0] == 0x47 &&
+        data[1] == 0x49 &&
+        data[2] == 0x46 &&
+        data[3] == 0x38) {
+      return 'image/gif';
+    }
+    return null;
+  }
+
+  static String _extensionForImageMime(String? mime) {
+    final lower = (mime ?? '').toLowerCase();
+    if (lower.contains('png')) return 'png';
+    if (lower.contains('webp')) return 'webp';
+    if (lower.contains('gif')) return 'gif';
+    return 'jpg';
+  }
+
+  static int _findImageMagicOffset(Uint8List data, int start) {
+    final limit = math.min(data.length, start + 512);
+    for (int i = start; i + 4 <= limit; i++) {
+      if (data[i] == 0xFF && data[i + 1] == 0xD8 && data[i + 2] == 0xFF) {
+        return i;
+      }
+      if (data[i] == 0x89 &&
+          data[i + 1] == 0x50 &&
+          data[i + 2] == 0x4E &&
+          data[i + 3] == 0x47) {
+        return i;
+      }
+      if (i + 12 <= data.length &&
+          data[i] == 0x52 &&
+          data[i + 1] == 0x49 &&
+          data[i + 2] == 0x46 &&
+          data[i + 3] == 0x46 &&
+          data[i + 8] == 0x57 &&
+          data[i + 9] == 0x45 &&
+          data[i + 10] == 0x42 &&
+          data[i + 11] == 0x50) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  static String? _decodeId3Text(Uint8List frame) {
+    if (frame.length < 2) return null;
+    final int enc = frame[0];
+    final payload = Uint8List.sublistView(frame, 1);
+    String decoded;
+    if (enc == 3) {
+      decoded = utf8.decode(payload, allowMalformed: true);
+    } else if (enc == 0) {
+      decoded = latin1.decode(payload, allowInvalid: true);
+    } else if (enc == 1 || enc == 2) {
+      int start = 0;
+      bool littleEndian = false;
+      if (payload.length >= 2) {
+        if (payload[0] == 0xFF && payload[1] == 0xFE) {
+          littleEndian = true;
+          start = 2;
+        } else if (payload[0] == 0xFE && payload[1] == 0xFF) {
+          littleEndian = false;
+          start = 2;
+        }
+      }
+      final units = <int>[];
+      for (int i = start; i + 1 < payload.length; i += 2) {
+        final unit = littleEndian
+            ? (payload[i] | (payload[i + 1] << 8))
+            : ((payload[i] << 8) | payload[i + 1]);
+        if (unit == 0) break;
+        units.add(unit);
+      }
+      decoded = String.fromCharCodes(units);
+    } else {
+      return null;
+    }
+    final cleaned = decoded.replaceAll('\u0000', '').trim();
+    return cleaned.isEmpty ? null : cleaned;
+  }
+
+  static ({
+    Uint8List? coverBytes,
+    String? coverMime,
+    String? title,
+    String? artist,
+  }) _extractId3v2Metadata(Uint8List bytes) {
+    final int major = bytes[3];
+    if (major < 2 || major > 4) {
+      return (coverBytes: null, coverMime: null, title: null, artist: null);
+    }
+    final int flags = bytes[5];
+    final int tagSize = _synchsafe32(bytes, 6);
+    final int tagEnd = math.min(bytes.length, 10 + tagSize);
+    if (tagEnd <= 10) {
+      return (coverBytes: null, coverMime: null, title: null, artist: null);
+    }
+
+    Uint8List tag = Uint8List.sublistView(bytes, 10, tagEnd);
+    final bool globalUnsync = (flags & 0x80) != 0;
+    if (globalUnsync && major < 4) {
+      tag = _undoUnsync(tag);
+    }
+
+    int pos = 0;
+    if ((flags & 0x40) != 0 && tag.length >= 4) {
+      final int extSize = major == 4
+          ? _synchsafe32(tag, 0)
+          : (_uint32BE(tag, 0) + 4);
+      if (extSize > 0 && extSize < tag.length) {
+        pos = extSize;
+      }
+    }
+
+    Uint8List? coverBytes;
+    String? coverMime;
+    int bestPicPriority = 999;
+    String? title;
+    String? artist;
+
+    while (pos < tag.length) {
+      if (tag[pos] == 0) break;
+
+      late final String frameId;
+      late final int frameSize;
+      int frameFlags = 0;
+      late final int bodyStart;
+
+      if (major == 2) {
+        if (pos + 6 > tag.length) break;
+        frameId = String.fromCharCodes(tag.sublist(pos, pos + 3));
+        frameSize = (tag[pos + 3] << 16) | (tag[pos + 4] << 8) | tag[pos + 5];
+        bodyStart = pos + 6;
+      } else {
+        if (pos + 10 > tag.length) break;
+        frameId = String.fromCharCodes(tag.sublist(pos, pos + 4));
+        if (major == 4) {
+          final bool highBit =
+              (tag[pos + 4] | tag[pos + 5] | tag[pos + 6] | tag[pos + 7]) >=
+              0x80;
+          final int ss = _synchsafe32(tag, pos + 4);
+          final int be = _uint32BE(tag, pos + 4);
+          if (highBit) {
+            frameSize = be;
+          } else if (pos + 10 + ss <= tag.length) {
+            frameSize = ss;
+          } else {
+            frameSize = be;
+          }
+        } else {
+          frameSize = _uint32BE(tag, pos + 4);
+        }
+        frameFlags = (tag[pos + 8] << 8) | tag[pos + 9];
+        bodyStart = pos + 10;
+      }
+
+      if (frameSize <= 0 || bodyStart + frameSize > tag.length) break;
+      Uint8List body = Uint8List.sublistView(tag, bodyStart, bodyStart + frameSize);
+      pos = bodyStart + frameSize;
+
+      if (major == 4) {
+        final bool hasDli = (frameFlags & 0x0001) != 0;
+        final bool frameUnsync = globalUnsync || (frameFlags & 0x0002) != 0;
+        if (hasDli && body.length > 4) {
+          body = Uint8List.sublistView(body, 4);
+        }
+        if (frameUnsync) {
+          body = _undoUnsync(body);
+        }
+      }
+
+      if ((frameId == 'TIT2' || frameId == 'TT2') && title == null) {
+        title = _decodeId3Text(body);
+      } else if ((frameId == 'TPE1' || frameId == 'TP1') && artist == null) {
+        artist = _decodeId3Text(body);
+      } else if (frameId == 'APIC' || frameId == 'PIC') {
+        if (body.length < 16) continue;
+        final int enc = body[0];
+        String? declaredMime;
+        int picType = 0;
+        int descStart;
+
+        if (frameId == 'PIC') {
+          if (body.length < 8) continue;
+          final fmt = String.fromCharCodes(body.sublist(1, 4)).toUpperCase();
+          declaredMime = fmt == 'PNG' ? 'image/png' : 'image/jpeg';
+          picType = body[4];
+          descStart = 5;
+        } else {
+          int mimeEnd = 1;
+          while (mimeEnd < body.length && body[mimeEnd] != 0) {
+            mimeEnd++;
+          }
+          if (mimeEnd + 2 >= body.length) continue;
+          declaredMime = latin1
+              .decode(body.sublist(1, mimeEnd), allowInvalid: true)
+              .trim();
+          picType = body[mimeEnd + 1];
+          descStart = mimeEnd + 2;
+        }
+
+        int imgStart = descStart;
+        if (enc == 1 || enc == 2) {
+          while (imgStart + 1 < body.length &&
+              !(body[imgStart] == 0 && body[imgStart + 1] == 0)) {
+            imgStart += 2;
+          }
+          imgStart += 2;
+        } else {
+          while (imgStart < body.length && body[imgStart] != 0) {
+            imgStart++;
+          }
+          imgStart += 1;
+        }
+
+        Uint8List? candidate;
+        String? detectedMime;
+        if (imgStart < body.length) {
+          final slice = Uint8List.sublistView(body, imgStart);
+          detectedMime = _detectImageMime(slice);
+          if (detectedMime != null) {
+            candidate = slice;
+          }
+        }
+        if (candidate == null) {
+          final magicAt = _findImageMagicOffset(body, descStart);
+          if (magicAt >= 0 && magicAt < body.length) {
+            final slice = Uint8List.sublistView(body, magicAt);
+            detectedMime = _detectImageMime(slice);
+            if (detectedMime != null) {
+              candidate = slice;
+            }
+          }
+        }
+        if (candidate != null && candidate.length >= 64) {
+          final int priority = picType == 3 ? 0 : (picType == 0 ? 1 : 2);
+          if (priority < bestPicPriority) {
+            bestPicPriority = priority;
+            coverBytes = Uint8List.fromList(candidate);
+            coverMime =
+                detectedMime ??
+                (declaredMime.contains('/') ? declaredMime : 'image/jpeg');
+          }
+        }
+      }
+    }
+
+    return (
+      coverBytes: coverBytes,
+      coverMime: coverMime,
+      title: title,
+      artist: artist,
+    );
+  }
+
+  static ({
+    Uint8List? coverBytes,
+    String? coverMime,
+    String? title,
+    String? artist,
+  }) _extractMp4Metadata(Uint8List bytes) {
+    Uint8List? coverBytes;
+    String? coverMime;
+    String? title;
+    String? artist;
+
+    void walk(int start, int end, {String? parentAtom}) {
+      int pos = start;
+      while (pos + 8 <= end) {
+        int boxSize = _uint32BE(bytes, pos);
+        int headerLen = 8;
+        if (boxSize == 1) {
+          if (pos + 16 > end) break;
+          final hi = _uint32BE(bytes, pos + 8);
+          final lo = _uint32BE(bytes, pos + 12);
+          if (hi != 0) break;
+          boxSize = lo;
+          headerLen = 16;
+        } else if (boxSize == 0) {
+          boxSize = end - pos;
+        }
+        if (boxSize < headerLen || pos + boxSize > end) break;
+
+        final int b0 = bytes[pos + 4];
+        final int b1 = bytes[pos + 5];
+        final int b2 = bytes[pos + 6];
+        final int b3 = bytes[pos + 7];
+        final String atom = String.fromCharCodes(<int>[b0, b1, b2, b3]);
+        final int payloadStart = pos + headerLen;
+        final int boxEnd = pos + boxSize;
+
+        if (atom == 'moov' || atom == 'udta' || atom == 'ilst') {
+          walk(payloadStart, boxEnd, parentAtom: atom);
+        } else if (atom == 'meta') {
+          if (payloadStart + 4 <= boxEnd) {
+            walk(payloadStart + 4, boxEnd, parentAtom: 'meta');
+          }
+        } else if (atom == 'covr' ||
+            (b0 == 0xA9 && b1 == 0x6E && b2 == 0x61 && b3 == 0x6D) ||
+            (b0 == 0xA9 && b1 == 0x41 && b2 == 0x52 && b3 == 0x54)) {
+          final tagKey = atom == 'covr'
+              ? 'covr'
+              : (b1 == 0x6E ? 'title' : 'artist');
+          walk(payloadStart, boxEnd, parentAtom: tagKey);
+        } else if (atom == 'data' && parentAtom != null) {
+          if (payloadStart + 8 < boxEnd) {
+            final int dataType = _uint32BE(bytes, payloadStart);
+            final dataPayload = Uint8List.sublistView(
+              bytes,
+              payloadStart + 8,
+              boxEnd,
+            );
+            if (parentAtom == 'covr' && coverBytes == null) {
+              final detected = _detectImageMime(dataPayload);
+              if (detected != null || dataType == 13 || dataType == 14) {
+                coverBytes = Uint8List.fromList(dataPayload);
+                coverMime =
+                    detected ?? (dataType == 14 ? 'image/png' : 'image/jpeg');
+              }
+            } else if (parentAtom == 'title' && title == null) {
+              final s = utf8
+                  .decode(dataPayload, allowMalformed: true)
+                  .replaceAll('\u0000', '')
+                  .trim();
+              if (s.isNotEmpty) title = s;
+            } else if (parentAtom == 'artist' && artist == null) {
+              final s = utf8
+                  .decode(dataPayload, allowMalformed: true)
+                  .replaceAll('\u0000', '')
+                  .trim();
+              if (s.isNotEmpty) artist = s;
+            }
+          }
+        }
+
+        pos = boxEnd;
+      }
+    }
+
+    walk(0, bytes.length);
+    return (
+      coverBytes: coverBytes,
+      coverMime: coverMime,
+      title: title,
+      artist: artist,
+    );
+  }
+
+  static ({
+    Uint8List? coverBytes,
+    String? coverMime,
+    String? title,
+    String? artist,
+  }) _extractFlacMetadata(Uint8List bytes) {
+    Uint8List? coverBytes;
+    String? coverMime;
+    int bestPriority = 999;
+    String? title;
+    String? artist;
+
+    int pos = 4;
+    while (pos + 4 <= bytes.length) {
+      final int header = bytes[pos];
+      final bool isLast = (header & 0x80) != 0;
+      final int blockType = header & 0x7F;
+      final int len =
+          (bytes[pos + 1] << 16) | (bytes[pos + 2] << 8) | bytes[pos + 3];
+      pos += 4;
+      if (pos + len > bytes.length) break;
+
+      if (blockType == 6 && len >= 32) {
+        int c = pos;
+        final int picType = _uint32BE(bytes, c);
+        c += 4;
+        final int mimeLen = _uint32BE(bytes, c);
+        c += 4;
+        if (c + mimeLen + 4 <= pos + len) {
+          final declaredMime = latin1
+              .decode(bytes.sublist(c, c + mimeLen), allowInvalid: true)
+              .trim();
+          c += mimeLen;
+          final int descLen = _uint32BE(bytes, c);
+          c += 4 + descLen + 16;
+          if (c + 4 <= pos + len) {
+            final int imgLen = _uint32BE(bytes, c);
+            c += 4;
+            if (imgLen > 0 && c + imgLen <= pos + len) {
+              final slice = Uint8List.sublistView(bytes, c, c + imgLen);
+              final detected = _detectImageMime(slice);
+              if (detected != null) {
+                final priority = picType == 3 ? 0 : 1;
+                if (priority < bestPriority) {
+                  bestPriority = priority;
+                  coverBytes = Uint8List.fromList(slice);
+                  coverMime =
+                      detected.isNotEmpty ? detected : declaredMime;
+                }
+              }
+            }
+          }
+        }
+      } else if (blockType == 4 && len >= 8) {
+        int c = pos;
+        final int vendorLen = _uint32LE(bytes, c);
+        c += 4 + vendorLen;
+        if (c + 4 <= pos + len) {
+          final int count = _uint32LE(bytes, c);
+          c += 4;
+          for (int i = 0; i < count && c + 4 <= pos + len; i++) {
+            final int entryLen = _uint32LE(bytes, c);
+            c += 4;
+            if (c + entryLen > pos + len) break;
+            final entry = utf8.decode(
+              bytes.sublist(c, c + entryLen),
+              allowMalformed: true,
+            );
+            c += entryLen;
+            final eq = entry.indexOf('=');
+            if (eq > 0) {
+              final key = entry.substring(0, eq).toUpperCase().trim();
+              final val = entry.substring(eq + 1).trim();
+              if (key == 'TITLE' && val.isNotEmpty && title == null) {
+                title = val;
+              } else if (key == 'ARTIST' && val.isNotEmpty && artist == null) {
+                artist = val;
+              }
+            }
+          }
+        }
+      }
+
+      pos += len;
+      if (isLast) break;
+    }
+
+    return (
+      coverBytes: coverBytes,
+      coverMime: coverMime,
+      title: title,
+      artist: artist,
     );
   }
 
@@ -778,12 +1382,20 @@ class _AudioOptimizationResult {
     required this.filename,
     required this.mimeType,
     this.durationSeconds,
+    this.coverArtBytes,
+    this.coverArtMimeType,
+    this.detectedTitle,
+    this.detectedArtist,
   });
 
   final Uint8List bytes;
   final String filename;
   final String mimeType;
   final int? durationSeconds;
+  final Uint8List? coverArtBytes;
+  final String? coverArtMimeType;
+  final String? detectedTitle;
+  final String? detectedArtist;
 }
 
 class _CompressionParams {

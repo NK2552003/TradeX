@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
@@ -38,23 +40,29 @@ class CommunityAudioPickResult {
     required this.attachment,
     this.bytes,
     this.filename,
+    this.coverBytes,
+    this.coverFilename,
   });
 
   final CommunityAudioAttachment attachment;
   final Uint8List? bytes;
   final String? filename;
+  final Uint8List? coverBytes;
+  final String? coverFilename;
 }
 
 /// Threads-grade audio attachment player supporting both:
-/// - [compact] inline feed pill (`▶ Title · Artist`, with expandable highlight card),
-/// - full composer/expanded preview card with cover badge, playback controls, and
-///   highlighted quote / lyrics lines.
+/// - [compact] inline feed player with opaque album-art sleeve + animated vinyl
+///   disc (20% tucked peek when idle, sliding out and spinning on play),
+/// - full composer/expanded preview card with album art, spinning vinyl record,
+///   playback controls, and highlighted quote / lyrics lines.
 class CommunityAudioAttachmentCard extends StatefulWidget {
   const CommunityAudioAttachmentCard({
     super.key,
     required this.audio,
     this.compact = true,
     this.localBytes,
+    this.localCoverBytes,
     this.onRemove,
     this.onEdit,
     this.initiallyExpandedNote = false,
@@ -63,6 +71,7 @@ class CommunityAudioAttachmentCard extends StatefulWidget {
   final CommunityAudioAttachment audio;
   final bool compact;
   final Uint8List? localBytes;
+  final Uint8List? localCoverBytes;
   final VoidCallback? onRemove;
   final VoidCallback? onEdit;
   final bool initiallyExpandedNote;
@@ -291,21 +300,93 @@ class _CommunityAudioAttachmentCardState
           label:
               '${_isPlaying ? 'Pause' : 'Play'} audio ${widget.audio.title}${artist.isNotEmpty ? ' by $artist' : ''}',
           child: InkWell(
-            borderRadius: context.radius(theme.radii.pill),
+            borderRadius: context.radius(theme.radii.md),
             hoverColor: Colors.transparent,
             splashColor: Colors.transparent,
             highlightColor: Colors.transparent,
             onTap: _togglePlay,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 44),
+              constraints: const BoxConstraints(minHeight: 52),
               child: Padding(
                 padding: EdgeInsets.symmetric(
-                  vertical: context.sp(theme.spacing.xxs),
+                  vertical: context.sp(theme.spacing.xs),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: <Widget>[
-                    // Circular dark play/pause button (matches Threads pill)
+                    // Opaque album-art sleeve + animated spinning vinyl disc
+                    CommunityVinylAlbumArt(
+                      isPlaying: _isPlaying,
+                      coverUrl: widget.audio.coverUrl,
+                      coverBytes: widget.localCoverBytes,
+                      size: context.sz(48),
+                      semanticLabel: '${widget.audio.title} album artwork',
+                    ),
+                    SizedBox(width: context.sp(theme.spacing.sm)),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Text.rich(
+                            TextSpan(
+                              children: <InlineSpan>[
+                                TextSpan(
+                                  text: widget.audio.title,
+                                  style: context.uiText.body.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: colors.foreground,
+                                    fontSize: context.fs(13.5),
+                                  ),
+                                ),
+                                if (artist.isNotEmpty) ...<InlineSpan>[
+                                  TextSpan(
+                                    text: ' · ',
+                                    style: context.uiText.body.copyWith(
+                                      color: colors.foregroundMuted,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  TextSpan(
+                                    text: artist,
+                                    style: context.uiText.body.copyWith(
+                                      color: colors.foregroundMuted,
+                                      fontSize: context.fs(13.5),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (durationLabel.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 2),
+                            Text(
+                              durationLabel,
+                              style: context.uiText.caption.copyWith(
+                                color: colors.foregroundSubtle,
+                                fontSize: context.fs(11.5),
+                              ),
+                            ),
+                          ],
+                          if (_isPlaying || _progress > 0) ...<Widget>[
+                            const SizedBox(height: 5),
+                            ClipRRect(
+                              borderRadius: context.radius(theme.radii.pill),
+                              child: LinearProgressIndicator(
+                                value: _progress > 0 ? _progress : null,
+                                minHeight: 2.5,
+                                backgroundColor: colors.surfaceMuted,
+                                color: colors.primary,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    SizedBox(width: context.sp(theme.spacing.xs)),
+                    // Circular play/pause control
                     AnimatedContainer(
                       duration: MediaQuery.disableAnimationsOf(context)
                           ? Duration.zero
@@ -347,69 +428,6 @@ class _CommunityAudioAttachmentCardState
                               ),
                       ),
                     ),
-                    SizedBox(width: context.sp(theme.spacing.sm)),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Text.rich(
-                            TextSpan(
-                              children: <InlineSpan>[
-                                TextSpan(
-                                  text: widget.audio.title,
-                                  style: context.uiText.body.copyWith(
-                                    fontWeight: FontWeight.w600,
-                                    color: colors.foreground,
-                                    fontSize: context.fs(13.5),
-                                  ),
-                                ),
-                                if (artist.isNotEmpty) ...<InlineSpan>[
-                                  TextSpan(
-                                    text: ' · ',
-                                    style: context.uiText.body.copyWith(
-                                      color: colors.foregroundMuted,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  TextSpan(
-                                    text: artist,
-                                    style: context.uiText.body.copyWith(
-                                      color: colors.foregroundMuted,
-                                      fontSize: context.fs(13.5),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          if (_isPlaying || _progress > 0) ...<Widget>[
-                            const SizedBox(height: 4),
-                            ClipRRect(
-                              borderRadius: context.radius(theme.radii.pill),
-                              child: LinearProgressIndicator(
-                                value: _progress > 0 ? _progress : null,
-                                minHeight: 2.5,
-                                backgroundColor: colors.surfaceMuted,
-                                color: colors.primary,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    if (durationLabel.isNotEmpty) ...<Widget>[
-                      SizedBox(width: context.sp(theme.spacing.xs)),
-                      Text(
-                        durationLabel,
-                        style: context.uiText.caption.copyWith(
-                          color: colors.foregroundSubtle,
-                          fontSize: context.fs(11.5),
-                        ),
-                      ),
-                    ],
                     if (hasNote) ...<Widget>[
                       SizedBox(width: context.sp(theme.spacing.xxs)),
                       UiIconButton(
@@ -450,7 +468,7 @@ class _CommunityAudioAttachmentCardState
 
     return Container(
       decoration: BoxDecoration(
-        color: colors.surfaceMuted.withValues(alpha: 0.45),
+        color: colors.surface,
         borderRadius: context.radius(theme.radii.lg),
         border: Border.all(
           color: colors.border.withValues(alpha: 0.85),
@@ -465,7 +483,20 @@ class _CommunityAudioAttachmentCardState
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: <Widget>[
-              _buildCoverBadge(context, theme, compact: showRichCard),
+              InkWell(
+                onTap: _togglePlay,
+                borderRadius: context.radius(theme.radii.md),
+                hoverColor: Colors.transparent,
+                splashColor: Colors.transparent,
+                highlightColor: Colors.transparent,
+                child: CommunityVinylAlbumArt(
+                  isPlaying: _isPlaying,
+                  coverUrl: widget.audio.coverUrl,
+                  coverBytes: widget.localCoverBytes,
+                  size: context.sz(showRichCard ? 52 : 64),
+                  semanticLabel: '${widget.audio.title} album artwork',
+                ),
+              ),
               SizedBox(width: context.sp(theme.spacing.sm)),
               Expanded(
                 child: Column(
@@ -550,7 +581,7 @@ class _CommunityAudioAttachmentCardState
               child: LinearProgressIndicator(
                 value: _progress > 0 ? _progress : null,
                 minHeight: 3,
-                backgroundColor: colors.surface,
+                backgroundColor: colors.surfaceMuted,
                 color: colors.primary,
               ),
             ),
@@ -559,83 +590,6 @@ class _CommunityAudioAttachmentCardState
             SizedBox(height: context.sp(theme.spacing.sm)),
             _buildHighlightLinesBlock(context, theme),
           ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCoverBadge(
-    BuildContext context,
-    UiTheme theme, {
-    required bool compact,
-  }) {
-    final colors = theme.colors;
-    final double dim = context.sz(compact ? 44 : 60);
-    final cover = widget.audio.coverUrl?.trim();
-
-    return SizedBox(
-      width: compact ? dim : dim + 10,
-      height: dim,
-      child: Stack(
-        alignment: Alignment.centerLeft,
-        children: <Widget>[
-          // Subtle vinyl disc peeking to the right in composer preview (Screenshot 9)
-          if (!compact)
-            Positioned(
-              right: 0,
-              child: Container(
-                width: dim * 0.84,
-                height: dim * 0.84,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: colors.surface,
-                  border: Border.all(
-                    color: colors.border.withValues(alpha: 0.7),
-                    width: theme.borders.hairline,
-                  ),
-                ),
-                child: Center(
-                  child: Container(
-                    width: 10,
-                    height: 10,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: colors.surfaceMuted,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ClipRRect(
-            borderRadius: context.radius(theme.radii.md),
-            child: Container(
-              width: dim,
-              height: dim,
-              decoration: BoxDecoration(
-                color: colors.primary.withValues(alpha: 0.14),
-                borderRadius: context.radius(theme.radii.md),
-                border: Border.all(
-                  color: colors.border.withValues(alpha: 0.7),
-                  width: theme.borders.hairline,
-                ),
-              ),
-              child: cover != null && cover.isNotEmpty
-                  ? UiRemoteImage(
-                      url: cover,
-                      width: dim,
-                      height: dim,
-                      fit: BoxFit.cover,
-                      semanticLabel: '${widget.audio.title} cover art',
-                    )
-                  : Center(
-                      child: Icon(
-                        Icons.graphic_eq_rounded,
-                        size: context.sz(compact ? 22 : 26),
-                        color: colors.primary,
-                      ),
-                    ),
-            ),
-          ),
         ],
       ),
     );
@@ -705,14 +659,545 @@ class _CommunityAudioAttachmentCardState
   }
 }
 
+/// Opaque album-art sleeve with a realistic vinyl record tucked 20% behind it
+/// when idle/paused and smoothly sliding out + rotating continuously while
+/// [isPlaying] is `true`.
+class CommunityVinylAlbumArt extends StatefulWidget {
+  const CommunityVinylAlbumArt({
+    super.key,
+    required this.isPlaying,
+    required this.size,
+    this.coverUrl,
+    this.coverBytes,
+    this.semanticLabel,
+  });
+
+  final bool isPlaying;
+  final double size;
+  final String? coverUrl;
+  final Uint8List? coverBytes;
+  final String? semanticLabel;
+
+  /// Exposed fraction of the vinyl disc peeking out to the right when paused.
+  static const double closedPeekFraction = 0.20;
+
+  /// Exposed fraction of the vinyl disc slid out to the right when playing.
+  static const double openPeekFraction = 0.56;
+
+  @override
+  State<CommunityVinylAlbumArt> createState() => _CommunityVinylAlbumArtState();
+}
+
+class _CommunityVinylAlbumArtState extends State<CommunityVinylAlbumArt>
+    with TickerProviderStateMixin {
+  late final AnimationController _slideController;
+  late final Animation<double> _slideAnimation;
+  late final AnimationController _spinController;
+  Uint8List? _decodedDataUriBytes;
+  String? _decodedDataUriSource;
+
+  @override
+  void initState() {
+    super.initState();
+    _slideController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+      reverseDuration: const Duration(milliseconds: 220),
+      value: widget.isPlaying ? 1.0 : 0.0,
+    );
+    _slideAnimation = CurvedAnimation(
+      parent: _slideController,
+      curve: const Cubic(0.18, 1.08, 0.32, 1.0),
+      reverseCurve: Curves.easeOutCubic,
+    );
+    _spinController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 4200),
+    );
+    _syncDecodedDataUri();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (widget.isPlaying) {
+      if (reduceMotion) {
+        _slideController.value = 1.0;
+        _spinController.stop(canceled: false);
+      } else if (!_spinController.isAnimating) {
+        _spinController.repeat();
+      }
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant CommunityVinylAlbumArt oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.coverUrl != widget.coverUrl) {
+      _syncDecodedDataUri();
+    }
+    if (oldWidget.isPlaying != widget.isPlaying) {
+      final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
+      if (widget.isPlaying) {
+        if (reduceMotion) {
+          _slideController.value = 1.0;
+        } else {
+          _slideController.forward();
+          _spinController.repeat();
+        }
+      } else {
+        // Hold current rotation angle when pausing instead of snapping to 0.
+        _spinController.stop(canceled: false);
+        if (reduceMotion) {
+          _slideController.value = 0.0;
+        } else {
+          _slideController.reverse();
+        }
+      }
+    }
+  }
+
+  void _syncDecodedDataUri() {
+    final String url = widget.coverUrl?.trim() ?? '';
+    if (url == _decodedDataUriSource) return;
+    _decodedDataUriSource = url;
+    _decodedDataUriBytes = null;
+    if (url.startsWith('data:')) {
+      final int comma = url.indexOf(',');
+      if (comma > 0 && comma + 1 < url.length) {
+        try {
+          _decodedDataUriBytes = base64Decode(url.substring(comma + 1));
+        } catch (_) {}
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _slideController.dispose();
+    _spinController.dispose();
+    super.dispose();
+  }
+
+  Uint8List? get _effectiveMemoryBytes =>
+      (widget.coverBytes != null && widget.coverBytes!.isNotEmpty)
+          ? widget.coverBytes
+          : _decodedDataUriBytes;
+
+  String? get _effectiveRemoteUrl {
+    if (_effectiveMemoryBytes != null) return null;
+    final String url = widget.coverUrl?.trim() ?? '';
+    if (url.isEmpty || url.startsWith('data:')) return null;
+    return url;
+  }
+
+  Widget _buildArtworkFill(
+    BuildContext context, {
+    required double dim,
+    required bool isDark,
+    required UiColors colors,
+    required bool isCenterLabel,
+  }) {
+    final Uint8List? memBytes = _effectiveMemoryBytes;
+    final String? remoteUrl = _effectiveRemoteUrl;
+
+    if (memBytes != null) {
+      return Image.memory(
+        memBytes,
+        width: dim,
+        height: dim,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.medium,
+        errorBuilder: (_, _, _) => _buildOpaqueFallbackArt(
+          isDark: isDark,
+          colors: colors,
+          dim: dim,
+          isCenterLabel: isCenterLabel,
+        ),
+      );
+    }
+
+    if (remoteUrl != null) {
+      return Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          _buildOpaqueFallbackArt(
+            isDark: isDark,
+            colors: colors,
+            dim: dim,
+            isCenterLabel: isCenterLabel,
+          ),
+          UiRemoteImage(
+            url: remoteUrl,
+            width: dim,
+            height: dim,
+            fit: BoxFit.cover,
+            semanticLabel: isCenterLabel ? null : widget.semanticLabel,
+          ),
+        ],
+      );
+    }
+
+    return _buildOpaqueFallbackArt(
+      isDark: isDark,
+      colors: colors,
+      dim: dim,
+      isCenterLabel: isCenterLabel,
+    );
+  }
+
+  Widget _buildOpaqueFallbackArt({
+    required bool isDark,
+    required UiColors colors,
+    required double dim,
+    required bool isCenterLabel,
+  }) {
+    if (isCenterLabel) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: <Color>[
+              colors.primary,
+              Color.lerp(colors.primary, const Color(0xFF0E1015), 0.45)!,
+            ],
+          ),
+        ),
+        child: Align(
+          alignment: const Alignment(0.55, -0.35),
+          child: Container(
+            width: (dim * 0.16).clamp(2.5, 5.0),
+            height: (dim * 0.16).clamp(2.5, 5.0),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white.withValues(alpha: 0.78),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // 100% OPAQUE studio sleeve fallback so the vinyl disc behind NEVER bleeds through.
+    final List<Color> sleeveGradient = isDark
+        ? const <Color>[Color(0xFF25272F), Color(0xFF14151A)]
+        : const <Color>[Color(0xFFEAECF2), Color(0xFFD6DAE4)];
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: sleeveGradient,
+        ),
+      ),
+      child: Stack(
+        alignment: Alignment.center,
+        children: <Widget>[
+          Container(
+            width: dim * 0.66,
+            height: dim * 0.66,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: colors.foreground.withValues(alpha: isDark ? 0.08 : 0.1),
+                width: 1,
+              ),
+            ),
+          ),
+          Icon(
+            Icons.album_rounded,
+            size: dim * 0.46,
+            color: colors.foreground.withValues(alpha: isDark ? 0.84 : 0.78),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final UiTheme theme = context.ui;
+    final UiColors colors = theme.colors;
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    final double sleeveSize = widget.size;
+    final double discSize = sleeveSize * 0.90;
+    final double labelSize = discSize * 0.38;
+    final double spindleSize = (discSize * 0.11).clamp(5.0, 9.0);
+    final double sleeveRadius = (sleeveSize * 0.18).clamp(8.0, 14.0);
+    final double peekClosed =
+        discSize * CommunityVinylAlbumArt.closedPeekFraction;
+    final double peekOpen = discSize * CommunityVinylAlbumArt.openPeekFraction;
+
+    final Widget spinningRecord = RotationTransition(
+      turns: _spinController,
+      child: SizedBox(
+        width: discSize,
+        height: discSize,
+        child: Stack(
+          alignment: Alignment.center,
+          children: <Widget>[
+            CustomPaint(
+              size: Size.square(discSize),
+              painter: _VinylDiscPainter(isDark: isDark),
+            ),
+            // Mini album-art center record label rotating with the disc
+            ClipOval(
+              child: Container(
+                width: labelSize,
+                height: labelSize,
+                color: const Color(0xFF15161B),
+                child: _buildArtworkFill(
+                  context,
+                  dim: labelSize,
+                  isDark: isDark,
+                  colors: colors,
+                  isCenterLabel: true,
+                ),
+              ),
+            ),
+            // Subtle label border ring
+            IgnorePointer(
+              child: Container(
+                width: labelSize,
+                height: labelSize,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Colors.black.withValues(alpha: 0.45),
+                    width: 1,
+                  ),
+                ),
+              ),
+            ),
+            // Center spindle hole
+            Container(
+              width: spindleSize,
+              height: spindleSize,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: isDark
+                    ? const Color(0xFF0A0A0C)
+                    : const Color(0xFF1F2127),
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: 0.25),
+                  width: 0.8,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final Widget opaqueSleeve = DecoratedBox(
+      key: const ValueKey<String>('audio-album-sleeve'),
+      decoration: BoxDecoration(
+        // Strictly opaque base color prevents any vinyl bleed-through.
+        color: isDark ? const Color(0xFF18191E) : const Color(0xFFE8EAF0),
+        borderRadius: BorderRadius.circular(sleeveRadius),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.62 : 0.24),
+            blurRadius: 8,
+            spreadRadius: -1,
+            offset: const Offset(3, 1),
+          ),
+        ],
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: <Widget>[
+          ClipRRect(
+            borderRadius: BorderRadius.circular(sleeveRadius),
+            child: _buildArtworkFill(
+              context,
+              dim: sleeveSize,
+              isDark: isDark,
+              colors: colors,
+              isCenterLabel: false,
+            ),
+          ),
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(sleeveRadius),
+                border: Border.all(
+                  color: colors.border.withValues(alpha: 0.72),
+                  width: theme.borders.hairline,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    // Pre-build both layers inside RepaintBoundaries so GPU compositing spins
+    // and slides cached textures at 120fps with zero widget or canvas repaints.
+    final Widget vinylDiscLayer = RepaintBoundary(
+      child: DecoratedBox(
+        key: const ValueKey<String>('audio-vinyl-disc'),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.5 : 0.22),
+              blurRadius: 7,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            RepaintBoundary(child: spinningRecord),
+            // Stationary specular light reflection over spinning grooves
+            IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: SweepGradient(
+                    colors: <Color>[
+                      Colors.transparent,
+                      Colors.white.withValues(alpha: 0.13),
+                      Colors.transparent,
+                      Colors.transparent,
+                      Colors.white.withValues(alpha: 0.08),
+                      Colors.transparent,
+                    ],
+                    stops: const <double>[0.0, 0.14, 0.28, 0.52, 0.65, 0.82],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final Widget sleeveLayer = RepaintBoundary(child: opaqueSleeve);
+
+    return AnimatedBuilder(
+      animation: _slideAnimation,
+      builder: (BuildContext ctx, Widget? _) {
+        final double rawPeek =
+            peekClosed + (peekOpen - peekClosed) * _slideAnimation.value;
+        final double peek = rawPeek.clamp(0.0, discSize * 0.72);
+        final double totalWidth = sleeveSize + peek;
+        final double discLeft = sleeveSize + peek - discSize;
+
+        return SizedBox(
+          width: totalWidth,
+          height: sleeveSize,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: <Widget>[
+              // Back layer: realistic vinyl disc sliding out & rotating
+              Positioned(
+                left: discLeft,
+                top: (sleeveSize - discSize) / 2,
+                width: discSize,
+                height: discSize,
+                child: vinylDiscLayer,
+              ),
+              // Front layer: 100% opaque album art sleeve
+              Positioned(
+                left: 0,
+                top: 0,
+                width: sleeveSize,
+                height: sleeveSize,
+                child: sleeveLayer,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _VinylDiscPainter extends CustomPainter {
+  const _VinylDiscPainter({required this.isDark});
+
+  final bool isDark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Offset center = Offset(size.width / 2, size.height / 2);
+    final double radius = size.width / 2;
+
+    // Matte-gloss deep vinyl disc surface
+    final Paint bodyPaint = Paint()
+      ..shader = RadialGradient(
+        colors: isDark
+            ? const <Color>[
+                Color(0xFF1F2128),
+                Color(0xFF121317),
+                Color(0xFF1B1D23),
+                Color(0xFF0D0E11),
+              ]
+            : const <Color>[
+                Color(0xFF2B2E36),
+                Color(0xFF191B20),
+                Color(0xFF23262E),
+                Color(0xFF13151A),
+              ],
+        stops: const <double>[0.0, 0.45, 0.78, 1.0],
+      ).createShader(Rect.fromCircle(center: center, radius: radius));
+    canvas.drawCircle(center, radius, bodyPaint);
+
+    // Fine concentric vinyl micro-grooves
+    final Paint groovePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.65;
+    for (int i = 0; i < 5; i++) {
+      final double frac = 0.48 + (i * 0.105);
+      groovePaint.color = Colors.white.withValues(
+        alpha: i.isEven ? 0.10 : 0.055,
+      );
+      canvas.drawCircle(center, radius * frac, groovePaint);
+    }
+
+    // Subtle rotating groove highlight arcs so spin motion reads crisply
+    final Paint arcPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.15
+      ..strokeCap = StrokeCap.round
+      ..color = Colors.white.withValues(alpha: 0.16);
+    final Rect grooveArcRect = Rect.fromCircle(
+      center: center,
+      radius: radius * 0.74,
+    );
+    canvas.drawArc(grooveArcRect, -0.45, 0.75, false, arcPaint);
+    canvas.drawArc(grooveArcRect, math.pi - 0.45, 0.75, false, arcPaint);
+
+    // Crisp outer rim highlight
+    final Paint rimPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.9
+      ..color = Colors.white.withValues(alpha: 0.18);
+    canvas.drawCircle(center, radius - 0.45, rimPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _VinylDiscPainter oldDelegate) =>
+      oldDelegate.isDark != isDark;
+}
+
 /// Dialog allowing traders to attach an audio file (MP3, M4A, WAV, AAC, OGG, WebM
-/// up to 20 MB) or audio URL with optional title, artist/label, and highlighted
-/// transcript/lyrics lines.
+/// up to 20 MB) or audio URL with automatic album-art extraction, optional custom
+/// album art, title, artist/label, and highlighted transcript/lyrics lines.
 Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
   BuildContext context, {
   CommunityAudioAttachment? initialAudio,
   Uint8List? initialBytes,
   String? initialFilename,
+  Uint8List? initialCoverBytes,
+  String? initialCoverFilename,
   String defaultArtist = '',
 }) async {
   const int maxAudioBytes = 20 * 1024 * 1024;
@@ -734,10 +1219,14 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
 
   Uint8List? pickedBytes = initialBytes;
   String? pickedFilename = initialFilename;
+  Uint8List? pickedCoverBytes = initialCoverBytes;
+  String? pickedCoverFilename = initialCoverFilename;
+  String? existingCoverUrl = initialAudio?.coverUrl;
   int? detectedDurationSeconds = initialAudio?.durationSeconds;
   String? compressionSavingsLabel;
   String? errorText;
   bool picking = false;
+  bool pickingCover = false;
 
   final result = await UiDialog.show<CommunityAudioPickResult>(
     context,
@@ -746,6 +1235,51 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
       builder: (BuildContext ctx, StateSetter setDialogState) {
         final theme = ctx.ui;
         final colors = theme.colors;
+
+        Future<void> pickCoverImage() async {
+          if (pickingCover) return;
+          setDialogState(() {
+            pickingCover = true;
+            errorText = null;
+          });
+          try {
+            final res = await FilePicker.platform.pickFiles(
+              type: FileType.image,
+              withData: true,
+            );
+            if (res == null || res.files.isEmpty) {
+              setDialogState(() => pickingCover = false);
+              return;
+            }
+            final file = res.files.first;
+            final bytes = file.bytes;
+            if (bytes == null || bytes.isEmpty) {
+              setDialogState(() {
+                pickingCover = false;
+                errorText = 'Could not read album artwork image bytes.';
+              });
+              return;
+            }
+            final optimized =
+                await AttachmentCompressionService.compressAttachment(
+                  bytes: bytes,
+                  filename: file.name,
+                  maxSizeBytes: 60 * 1024,
+                  maxDimension: AttachmentCompressionService.avatarMaxDimension,
+                );
+            setDialogState(() {
+              pickedCoverBytes = optimized.bytes;
+              pickedCoverFilename = optimized.filename;
+              existingCoverUrl = null;
+              pickingCover = false;
+            });
+          } catch (error) {
+            setDialogState(() {
+              pickingCover = false;
+              errorText = 'Could not prepare album artwork: $error';
+            });
+          }
+        }
 
         Future<void> pickAudioFile() async {
           if (picking) return;
@@ -799,14 +1333,31 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
             setDialogState(() {
               pickedBytes = compressed.bytes;
               pickedFilename = compressed.filename;
+              if (compressed.coverArtBytes != null &&
+                  compressed.coverArtBytes!.isNotEmpty) {
+                pickedCoverBytes = compressed.coverArtBytes;
+                pickedCoverFilename = 'audio_cover.webp';
+                existingCoverUrl = null;
+              }
               detectedDurationSeconds =
                   compressed.durationSeconds ?? detectedDurationSeconds;
               compressionSavingsLabel = compressed.savingsRatio >= 0.05
                   ? 'compressed -${compressed.savingsPercent}'
                   : null;
               urlCtrl.clear();
-              if (titleCtrl.text.trim().isEmpty && baseTitle.isNotEmpty) {
-                titleCtrl.text = baseTitle;
+              final String preferredTitle =
+                  (compressed.detectedTitle != null &&
+                      compressed.detectedTitle!.trim().isNotEmpty)
+                  ? compressed.detectedTitle!.trim()
+                  : baseTitle;
+              if (titleCtrl.text.trim().isEmpty && preferredTitle.isNotEmpty) {
+                titleCtrl.text = preferredTitle;
+              }
+              if (compressed.detectedArtist != null &&
+                  compressed.detectedArtist!.trim().isNotEmpty &&
+                  (artistCtrl.text.trim().isEmpty ||
+                      artistCtrl.text.trim() == defaultArtist.trim())) {
+                artistCtrl.text = compressed.detectedArtist!.trim();
               }
               picking = false;
               errorText = null;
@@ -822,19 +1373,22 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
         final String sizeLabel = pickedBytes != null
             ? '${(pickedBytes!.length / (1024 * 1024)).toStringAsFixed(2)} MB${compressionSavingsLabel != null ? ' · $compressionSavingsLabel' : ''}'
             : '';
+        final bool hasCoverArt =
+            (pickedCoverBytes != null && pickedCoverBytes!.isNotEmpty) ||
+            (existingCoverUrl != null && existingCoverUrl!.trim().isNotEmpty);
 
         return UiDialog(
           title: initialAudio != null
               ? 'Edit Audio Attachment'
               : 'Attach Audio',
           description:
-              'Add a voice market brief, trade debrief, or audio clip (MP3, M4A, WAV, AAC, OGG up to 20 MB).',
+              'Add a voice market brief, trade debrief, or audio clip (MP3, M4A, WAV, AAC, OGG, FLAC up to 20 MB). Embedded album art is extracted automatically.',
           content: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                // File Picker Drop Zone
+                // File Picker + Album Art Preview Drop Zone
                 Container(
                   padding: EdgeInsets.all(ctx.sp(theme.spacing.sm)),
                   decoration: BoxDecoration(
@@ -842,53 +1396,76 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
                     borderRadius: ctx.radius(theme.radii.md),
                     border: Border.all(color: colors.border),
                   ),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: colors.primary.withValues(alpha: 0.14),
-                          borderRadius: ctx.radius(theme.radii.md),
-                        ),
-                        child: Icon(
-                          Icons.graphic_eq_rounded,
-                          color: colors.primary,
-                          size: 22,
-                        ),
-                      ),
-                      SizedBox(width: ctx.sp(theme.spacing.sm)),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Text(
-                              pickedFilename ?? 'Choose an audio file',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: ctx.uiText.bodyStrong.copyWith(
-                                fontSize: ctx.fs(13),
-                              ),
+                      Row(
+                        children: <Widget>[
+                          CommunityVinylAlbumArt(
+                            isPlaying: false,
+                            size: ctx.sz(48),
+                            coverBytes: pickedCoverBytes,
+                            coverUrl: existingCoverUrl,
+                            semanticLabel: 'Audio album artwork preview',
+                          ),
+                          SizedBox(width: ctx.sp(theme.spacing.sm)),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Text(
+                                  pickedFilename ?? 'Choose an audio file',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: ctx.uiText.bodyStrong.copyWith(
+                                    fontSize: ctx.fs(13),
+                                  ),
+                                ),
+                                Text(
+                                  pickedBytes != null
+                                      ? 'Ready to upload · $sizeLabel'
+                                      : 'MP3, M4A, WAV, AAC, OGG, FLAC · Max 20 MB',
+                                  style: ctx.uiText.caption.copyWith(
+                                    color: colors.foregroundMuted,
+                                  ),
+                                ),
+                              ],
                             ),
-                            Text(
-                              pickedBytes != null
-                                  ? 'Ready to upload · $sizeLabel'
-                                  : 'MP3, M4A, WAV, AAC, OGG · Max 20 MB',
+                          ),
+                          SizedBox(width: ctx.sp(theme.spacing.xs)),
+                          UiButton(
+                            label: pickedBytes != null ? 'Replace' : 'Browse',
+                            size: UiSize.sm,
+                            variant: UiVariant.soft,
+                            loading: picking,
+                            onPressed: pickAudioFile,
+                          ),
+                        ],
+                      ),
+                      SizedBox(height: ctx.sp(theme.spacing.xs)),
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Text(
+                              hasCoverArt
+                                  ? 'Album art ready'
+                                  : 'No embedded album art found',
                               style: ctx.uiText.caption.copyWith(
                                 color: colors.foregroundMuted,
                               ),
                             ),
-                          ],
-                        ),
-                      ),
-                      SizedBox(width: ctx.sp(theme.spacing.xs)),
-                      UiButton(
-                        label: pickedBytes != null ? 'Replace' : 'Browse',
-                        size: UiSize.sm,
-                        variant: UiVariant.soft,
-                        loading: picking,
-                        onPressed: pickAudioFile,
+                          ),
+                          UiButton(
+                            label: hasCoverArt ? 'Change cover' : 'Add cover',
+                            size: UiSize.xs,
+                            variant: UiVariant.ghost,
+                            icon: Icons.image_outlined,
+                            loading: pickingCover,
+                            onPressed: pickCoverImage,
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -1005,7 +1582,7 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
                           : (rawUrl.isNotEmpty ? rawUrl : existingUrl),
                       title: resolvedTitle,
                       artist: resolvedArtist,
-                      coverUrl: initialAudio?.coverUrl,
+                      coverUrl: existingCoverUrl,
                       durationSeconds: detectedDurationSeconds,
                       highlightText: resolvedHighlight,
                       lyrics: resolvedLyricsLines.isEmpty
@@ -1014,6 +1591,8 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
                     ),
                     bytes: pickedBytes,
                     filename: pickedFilename,
+                    coverBytes: pickedCoverBytes,
+                    coverFilename: pickedCoverFilename,
                   ),
                 );
               },

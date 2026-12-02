@@ -24,6 +24,7 @@ class CommunityFeedView extends StatefulWidget {
     this.onCompose,
     this.onOpenRef,
     this.onTagTap,
+    this.onScrolledPastHeaderChanged,
     this.searchQuery,
   });
 
@@ -33,6 +34,11 @@ class CommunityFeedView extends StatefulWidget {
   final ValueChanged<CommunityAuthor>? onAuthorTap;
   final ValueChanged<AppLinkRef>? onOpenRef;
   final ValueChanged<String>? onTagTap;
+
+  /// Notifies the host shell when the active feed tab scrolls past its top
+  /// composer header (`true`) or returns to top (`false`), allowing the unified
+  /// bottom-right launcher to show the `+` Create Post button beside Copilot.
+  final ValueChanged<bool>? onScrolledPastHeaderChanged;
   final String? searchQuery;
 
   /// Called when the compact mobile compose trigger is tapped.
@@ -57,11 +63,22 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
   bool _checkingNewStories = false;
   bool _loadingNewStories = false;
   final Map<int, bool> _tabScrolledDown = <int, bool>{};
+  bool _lastReportedScrolledDown = false;
+
+  void _emitActiveScrollState() {
+    final int activeIndex = _subTabController.index;
+    final bool next =
+        activeIndex != _newsTabIndex && (_tabScrolledDown[activeIndex] ?? false);
+    if (next != _lastReportedScrolledDown) {
+      _lastReportedScrolledDown = next;
+      widget.onScrolledPastHeaderChanged?.call(next);
+    }
+  }
 
   void _setTabScrolledDown(int tabIndex, bool scrolled) {
     if ((_tabScrolledDown[tabIndex] ?? false) == scrolled) return;
-    if (!mounted) return;
-    setState(() => _tabScrolledDown[tabIndex] = scrolled);
+    _tabScrolledDown[tabIndex] = scrolled;
+    _emitActiveScrollState();
   }
 
   static const int _newsTabIndex = 3;
@@ -141,6 +158,7 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
           selected != _subTabController.index) {
         route.select('community_feed', _routeTabs[_subTabController.index]);
       }
+      _emitActiveScrollState();
       setState(() {});
     }
   }
@@ -370,77 +388,36 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
                 )
               : null);
 
-    final bool isDesktop = context.uiRes.isDesktop;
-    final bool showDesktopComposeFab =
-        isDesktop &&
-        !isNewsTab &&
-        (_tabScrolledDown[_subTabController.index] ?? false);
-
-    return Stack(
-      children: <Widget>[
-        CommunityFloatingTabShell(
-          banner: widget.repository.refreshError != null
-              ? UiCallout(
-                  title: 'Community could not refresh',
-                  message: widget.repository.refreshError!,
-                  intent: UiIntent.warning,
-                )
-              : null,
-          tabBar: _buildFloatingBar(context, theme, isMobile),
-          belowTabBar: newPostsControl,
-          body: TabBarView(
-            controller: _subTabController,
-            physics: isDesktop ? const NeverScrollableScrollPhysics() : null,
-            children: <Widget>[
-              // Tab 0: For you
-              _CommunityKeepAliveTab(child: _buildForYouTab()),
-              // Tab 1: Following
-              _CommunityKeepAliveTab(child: _buildFollowingTab()),
-              // Tab 2: Signals & Setups
-              _CommunityKeepAliveTab(child: _buildSignalsTab()),
-              // Tab 3: Market News
-              _CommunityKeepAliveTab(child: _buildNewsTab()),
-              // Tab 4: Crypto
-              _CommunityKeepAliveTab(child: _buildCryptoTab()),
-              // Tab 5: Equities
-              _CommunityKeepAliveTab(child: _buildEquitiesTab()),
-            ],
-          ),
-        ),
-        if (isDesktop)
-          Positioned(
-            right: context.sp(theme.spacing.lg),
-            bottom: context.sp(theme.spacing.lg),
-            child: AnimatedSwitcher(
-              duration: reduceMotion
-                  ? Duration.zero
-                  : const Duration(milliseconds: 200),
-              switchInCurve: Curves.easeOutCubic,
-              switchOutCurve: Curves.easeInCubic,
-              transitionBuilder: (Widget child, Animation<double> animation) {
-                if (reduceMotion) return child;
-                return FadeTransition(
-                  opacity: animation,
-                  child: ScaleTransition(
-                    scale: Tween<double>(
-                      begin: 0.85,
-                      end: 1.0,
-                    ).animate(animation),
-                    child: child,
-                  ),
-                );
-              },
-              child: showDesktopComposeFab
-                  ? _DesktopFloatingComposeButton(
-                      key: const ValueKey<String>(
-                        'desktop-floating-compose-btn',
-                      ),
-                      onPressed: () => _openComposer(context),
-                    )
-                  : const SizedBox.shrink(),
-            ),
-          ),
-      ],
+    return CommunityFloatingTabShell(
+      banner: widget.repository.refreshError != null
+          ? UiCallout(
+              title: 'Community could not refresh',
+              message: widget.repository.refreshError!,
+              intent: UiIntent.warning,
+            )
+          : null,
+      tabBar: _buildFloatingBar(context, theme, isMobile),
+      belowTabBar: newPostsControl,
+      body: TabBarView(
+        controller: _subTabController,
+        physics: context.uiRes.isDesktop
+            ? const NeverScrollableScrollPhysics()
+            : null,
+        children: <Widget>[
+          // Tab 0: For you
+          _CommunityKeepAliveTab(child: _buildForYouTab()),
+          // Tab 1: Following
+          _CommunityKeepAliveTab(child: _buildFollowingTab()),
+          // Tab 2: Signals & Setups
+          _CommunityKeepAliveTab(child: _buildSignalsTab()),
+          // Tab 3: Market News
+          _CommunityKeepAliveTab(child: _buildNewsTab()),
+          // Tab 4: Crypto
+          _CommunityKeepAliveTab(child: _buildCryptoTab()),
+          // Tab 5: Equities
+          _CommunityKeepAliveTab(child: _buildEquitiesTab()),
+        ],
+      ),
     );
   }
 
@@ -1054,57 +1031,6 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
             icon: Icons.show_chart_rounded,
             title: 'No equities setups found',
             message: 'Posts tagged with equity tickers will appear here.',
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Threads-style monochrome floating `+` Create Post button shown at the bottom
-/// right of the desktop feed once the user scrolls past the inline composer.
-class _DesktopFloatingComposeButton extends StatelessWidget {
-  const _DesktopFloatingComposeButton({super.key, required this.onPressed});
-
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final UiTheme theme = context.ui;
-    final UiColors colors = theme.colors;
-    final BorderRadius radius = BorderRadius.circular(context.sz(16));
-
-    return Tooltip(
-      message: 'Create post',
-      child: Semantics(
-        button: true,
-        label: 'Create post',
-        child: Material(
-          color: colors.surface,
-          shape: RoundedRectangleBorder(
-            borderRadius: radius,
-            side: BorderSide(
-              color: colors.border.withValues(alpha: 0.9),
-              width: theme.borders.hairline,
-            ),
-          ),
-          child: InkWell(
-            onTap: onPressed,
-            borderRadius: radius,
-            hoverColor: Colors.transparent,
-            highlightColor: Colors.transparent,
-            splashColor: Colors.transparent,
-            child: SizedBox(
-              width: context.sz(52),
-              height: context.sz(52),
-              child: Center(
-                child: Icon(
-                  Icons.add_rounded,
-                  size: context.sz(26),
-                  color: colors.foreground,
-                ),
-              ),
-            ),
           ),
         ),
       ),

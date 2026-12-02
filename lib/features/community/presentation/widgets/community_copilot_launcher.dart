@@ -437,6 +437,7 @@ class _CommunityCopilotLauncherState extends State<CommunityCopilotLauncher> {
   bool _open = false;
 
   Widget _glassPillButton({
+    Key? buttonKey,
     required BuildContext context,
     required IconData icon,
     required String tooltip,
@@ -449,6 +450,7 @@ class _CommunityCopilotLauncherState extends State<CommunityCopilotLauncher> {
     final double iconSize = context.uiRes.usesDockShell ? m.iconSize : 22.0;
     final BorderRadius radius = BorderRadius.circular(size / 2);
     return RepaintBoundary(
+      key: buttonKey,
       child: Container(
         width: size,
         height: size,
@@ -466,31 +468,39 @@ class _CommunityCopilotLauncherState extends State<CommunityCopilotLauncher> {
           borderRadius: radius,
           child: BackdropFilter(
             filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: theme.colors.surface.withValues(
-                alpha: isDark ? 0.62 : 0.74,
-              ),
-              borderRadius: radius,
-              border: Border.all(
-                color: theme.colors.borderStrong.withValues(
-                  alpha: isDark ? 0.65 : 0.75,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: theme.colors.surface.withValues(
+                  alpha: isDark ? 0.62 : 0.74,
                 ),
-                width: 1.2,
+                borderRadius: radius,
+                border: Border.all(
+                  color: theme.colors.borderStrong.withValues(
+                    alpha: isDark ? 0.65 : 0.75,
+                  ),
+                  width: 1.2,
+                ),
               ),
-            ),
-            child: Material(
-              color: Colors.transparent,
-              child: Tooltip(
-                message: tooltip,
-                child: InkWell(
-                  borderRadius: radius,
-                  onTap: onPressed,
-                  child: Center(
-                    child: Icon(
-                      icon,
-                      size: iconSize,
-                      color: theme.colors.foreground,
+              child: Material(
+                color: Colors.transparent,
+                child: Tooltip(
+                  message: tooltip,
+                  child: Semantics(
+                    button: true,
+                    label: tooltip,
+                    child: InkWell(
+                      borderRadius: radius,
+                      hoverColor: Colors.transparent,
+                      highlightColor: Colors.transparent,
+                      splashColor: Colors.transparent,
+                      onTap: onPressed,
+                      child: Center(
+                        child: Icon(
+                          icon,
+                          size: iconSize,
+                          color: theme.colors.foreground,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -499,13 +509,13 @@ class _CommunityCopilotLauncherState extends State<CommunityCopilotLauncher> {
           ),
         ),
       ),
-      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final bool hasCompose = widget.showCompose && widget.onCompose != null;
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
     final VoidCallback? onCopilot = _open
         ? null
         : () async {
@@ -523,6 +533,62 @@ class _CommunityCopilotLauncherState extends State<CommunityCopilotLauncher> {
         edge: AppDockRevealEdge.right,
         delay: delay,
         child: child,
+      );
+    }
+
+    // Desktop / non-dock layout: display the matching `+` Create Post glass
+    // button directly beside (left of) the AI Copilot button with a crisp
+    // GPU-composited slide/scale animation when scrolled past the feed header.
+    if (!widget.syncWithMobileDock) {
+      final Widget aiButton = _glassPillButton(
+        context: context,
+        icon: Icons.auto_awesome_rounded,
+        tooltip: 'Ask copilot',
+        onPressed: onCopilot,
+      );
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          AnimatedSwitcher(
+            duration: reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            transitionBuilder: (Widget child, Animation<double> animation) {
+              if (reduceMotion) return child;
+              return FadeTransition(
+                opacity: animation,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.86, end: 1.0).animate(animation),
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0.22, 0),
+                      end: Offset.zero,
+                    ).animate(animation),
+                    child: child,
+                  ),
+                ),
+              );
+            },
+            child: hasCompose
+                ? Padding(
+                    key: const ValueKey<String>('desktop-floating-compose-slot'),
+                    padding: const EdgeInsets.only(right: 10),
+                    child: _glassPillButton(
+                      buttonKey: const ValueKey<String>(
+                        'desktop-floating-compose-btn',
+                      ),
+                      context: context,
+                      icon: Icons.add_rounded,
+                      tooltip: 'Create post',
+                      onPressed: widget.onCompose,
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          aiButton,
+        ],
       );
     }
 
