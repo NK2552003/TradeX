@@ -9,7 +9,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-from version_manager import DEFAULT_REPO, AppVersion, read_pubspec_app_version
+from version_manager import AppVersion, read_pubspec_app_version, resolve_repo
 
 IGNORED_NAMES = {
     "SHA256SUMS.txt",
@@ -227,9 +227,10 @@ def collect_artifacts(
     dist_dir: Path,
     *,
     version: AppVersion,
-    repo: str = DEFAULT_REPO,
+    repo: str | None = None,
     unsigned_platforms: set[str] | None = None,
 ) -> dict:
+    resolved_repo = resolve_repo(repo)
     unsigned_platforms = unsigned_platforms or set()
     files = sorted(
         path
@@ -256,20 +257,20 @@ def collect_artifacts(
                 "size_bytes": size,
                 "size_human": human_size(size),
                 "sha256": checksum,
-                "url": f"https://github.com/{repo}/releases/download/{version.tag}/{path.name}",
+                "url": f"https://github.com/{resolved_repo}/releases/download/{version.tag}/{path.name}",
             }
         )
 
     return {
         "schema_version": 1,
         "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
-        "repository": repo,
+        "repository": resolved_repo,
         "tag": version.tag,
         "version": version.semver,
         "build_number": version.build_number,
         "channel": version.channel,
         "prerelease": version.is_prerelease,
-        "release_url": f"https://github.com/{repo}/releases/tag/{version.tag}",
+        "release_url": f"https://github.com/{resolved_repo}/releases/tag/{version.tag}",
         "artifacts": entries,
     }
 
@@ -296,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dist-dir", type=Path, required=True)
     parser.add_argument("--tag", default=None, help="Release tag (defaults to pubspec tag)")
     parser.add_argument("--build-number", type=int, default=None)
-    parser.add_argument("--repo", default=DEFAULT_REPO)
+    parser.add_argument("--repo", default=None)
     parser.add_argument(
         "--unsigned-platform",
         action="append",

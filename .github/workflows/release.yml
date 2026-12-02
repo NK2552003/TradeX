@@ -84,8 +84,8 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: ${{ env.FLUTTER_CHANNEL }}
+          flutter-version: ${{ vars.FLUTTER_VERSION || env.FLUTTER_VERSION }}
+          channel: ${{ vars.FLUTTER_CHANNEL || env.FLUTTER_CHANNEL }}
           cache: true
 
       - name: Resolve release metadata
@@ -132,12 +132,47 @@ jobs:
   build-macos:
     name: Build macOS (DMG & ZIP)
     needs: prepare
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.commit_sha }}
+
+      - name: Select latest installed Xcode (Swift 6.2+)
+        run: |
+          BEST_XCODE=""
+          BEST_VERSION=""
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app/Contents/Developer" ] || continue
+            ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null || true)"
+            [ -n "$ver" ] || continue
+            echo "Found Xcode: $app ($ver)"
+            case "$(basename "$app")" in
+              *beta*|*Beta*|*RC*) continue ;;
+            esac
+            if [ -z "$BEST_VERSION" ] || [ "$(printf '%s\n%s\n' "$BEST_VERSION" "$ver" | sort -V | tail -n1)" = "$ver" ]; then
+              BEST_VERSION="$ver"
+              BEST_XCODE="$app"
+            fi
+          done
+          if [ -z "$BEST_XCODE" ]; then
+            for app in /Applications/Xcode*.app; do
+              [ -d "$app/Contents/Developer" ] || continue
+              ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null || true)"
+              [ -n "$ver" ] || continue
+              if [ -z "$BEST_VERSION" ] || [ "$(printf '%s\n%s\n' "$BEST_VERSION" "$ver" | sort -V | tail -n1)" = "$ver" ]; then
+                BEST_VERSION="$ver"
+                BEST_XCODE="$app"
+              fi
+            done
+          fi
+          if [ -n "$BEST_XCODE" ]; then
+            echo "Selecting Xcode: $BEST_XCODE ($BEST_VERSION)"
+            sudo xcode-select -s "$BEST_XCODE/Contents/Developer"
+          fi
+          xcodebuild -version
+          swift --version
 
       - uses: actions/setup-python@v5
         with:
@@ -145,8 +180,8 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: ${{ env.FLUTTER_CHANNEL }}
+          flutter-version: ${{ vars.FLUTTER_VERSION || env.FLUTTER_VERSION }}
+          channel: ${{ vars.FLUTTER_CHANNEL || env.FLUTTER_CHANNEL }}
           cache: true
 
       - name: Import macOS signing certificate (optional)
@@ -212,8 +247,8 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: ${{ env.FLUTTER_CHANNEL }}
+          flutter-version: ${{ vars.FLUTTER_VERSION || env.FLUTTER_VERSION }}
+          channel: ${{ vars.FLUTTER_CHANNEL || env.FLUTTER_CHANNEL }}
           cache: true
 
       - name: Ensure Inno Setup 6 is available
@@ -295,8 +330,8 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: ${{ env.FLUTTER_CHANNEL }}
+          flutter-version: ${{ vars.FLUTTER_VERSION || env.FLUTTER_VERSION }}
+          channel: ${{ vars.FLUTTER_CHANNEL || env.FLUTTER_CHANNEL }}
           cache: true
 
       - name: Build and package Linux bundles
@@ -347,8 +382,8 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: ${{ env.FLUTTER_CHANNEL }}
+          flutter-version: ${{ vars.FLUTTER_VERSION || env.FLUTTER_VERSION }}
+          channel: ${{ vars.FLUTTER_CHANNEL || env.FLUTTER_CHANNEL }}
           cache: true
 
       - name: Configure Android release keystore (optional)
@@ -418,8 +453,8 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: ${{ env.FLUTTER_CHANNEL }}
+          flutter-version: ${{ vars.FLUTTER_VERSION || env.FLUTTER_VERSION }}
+          channel: ${{ vars.FLUTTER_CHANNEL || env.FLUTTER_CHANNEL }}
           cache: true
 
       - name: Build and archive Web bundle
@@ -450,7 +485,7 @@ jobs:
   build-ios-unsigned:
     name: Build iOS (Unsigned IPA)
     needs: prepare
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     continue-on-error: true
     steps:
@@ -458,14 +493,49 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.commit_sha }}
 
+      - name: Select latest installed Xcode (Swift 6.2+)
+        run: |
+          BEST_XCODE=""
+          BEST_VERSION=""
+          for app in /Applications/Xcode*.app; do
+            [ -d "$app/Contents/Developer" ] || continue
+            ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null || true)"
+            [ -n "$ver" ] || continue
+            echo "Found Xcode: $app ($ver)"
+            case "$(basename "$app")" in
+              *beta*|*Beta*|*RC*) continue ;;
+            esac
+            if [ -z "$BEST_VERSION" ] || [ "$(printf '%s\n%s\n' "$BEST_VERSION" "$ver" | sort -V | tail -n1)" = "$ver" ]; then
+              BEST_VERSION="$ver"
+              BEST_XCODE="$app"
+            fi
+          done
+          if [ -z "$BEST_XCODE" ]; then
+            for app in /Applications/Xcode*.app; do
+              [ -d "$app/Contents/Developer" ] || continue
+              ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null || true)"
+              [ -n "$ver" ] || continue
+              if [ -z "$BEST_VERSION" ] || [ "$(printf '%s\n%s\n' "$BEST_VERSION" "$ver" | sort -V | tail -n1)" = "$ver" ]; then
+                BEST_VERSION="$ver"
+                BEST_XCODE="$app"
+              fi
+            done
+          fi
+          if [ -n "$BEST_XCODE" ]; then
+            echo "Selecting Xcode: $BEST_XCODE ($BEST_VERSION)"
+            sudo xcode-select -s "$BEST_XCODE/Contents/Developer"
+          fi
+          xcodebuild -version
+          swift --version
+
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: ${{ env.FLUTTER_CHANNEL }}
+          flutter-version: ${{ vars.FLUTTER_VERSION || env.FLUTTER_VERSION }}
+          channel: ${{ vars.FLUTTER_CHANNEL || env.FLUTTER_CHANNEL }}
           cache: true
 
       - name: Build and archive unsigned iOS IPA
@@ -528,10 +598,42 @@ jobs:
           path: dist
           merge-multiple: true
 
+      - name: Merge previously published platform binaries for this tag (persistent CI/CD)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          mkdir -p dist
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "==> Existing release $TAG found; preserving prior assets for platforms not rebuilt in this run"
+            EXISTING_ASSETS="$(gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+            while IFS= read -r asset; do
+              [[ -z "$asset" ]] && continue
+              case "$asset" in
+                SHA256SUMS.txt|release-artifacts.json|app-update.json|RELEASE_NOTES.md) continue ;;
+              esac
+              [[ -f "dist/$asset" ]] && continue
+              PLAT=""
+              case "$asset" in
+                *-macos-*) PLAT="macos" ;;
+                *-windows-*) PLAT="windows" ;;
+                *-linux-*) PLAT="linux" ;;
+                *-android*) PLAT="android" ;;
+                *-ios*) PLAT="ios" ;;
+                *-web*) PLAT="web" ;;
+              esac
+              if [[ -n "$PLAT" ]] && compgen -G "dist/*-${PLAT}*" >/dev/null; then
+                continue
+              fi
+              echo "  Preserving existing release asset: $asset"
+              gh release download "$TAG" --pattern "$asset" --dir dist --skip-existing || true
+            done <<< "$EXISTING_ASSETS"
+          fi
+
       - name: Verify at least one artifact was produced
         run: |
           COUNT="$(find dist -maxdepth 1 -type f | wc -l | tr -d ' ')"
-          echo "Downloaded ${COUNT} release artifact(s):"
+          echo "Prepared ${COUNT} release artifact(s):"
           ls -lh dist/
           if [[ "$COUNT" -eq 0 ]]; then
             echo "ERROR: No platform artifacts were produced." >&2
@@ -580,12 +682,25 @@ jobs:
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
           COMMIT_SHA: ${{ needs.prepare.outputs.commit_sha }}
+          MACOS_RES: ${{ needs.build-macos.result }}
+          WINDOWS_RES: ${{ needs.build-windows.result }}
+          LINUX_RES: ${{ needs.build-linux.result }}
+          ANDROID_RES: ${{ needs.build-android.result }}
+          WEB_RES: ${{ needs.build-web.result }}
+          IOS_RES: ${{ needs.build-ios-unsigned.result }}
         run: |
           python3 scripts/release/generate_changelog.py release-notes \
+            --changelog CHANGELOG.md \
             --tag "$TAG" \
             --repo "${GITHUB_REPOSITORY}" \
             --artifacts-json dist/release-artifacts.json \
             --commit-sha "$COMMIT_SHA" \
+            --platform-status "macos=${MACOS_RES}" \
+            --platform-status "windows=${WINDOWS_RES}" \
+            --platform-status "linux=${LINUX_RES}" \
+            --platform-status "android=${ANDROID_RES}" \
+            --platform-status "web=${WEB_RES}" \
+            --platform-status "ios=${IOS_RES}" \
             --out RELEASE_NOTES.md
 
       - name: Create or update GitHub Release and upload all attachments

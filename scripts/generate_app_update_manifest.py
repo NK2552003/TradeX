@@ -207,6 +207,15 @@ def generate_manifest(
     manifest = _read_manifest()
     artifacts_by_platform = _load_artifacts_by_platform(artifacts_json)
     highlights = _extract_changelog_highlights(changelog_path, version)
+    try:
+        from version_manager import resolve_repo
+        resolved_repo = resolve_repo(repo)
+    except ImportError:
+        resolved_repo = repo or DEFAULT_REPO
+    release_url = f"https://github.com/{resolved_repo}/releases/tag/{release_tag}"
+    checksums_url = (
+        f"https://github.com/{resolved_repo}/releases/download/{release_tag}/SHA256SUMS.txt"
+    )
 
     manifest["release_tag"] = release_tag
     manifest["channel"] = channel
@@ -276,9 +285,14 @@ def generate_manifest(
             if platform != "web":
                 release["update_url"] = primary["url"]
         elif platform == "web":
+            if artifacts_json is not None:
+                release.pop("downloads", None)
             release.setdefault("update_url", "https://app.alphajournal.in")
-        elif tag is not None or not release.get("update_url"):
-            release["update_url"] = release_url
+        else:
+            if artifacts_json is not None:
+                release.pop("downloads", None)
+            if tag is not None or not release.get("update_url"):
+                release["update_url"] = release_url
 
         if tag is not None or not release.get("summary"):
             release["summary"] = _default_platform_summary(platform, is_prerelease)

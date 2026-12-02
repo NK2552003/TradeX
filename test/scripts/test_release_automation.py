@@ -192,13 +192,107 @@ class ChangelogAndPackagingTests(unittest.TestCase):
         notes = changelog_gen.render_release_notes(
             version=ver,
             changelog_text=promoted,
-            artifacts_meta={"artifacts": []},
+            artifacts_meta={
+                "artifacts": [
+                    {
+                        "filename": "AlphaJournal-1.0.0-beta-macos-arm64.dmg",
+                        "platform": "macos",
+                        "format": "dmg",
+                        "arch": "arm64",
+                        "size_human": "24.00 MB",
+                        "signed": False,
+                        "primary": True,
+                        "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta/AlphaJournal-1.0.0-beta-macos-arm64.dmg",
+                    },
+                    {
+                        "filename": "AlphaJournal-1.0.0-beta-windows-x64-setup.exe",
+                        "platform": "windows",
+                        "format": "exe",
+                        "arch": "x64",
+                        "size_human": "18.50 MB",
+                        "signed": False,
+                        "primary": True,
+                        "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta/AlphaJournal-1.0.0-beta-windows-x64-setup.exe",
+                    },
+                ]
+            },
             commit_sha="abcdef1234567890",
         )
         self.assertIn("AlphaJournal v1.0.0-beta", notes)
         self.assertIn("beta pre-release", notes)
+        self.assertIn("Multi-platform CI/CD release pipeline.", notes)
+        self.assertIn("AlphaJournal-1.0.0-beta-macos-arm64.dmg", notes)
         self.assertIn("xattr -cr /Applications/AlphaJournal.app", notes)
         self.assertIn("SHA256SUMS.txt", notes)
+        # Platforms without attached binaries must not be hardcoded into install notes
+        self.assertNotIn("sudo apt install", notes)
+
+    def test_release_notes_cli_accepts_repo_after_subcommand_and_handles_partial_builds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            artifacts_path = root / "release-artifacts.json"
+            out_path = root / "RELEASE_NOTES.md"
+            artifacts_path.write_text(
+                json.dumps(
+                    {
+                        "artifacts": [
+                            {
+                                "filename": "AlphaJournal-1.0.0-beta-windows-x64-setup.exe",
+                                "platform": "windows",
+                                "format": "exe",
+                                "arch": "x64",
+                                "size_human": "20.00 MB",
+                                "signed": True,
+                                "primary": True,
+                                "url": "https://github.com/ExampleOrg/App/releases/download/v1.0.0-beta/AlphaJournal-1.0.0-beta-windows-x64-setup.exe",
+                            },
+                            {
+                                "filename": "AlphaJournal-1.0.0-beta-android-universal.apk",
+                                "platform": "android",
+                                "format": "apk",
+                                "arch": "universal",
+                                "size_human": "32.00 MB",
+                                "signed": True,
+                                "primary": True,
+                                "url": "https://github.com/ExampleOrg/App/releases/download/v1.0.0-beta/AlphaJournal-1.0.0-beta-android-universal.apk",
+                            },
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            rc = changelog_gen.main(
+                [
+                    "release-notes",
+                    "--changelog",
+                    str(ROOT / "CHANGELOG.md"),
+                    "--tag",
+                    "v1.0.0-beta",
+                    "--repo",
+                    "ExampleOrg/App",
+                    "--artifacts-json",
+                    str(artifacts_path),
+                    "--commit-sha",
+                    "1234567890abcdef",
+                    "--platform-status",
+                    "macos=failure",
+                    "--platform-status",
+                    "windows=success",
+                    "--platform-status",
+                    "android=success",
+                    "--out",
+                    str(out_path),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            rendered = out_path.read_text(encoding="utf-8")
+            self.assertIn("https://github.com/ExampleOrg/App/releases/download/v1.0.0-beta/SHA256SUMS.txt", rendered)
+            self.assertIn("Windows, Android", rendered)
+            self.assertIn("Platforms Not Attached in This Run", rendered)
+            self.assertIn("**macOS:** build `failure`", rendered)
+            self.assertNotIn("xattr -cr", rendered)
+            self.assertNotIn("Unsigned / Ad-hoc", rendered)
+            self.assertIn("Release Highlights & Changelog", rendered)
 
     def test_secret_redaction_strips_tokens(self):
         leaked = "fixed token=supersecret123 and key sk-live1234567890"

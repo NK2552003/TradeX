@@ -82,17 +82,26 @@ try {
   New-Item -ItemType Directory -Force -Path $PortableStage | Out-Null
   try {
     Copy-Item -Path (Join-Path $ReleaseDir "*") -Destination $PortableStage -Recurse -Force
+    $RepoSlug = if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_REPOSITORY)) {
+      $env:GITHUB_REPOSITORY
+    } else {
+      (python3 -c "import sys; sys.path.insert(0, 'scripts/release'); from version_manager import resolve_repo; print(resolve_repo())").Trim()
+    }
+    $SmartScreenNote = if ($SignTool) {
+      "3. This build is Authenticode signed."
+    } else {
+      "3. If Windows Defender SmartScreen prompts for an unsigned build,`r`n   select `"More info`" -> `"Run anyway`"."
+    }
     @"
 AlphaJournal $Version (build $BuildNumber) - Windows x64 Portable
 ==================================================================
 
 1. Extract this entire folder (keep AlphaJournal.exe, all .dll files, and data\ together).
 2. Run AlphaJournal.exe.
-3. If Windows Defender SmartScreen prompts for an unsigned beta build,
-   select "More info" -> "Run anyway".
+$SmartScreenNote
 
 Release notes & updates:
-https://github.com/NK2552003/TradeX/releases/tag/v$Version
+https://github.com/$RepoSlug/releases/tag/v$Version
 "@ | Set-Content -Path (Join-Path $PortableStage "README-Portable.txt") -Encoding UTF8
 
     $ZipPath = Join-Path $DistDir "AlphaJournal-$Version-windows-x64-portable.zip"

@@ -112,19 +112,22 @@ trap 'rm -rf "$STAGE_DIR"' EXIT
 cp -R "$APP_PATH" "$STAGE_DIR/AlphaJournal.app"
 ln -s /Applications "$STAGE_DIR/Applications"
 
+REPO_SLUG="${GITHUB_REPOSITORY:-$(python3 -c 'import sys; sys.path.insert(0, "scripts/release"); from version_manager import resolve_repo; print(resolve_repo())')}"
+if [[ -n "${MACOS_SIGN_IDENTITY:-}" ]]; then
+  SIGNING_NOTE="2. This build is Developer ID signed."
+else
+  SIGNING_NOTE=$'2. This is an unsigned / ad-hoc signed build.\n   If macOS Gatekeeper warns that the developer cannot be verified:\n   - Right-click AlphaJournal.app in Applications and choose "Open", OR\n   - Open Terminal and run:\n       xattr -cr /Applications/AlphaJournal.app'
+fi
+
 cat > "$STAGE_DIR/README-Install.txt" <<EOF
 AlphaJournal ${VERSION} (build ${BUILD_NUMBER}) - macOS (${ARCH})
 =================================================================
 
 1. Drag AlphaJournal.app into the Applications folder.
-2. This is a local unsigned / ad-hoc signed beta build.
-   If macOS Gatekeeper warns that the developer cannot be verified:
-   - Right-click AlphaJournal.app in Applications and choose "Open", OR
-   - Open Terminal and run:
-       xattr -cr /Applications/AlphaJournal.app
+${SIGNING_NOTE}
 
 Release notes & updates:
-https://github.com/NK2552003/TradeX/releases/tag/v${VERSION}
+https://github.com/${REPO_SLUG}/releases/tag/v${VERSION}
 EOF
 
 # Generate .VolumeIcon.icns from the app iconset when iconutil is available

@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +15,34 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PUBSPEC = ROOT / "pubspec.yaml"
 DEFAULT_REPO = "NK2552003/TradeX"
+
+_GITHUB_REMOTE_RE = re.compile(
+    r"(?:github\.com[:/])([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git)?/?$"
+)
+
+
+def resolve_repo(override: str | None = None, *, cwd: Path = ROOT) -> str:
+    """Resolve `owner/repo` dynamically from override, GITHUB_REPOSITORY, or git origin."""
+    if override and override.strip():
+        return override.strip()
+    env_repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    if env_repo:
+        return env_repo
+    try:
+        proc = subprocess.run(
+            ["git", "remote", "get-url", "origin"],
+            cwd=cwd,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        remote = proc.stdout.strip()
+        match = _GITHUB_REMOTE_RE.search(remote)
+        if match:
+            return match.group(1)
+    except (subprocess.CalledProcessError, FileNotFoundError):
+        pass
+    return DEFAULT_REPO
 
 VERSION_LINE_RE = re.compile(r"^(version:\s*)([^\s#]+)(.*)$", re.MULTILINE)
 SEMVER_RE = re.compile(

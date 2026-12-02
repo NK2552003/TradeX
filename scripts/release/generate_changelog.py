@@ -10,7 +10,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from version_manager import DEFAULT_REPO, AppVersion, read_pubspec_app_version
+from version_manager import AppVersion, read_pubspec_app_version, resolve_repo
 
 ROOT = Path(__file__).resolve().parents[2]
 CHANGELOG_PATH = ROOT / "CHANGELOG.md"
@@ -113,9 +113,10 @@ def promote_changelog(
     *,
     version: AppVersion,
     release_date: str | None = None,
-    repo: str = DEFAULT_REPO,
+    repo: str | None = None,
 ) -> str:
     """Promote [Unreleased] into a dated release entry, keeping [Unreleased] ready."""
+    resolved_repo = resolve_repo(repo)
     date_str = release_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     if re.search(rf"^## \[{re.escape(version.semver)}\]", changelog_text, re.MULTILINE):
         return changelog_text
@@ -164,15 +165,15 @@ def promote_changelog(
     prev_tag = f"v{prior_releases[0]}" if prior_releases else None
 
     existing_links["Unreleased"] = (
-        f"https://github.com/{repo}/compare/{version.tag}...HEAD"
+        f"https://github.com/{resolved_repo}/compare/{version.tag}...HEAD"
     )
     if prev_tag:
         existing_links[version.semver] = (
-            f"https://github.com/{repo}/compare/{prev_tag}...{version.tag}"
+            f"https://github.com/{resolved_repo}/compare/{prev_tag}...{version.tag}"
         )
     else:
         existing_links[version.semver] = (
-            f"https://github.com/{repo}/releases/tag/{version.tag}"
+            f"https://github.com/{resolved_repo}/releases/tag/{version.tag}"
         )
 
     links_block = "\n".join(
@@ -254,6 +255,103 @@ def collect_git_changes(
     return previous_tag, grouped
 
 
+PLATFORM_SHORT_NAMES = {
+    "macos": "macOS",
+    "windows": "Windows",
+    "linux": "Linux",
+    "android": "Android",
+    "ios": "iOS",
+    "web": "Web",
+}
+
+
+def _parse_platform_statuses(raw_items: list[str] | None) -> dict[str, str]:
+    statuses: dict[str, str] = {}
+    for entry in raw_items or []:
+        if "=" not in entry:
+            continue
+        key, value = entry.split("=", 1)
+        plat = key.strip().lower()
+        status = value.strip().lower()
+        if plat and status:
+            statuses[plat] = status
+    return statuses
+
+
+def _render_dynamic_install_notes(by_platform: dict[str, list[dict]]) -> list[str]:
+    """Emit installation & checksum notes strictly for platforms actually attached."""
+    notes: list[str] = []
+    if "macos" in by_platform:
+        items = by_platform["macos"]
+        dmg = next((i for i in items if i.get("format") == "dmg"), items[0])
+        if dmg.get("signed"):
+            notes.append(
+                f"- **macOS (`{dmg['filename']}`):** Open the disk image and drag **AlphaJournal.app** into **Applications**."
+            )
+        else:
+            notes.extend(
+                [
+                    f"- **macOS (`{dmg['filename']}` — unsigned/ad-hoc):** Open the `.dmg` and drag **AlphaJournal.app** into **Applications**. If macOS Gatekeeper prompts on first launch, right-click **AlphaJournal.app → Open**, or run:",
+                    "  ```bash",
+                    "  xattr -cr /Applications/AlphaJournal.app",
+                    "  ```",
+                ]
+            )
+    if "windows" in by_platform:
+        items = by_platform["windows"]
+        exe = next((i for i in items if i.get("format") == "exe"), None)
+        z = next((i for i in items if i.get("format") == "zip"), None)
+        parts: list[str] = []
+        if exe:
+            if exe.get("signed"):
+                parts.append(f"Run `{exe['filename']}`")
+            else:
+                parts.append(
+                    f"Run `{exe['filename']}` (click *More info → Run anyway* if SmartScreen prompts for an unsigned installer)"
+                )
+        if z:
+            parts.append(f"or unzip `{z['filename']}` and launch `AlphaJournal.exe`")
+        if parts:
+            notes.append(f"- **Windows:** {', '.join(parts)}.")
+    if "linux" in by_platform:
+        items = by_platform["linux"]
+        by_fmt = {i.get("format"): i["filename"] for i in items}
+        notes.append("- **Linux:**")
+        if "appimage" in by_fmt:
+            f = by_fmt["appimage"]
+            notes.append(f"  - AppImage: `chmod +x {f} && ./{f}`")
+        if "deb" in by_fmt:
+            notes.append(f"  - Debian/Ubuntu: `sudo apt install ./{by_fmt['deb']}`")
+        if "rpm" in by_fmt:
+            notes.append(f"  - Fedora/RHEL: `sudo dnf install ./{by_fmt['rpm']}`")
+        if "tar.gz" in by_fmt:
+            notes.append(
+                f"  - Portable tarball: `tar -xzf {by_fmt['tar.gz']} && ./AlphaJournal/AlphaJournal`"
+            )
+    if "android" in by_platform:
+        items = by_platform["android"]
+        primary = next((i for i in items if i.get("primary")), items[0])
+        notes.append(
+            f"- **Android:** Install `{primary['filename']}` (or the matching split-ABI APK). Enable *Install unknown apps* when sideloading outside Google Play."
+        )
+    if "ios" in by_platform:
+        items = by_platform["ios"]
+        ipa = items[0]
+        if ipa.get("signed"):
+            notes.append(f"- **iOS:** Install `{ipa['filename']}`.")
+        else:
+            notes.append(
+                f"- **iOS (`{ipa['filename']}` — unsigned):** Re-sign with your Apple Developer certificate / provisioning profile before installing on a device."
+            )
+    if "web" in by_platform:
+        items = by_platform["web"]
+        fnames = " / ".join(f"`{i['filename']}`" for i in items)
+        notes.append(
+            f"- **Web:** Live at `https://app.alphajournal.in` (static release archives: {fnames})."
+        )
+    return notes
+
+
 def render_release_notes(
     *,
     version: AppVersion,
@@ -262,8 +360,10 @@ def render_release_notes(
     previous_tag: str | None = None,
     git_changes: dict[str, list[str]] | None = None,
     commit_sha: str | None = None,
-    repo: str = DEFAULT_REPO,
+    repo: str | None = None,
+    platform_statuses: dict[str, str] | None = None,
 ) -> str:
+    resolved_repo = resolve_repo(repo)
     date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     lines: list[str] = []
 
@@ -280,26 +380,48 @@ def render_release_notes(
     lines.append(" · ".join(meta_parts))
     lines.append("")
 
+    artifacts = (artifacts_meta or {}).get("artifacts", [])
+    by_platform: dict[str, list[dict]] = {}
+    for item in artifacts:
+        by_platform.setdefault(item.get("platform", "other"), []).append(item)
+
+    platform_order = ("macos", "windows", "linux", "android", "ios", "web", "other")
+    attached_platforms = [
+        PLATFORM_SHORT_NAMES[p]
+        for p in platform_order
+        if p in by_platform and p in PLATFORM_SHORT_NAMES
+    ]
+    has_unsigned_installers = any(
+        not item.get("signed", False)
+        for item in artifacts
+        if item.get("platform") != "web"
+    )
+
     if version.is_prerelease:
+        platform_clause = (
+            f" with builds attached for {', '.join(attached_platforms)}"
+            if attached_platforms
+            else ""
+        )
+        signing_clause = (
+            " Attached native installers marked **Unsigned / Ad-hoc** require the platform install notes below."
+            if has_unsigned_installers
+            else ""
+        )
         lines.extend(
             [
                 "> [!NOTE]",
-                f"> This is a **{version.channel} pre-release** (`{version.pubspec_version}`) containing the full AlphaJournal feature set for early testing across macOS, Windows, Linux, Android, iOS, and Web. Desktop and mobile installers in this beta build are currently unsigned/ad-hoc signed; see installation notes below.",
+                f"> This is a **{version.channel} pre-release** (`{version.pubspec_version}`){platform_clause}.{signing_clause}",
                 "",
             ]
         )
 
-    # Downloads matrix
-    artifacts = (artifacts_meta or {}).get("artifacts", [])
+    # Downloads matrix (strictly reflecting attached artifacts)
     if artifacts:
         lines.append("## Downloads & Platform Matrix")
         lines.append("")
-        by_platform: dict[str, list[dict]] = {}
-        for item in artifacts:
-            by_platform.setdefault(item.get("platform", "other"), []).append(item)
 
-        order = ("macos", "windows", "linux", "android", "ios", "web", "other")
-        for plat in order:
+        for plat in platform_order:
             items = by_platform.get(plat)
             if not items:
                 continue
@@ -320,18 +442,36 @@ def render_release_notes(
                 )
             lines.append("")
 
+        # If CI provided per-platform statuses and any platform did not attach
+        # in this run, surface that cleanly without failing the release.
+        if platform_statuses:
+            unavailable = [
+                (p, platform_statuses[p])
+                for p in ("macos", "windows", "linux", "android", "ios", "web")
+                if p in platform_statuses and p not in by_platform
+            ]
+            if unavailable:
+                lines.append("### Platforms Not Attached in This Run")
+                lines.append("")
+                for plat, status in unavailable:
+                    label = PLATFORM_SHORT_NAMES.get(plat, plat.title())
+                    lines.append(
+                        f"- **{label}:** build `{status}` (will attach automatically once its CI build succeeds and publishes to `{version.tag}`)"
+                    )
+                lines.append("")
+
         lines.extend(
             [
                 "### Checksums & Update Metadata",
                 "",
-                f"- [`SHA256SUMS.txt`](https://github.com/{repo}/releases/download/{version.tag}/SHA256SUMS.txt) — SHA-256 checksums for every attached binary",
-                f"- [`app-update.json`](https://github.com/{repo}/releases/download/{version.tag}/app-update.json) — AlphaJournal in-app **Check for updates** manifest",
-                f"- [`release-artifacts.json`](https://github.com/{repo}/releases/download/{version.tag}/release-artifacts.json) — Machine-readable artifact catalog",
+                f"- [`SHA256SUMS.txt`](https://github.com/{resolved_repo}/releases/download/{version.tag}/SHA256SUMS.txt) — SHA-256 checksums for every attached binary",
+                f"- [`app-update.json`](https://github.com/{resolved_repo}/releases/download/{version.tag}/app-update.json) — AlphaJournal in-app **Check for updates** manifest",
+                f"- [`release-artifacts.json`](https://github.com/{resolved_repo}/releases/download/{version.tag}/release-artifacts.json) — Machine-readable artifact catalog",
                 "",
             ]
         )
 
-    # Changelog section
+    # Changelog section (sourced directly from CHANGELOG.md)
     changelog_body = extract_changelog_section(changelog_text, version.semver)
     if not changelog_body:
         changelog_body = extract_changelog_section(changelog_text, "Unreleased")
@@ -381,79 +521,106 @@ def render_release_notes(
 
     if previous_tag:
         lines.append(
-            f"**Full Changelog:** https://github.com/{repo}/compare/{previous_tag}...{version.tag}"
+            f"**Full Changelog:** https://github.com/{resolved_repo}/compare/{previous_tag}...{version.tag}"
         )
         lines.append("")
     else:
         lines.append(
-            f"**Commit Tree:** https://github.com/{repo}/commits/{version.tag}"
+            f"**Commit Tree:** https://github.com/{resolved_repo}/commits/{version.tag}"
         )
         lines.append("")
 
-    # Installation instructions
-    lines.extend(
-        [
-            "## Installation Notes",
-            "",
-            "- **macOS (Unsigned Local `.dmg`):** Open the `.dmg`, drag **AlphaJournal.app** into **Applications**. On first launch, if macOS Gatekeeper warns about an unidentified developer, right-click **AlphaJournal.app → Open**, or run:",
-            "  ```bash",
-            "  xattr -cr /Applications/AlphaJournal.app",
-            "  ```",
-            "- **Windows (`.exe` / `.zip` / `.msix`):** Run `*-windows-x64-setup.exe` (click *More info → Run anyway* if SmartScreen prompts for an unsigned beta installer), or unzip `*-portable.zip` and launch `AlphaJournal.exe` directly.",
-            "- **Linux (`.AppImage` / `.deb` / `.rpm` / `.tar.gz`):**",
-            "  - AppImage: `chmod +x AlphaJournal-*.AppImage && ./AlphaJournal-*.AppImage`",
-            "  - Debian/Ubuntu: `sudo apt install ./AlphaJournal-*-linux-x64.deb`",
-            "  - Fedora/RHEL: `sudo dnf install ./AlphaJournal-*-linux-x64.rpm`",
-            "  - Portable tarball: `tar -xzf AlphaJournal-*-linux-x64.tar.gz && ./AlphaJournal/AlphaJournal`",
-            "- **Android (`.apk` / `.aab`):** Install `*-android-universal.apk` (or match your CPU ABI: `arm64-v8a` for modern phones). Enable *Install unknown apps* if sideloading outside Google Play.",
-            "- **Web:** Deployed via `https://app.alphajournal.in` (and archived as `*-web.tar.gz` / `*-web.zip`).",
-            "",
-            "## Checksum Verification",
-            "",
-            "```bash",
-            "# macOS",
-            "shasum -a 256 -c SHA256SUMS.txt --ignore-missing",
-            "",
-            "# Linux",
-            "sha256sum -c --ignore-missing SHA256SUMS.txt",
-            "```",
-            "",
-            "```powershell",
-            "# Windows (PowerShell)",
-            "Get-FileHash .\\AlphaJournal-*-windows-x64-setup.exe -Algorithm SHA256",
-            "```",
-            "",
-        ]
-    )
+    # Dynamic installation & checksum instructions strictly for attached platforms
+    install_notes = _render_dynamic_install_notes(by_platform)
+    if install_notes:
+        lines.append("## Installation Notes")
+        lines.append("")
+        lines.extend(install_notes)
+        lines.append("")
+
+    if artifacts:
+        lines.append("## Checksum Verification")
+        lines.append("")
+        unix_checks: list[str] = []
+        if "macos" in by_platform:
+            unix_checks.extend(
+                ["# macOS", "shasum -a 256 -c SHA256SUMS.txt --ignore-missing"]
+            )
+        if "linux" in by_platform or not unix_checks:
+            if unix_checks:
+                unix_checks.append("")
+            unix_checks.extend(
+                ["# Linux / POSIX", "sha256sum -c --ignore-missing SHA256SUMS.txt"]
+            )
+        lines.extend(["```bash", *unix_checks, "```", ""])
+        if "windows" in by_platform:
+            win_primary = next(
+                (i for i in by_platform["windows"] if i.get("primary")),
+                by_platform["windows"][0],
+            )
+            lines.extend(
+                [
+                    "```powershell",
+                    "# Windows (PowerShell)",
+                    f"Get-FileHash .\\{win_primary['filename']} -Algorithm SHA256",
+                    "```",
+                    "",
+                ]
+            )
 
     return "\n".join(lines).strip() + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Shared parser lets `--changelog` and `--repo` be passed either before or
+    # after the subcommand without argparse rejecting subcommand-level flags.
+    sub_common = argparse.ArgumentParser(add_help=False)
+    sub_common.add_argument("--changelog", type=Path, default=argparse.SUPPRESS)
+    sub_common.add_argument("--repo", default=argparse.SUPPRESS)
+
     parser = argparse.ArgumentParser(
         description="Changelog automation and GitHub Release notes generator for AlphaJournal"
     )
     parser.add_argument("--changelog", type=Path, default=CHANGELOG_PATH)
-    parser.add_argument("--repo", default=DEFAULT_REPO)
+    parser.add_argument("--repo", default=None)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    promote_p = sub.add_parser("promote", help="Promote [Unreleased] into a dated version entry")
+    promote_p = sub.add_parser(
+        "promote",
+        parents=[sub_common],
+        help="Promote [Unreleased] into a dated version entry",
+    )
     promote_p.add_argument("--version", default=None, help="Version (defaults to pubspec.yaml)")
     promote_p.add_argument("--date", default=None, help="Release date YYYY-MM-DD")
     promote_p.add_argument("--dry-run", action="store_true")
 
-    notes_p = sub.add_parser("release-notes", help="Generate GitHub Release Markdown")
+    notes_p = sub.add_parser(
+        "release-notes",
+        parents=[sub_common],
+        help="Generate GitHub Release Markdown",
+    )
     notes_p.add_argument("--tag", default=None)
     notes_p.add_argument("--artifacts-json", type=Path, default=None)
     notes_p.add_argument("--previous-tag", default=None)
     notes_p.add_argument("--commit-sha", default=None)
+    notes_p.add_argument(
+        "--platform-status",
+        action="append",
+        default=[],
+        help="Optional per-platform build status (e.g. macos=success, ios=failure)",
+    )
     notes_p.add_argument("--out", type=Path, default=None)
 
-    hl_p = sub.add_parser("highlights", help="Print JSON array of top release highlights")
+    hl_p = sub.add_parser(
+        "highlights",
+        parents=[sub_common],
+        help="Print JSON array of top release highlights",
+    )
     hl_p.add_argument("--version", default=None)
     hl_p.add_argument("--max-items", type=int, default=6)
 
     args = parser.parse_args(argv)
+    resolved_repo = resolve_repo(args.repo)
     pubspec_ver = read_pubspec_app_version()
     changelog_text = args.changelog.read_text(encoding="utf-8")
 
@@ -464,7 +631,7 @@ def main(argv: list[str] | None = None) -> int:
             else pubspec_ver
         )
         updated = promote_changelog(
-            changelog_text, version=ver, release_date=args.date, repo=args.repo
+            changelog_text, version=ver, release_date=args.date, repo=resolved_repo
         )
         if not args.dry_run:
             args.changelog.write_text(updated, encoding="utf-8")
@@ -499,7 +666,8 @@ def main(argv: list[str] | None = None) -> int:
             previous_tag=prev_tag,
             git_changes=git_changes,
             commit_sha=commit_sha,
-            repo=args.repo,
+            repo=resolved_repo,
+            platform_statuses=_parse_platform_statuses(args.platform_status),
         )
         if args.out:
             args.out.parent.mkdir(parents=True, exist_ok=True)
