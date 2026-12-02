@@ -135,7 +135,7 @@ class CustomerQuotaUsage {
       ),
     );
     if (result.userId == signedInId) {
-      AppSession.instance.changeTier(result.tier);
+      AppSession.instance.setAuthoritativeTier(result.tier);
       AppSession.instance.updateAiQuota(
         used: result.aiQueriesUsed,
         limit: result.aiQueriesLimit,

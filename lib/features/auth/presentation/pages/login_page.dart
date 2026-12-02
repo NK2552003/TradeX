@@ -459,13 +459,20 @@ class _LoginPageState extends State<LoginPage> {
                                                   helper:
                                                       'Required for administrative operations',
                                                   child: UiInput(
-                                                    value: _adminKeyController
-                                                        .text,
+                                                    controller:
+                                                        _adminKeyController,
                                                     hintText: 'ADM-XXXX-KEY',
-                                                    onChanged: (v) =>
-                                                        _adminKeyController
-                                                                .text =
-                                                            v,
+                                                    obscure: true,
+                                                    onChanged: (_) {
+                                                      if (_errorText != null) {
+                                                        setState(
+                                                          () =>
+                                                              _errorText = null,
+                                                        );
+                                                      }
+                                                    },
+                                                    onSubmitted: (_) =>
+                                                        _handleSubmit(),
                                                   ),
                                                 ),
                                                 SizedBox(
@@ -495,34 +502,39 @@ class _LoginPageState extends State<LoginPage> {
                                                 ),
                                               ),
 
-                                              // Divider
-                                              const UiDivider(
-                                                label: 'Or continue with',
-                                              ),
-                                              SizedBox(
-                                                height: context.sp(
-                                                  theme.spacing.md,
+                                              if (_selectedRole !=
+                                                  UserRole.userAdmin) ...[
+                                                // Divider
+                                                const UiDivider(
+                                                  label: 'Or continue with',
                                                 ),
-                                              ),
+                                                SizedBox(
+                                                  height: context.sp(
+                                                    theme.spacing.md,
+                                                  ),
+                                                ),
 
-                                              // Social Authentication Buttons Grid
-                                              UiButton(
-                                                label: 'Sign in with Google',
-                                                variant: UiVariant.outline,
-                                                intent: UiIntent.neutral,
-                                                size: UiSize.lg,
-                                                expand: true,
-                                                leading: const GoogleLogoMark(
-                                                  size: 20,
+                                                // Social Authentication Buttons Grid
+                                                UiButton(
+                                                  label: 'Sign in with Google',
+                                                  variant: UiVariant.outline,
+                                                  intent: UiIntent.neutral,
+                                                  size: UiSize.lg,
+                                                  expand: true,
+                                                  leading: const GoogleLogoMark(
+                                                    size: 20,
+                                                  ),
+                                                  onPressed: () =>
+                                                      _showSocialToast(
+                                                        'Google',
+                                                      ),
                                                 ),
-                                                onPressed: () =>
-                                                    _showSocialToast('Google'),
-                                              ),
-                                              SizedBox(
-                                                height: context.sp(
-                                                  theme.spacing.lg,
+                                                SizedBox(
+                                                  height: context.sp(
+                                                    theme.spacing.lg,
+                                                  ),
                                                 ),
-                                              ),
+                                              ],
 
                                               // Switch to Signup Link (hidden/disabled once 100-user cap is reached)
                                               if (_isSignupOpen)
@@ -699,6 +711,13 @@ class _LoginPageState extends State<LoginPage> {
 
   Future<void> _showSocialToast(String provider) async {
     if (_isLoading) return;
+    if (_selectedRole == UserRole.userAdmin) {
+      setState(
+        () => _errorText =
+            'Admin accounts must sign in with email, password, and Admin Security Clearance Key.',
+      );
+      return;
+    }
     setState(() {
       _isLoading = true;
       _errorText = null;

@@ -17,6 +17,7 @@ class PrivateMessagingGate extends StatefulWidget {
     super.key,
     required this.builder,
     this.onLogout,
+    this.onExit,
     this.onUnlocked,
     this.checkStatus,
     this.unlockWithPassphrase,
@@ -24,6 +25,11 @@ class PrivateMessagingGate extends StatefulWidget {
 
   final WidgetBuilder builder;
   final VoidCallback? onLogout;
+
+  /// Optional non-destructive back/exit callback that leaves this gated
+  /// surface (e.g. returns to Community/Workspace or closes a sheet) WITHOUT
+  /// unlocking the gate or signing out of the entire app.
+  final VoidCallback? onExit;
   final VoidCallback? onUnlocked;
   final PrivateMessagingStatusCheck? checkStatus;
   final PrivateMessagingUnlockAction? unlockWithPassphrase;
@@ -46,6 +52,11 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
   @override
   void initState() {
     super.initState();
+    if (widget.checkStatus == null) {
+      PrivateMessageService.instance.unlockRevision.addListener(
+        _onUnlockRevisionChanged,
+      );
+    }
     final fastUnlocked =
         widget.checkStatus == null &&
         PrivateMessageService.instance.isLocallyUnlockedFast;
@@ -54,9 +65,36 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
       _exists = true;
       _initializing = false;
       _loading = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _ready) widget.onUnlocked?.call();
+      });
       _verifySilentlyInBackground();
     } else {
       _check(initial: true);
+    }
+  }
+
+  void _onUnlockRevisionChanged() {
+    if (!mounted || widget.checkStatus != null) return;
+    final bool unlockedNow =
+        PrivateMessageService.instance.isLocallyUnlockedFast;
+    if (_ready && !unlockedNow) {
+      setState(() {
+        _ready = false;
+        _initializing = false;
+        _loading = false;
+      });
+      _check();
+    } else if (!_ready && unlockedNow && !_loading) {
+      setState(() {
+        _ready = true;
+        _exists = true;
+        _checkFailed = false;
+        _initializing = false;
+        _loading = false;
+        _error = '';
+      });
+      widget.onUnlocked?.call();
     }
   }
 
@@ -75,12 +113,17 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
         });
       }
     } catch (_) {
-      // Keep already-unlocked local identity active on transient network blips.
+      // Keep already-verified local identity active on transient network blips.
     }
   }
 
   @override
   void dispose() {
+    if (widget.checkStatus == null) {
+      PrivateMessageService.instance.unlockRevision.removeListener(
+        _onUnlockRevisionChanged,
+      );
+    }
     _passphraseController.dispose();
     _confirmationController.dispose();
     super.dispose();
@@ -199,12 +242,19 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
         await action(passphrase);
       } else {
         await PrivateMessageService.instance.unlock(passphrase);
+        if (!PrivateMessageService.instance.isLocallyUnlockedFast) {
+          throw StateError(
+            'Unable to verify your encryption key. Please try again.',
+          );
+        }
       }
       if (mounted) {
         _passphraseController.clear();
         _confirmationController.clear();
         setState(() {
           _ready = true;
+          _exists = true;
+          _error = '';
         });
         widget.onUnlocked?.call();
       }
@@ -212,6 +262,7 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
       debugPrint('[PrivateMessagingGate] Unlock failed: $error\n$stackTrace');
       if (mounted) {
         setState(() {
+          _ready = false;
           _error = error is StateError
               ? error.message.toString()
               : _describeError(error);
@@ -500,6 +551,18 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
             loading: _loading,
             onPressed: _loading ? null : () => _check(),
           ),
+          if (widget.onExit != null) ...<Widget>[
+            SizedBox(height: context.sp(theme.spacing.md)),
+            UiButton(
+              label: 'Back to workspace',
+              leadingIcon: Icons.arrow_back_rounded,
+              variant: UiVariant.outline,
+              intent: UiIntent.neutral,
+              size: UiSize.lg,
+              expand: true,
+              onPressed: _loading ? null : widget.onExit,
+            ),
+          ],
           if (widget.onLogout != null) ...<Widget>[
             SizedBox(height: context.sp(theme.spacing.md)),
             UiButton(
@@ -596,7 +659,20 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
                   onPressed: _loading ? null : () => _check(),
                 ),
               ),
-              if (widget.onLogout != null) ...<Widget>[
+              if (widget.onExit != null) ...<Widget>[
+                SizedBox(width: context.sp(theme.spacing.sm)),
+                Expanded(
+                  child: UiButton(
+                    label: 'Back',
+                    leadingIcon: Icons.arrow_back_rounded,
+                    variant: UiVariant.outline,
+                    intent: UiIntent.neutral,
+                    size: UiSize.md,
+                    expand: true,
+                    onPressed: _loading ? null : widget.onExit,
+                  ),
+                ),
+              ] else if (widget.onLogout != null) ...<Widget>[
                 SizedBox(width: context.sp(theme.spacing.sm)),
                 Expanded(
                   child: UiButton(
@@ -612,6 +688,18 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
               ],
             ],
           ),
+          if (widget.onExit != null && widget.onLogout != null) ...<Widget>[
+            SizedBox(height: context.sp(theme.spacing.sm)),
+            UiButton(
+              label: 'Sign out',
+              leadingIcon: Icons.logout_rounded,
+              variant: UiVariant.ghost,
+              intent: UiIntent.neutral,
+              size: UiSize.sm,
+              expand: true,
+              onPressed: _loading ? null : widget.onLogout,
+            ),
+          ],
         ],
       ],
     );

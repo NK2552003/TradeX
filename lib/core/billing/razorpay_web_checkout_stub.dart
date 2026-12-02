@@ -11,7 +11,7 @@ class RazorpayCheckoutModalResult {
     this.errorCode,
   });
 
-  /// 'success' | 'failed' | 'cancelled' | 'unavailable' | 'error'
+  /// 'success' | 'failed' | 'cancelled' | 'unavailable' | 'disabled' | 'error'
   final String status;
   final String? paymentId;
   final String? subscriptionId;
@@ -23,6 +23,7 @@ class RazorpayCheckoutModalResult {
   bool get isFailed => status == 'failed' || status == 'error';
   bool get isCancelled => status == 'cancelled';
   bool get isUnavailable => status == 'unavailable';
+  bool get isDisabled => status == 'disabled';
 }
 
 class RazorpayWebCheckout {

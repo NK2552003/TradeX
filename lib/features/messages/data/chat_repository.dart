@@ -42,10 +42,17 @@ class ChatRepositoryImpl implements ChatRepository {
     String context,
     String sender,
   ) async {
-    try {
-      if (!PrivateMessageService.instance.isLocallyUnlockedFast) {
-        await PrivateMessageService.instance.warmFromCache();
+    if (!PrivateMessageService.instance.isLocallyUnlockedFast) {
+      try {
+        final status = await PrivateMessageService.instance.checkStatus();
+        if (!status.unlocked) {
+          return 'Encrypted message — unlock history to view.';
+        }
+      } catch (_) {
+        return 'Encrypted message — unlock history to view.';
       }
+    }
+    try {
       return await PrivateMessageService.instance.decrypt(
         value,
         context,

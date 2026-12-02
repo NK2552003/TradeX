@@ -1,6 +1,7 @@
 import 'package:alphajournal/core/config/customer_data_policy.dart';
 import 'package:flutter/foundation.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/billing/billing_availability.dart';
 import 'package:alphajournal/core/config/env_config.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/core/config/customer_quota_usage.dart';
@@ -386,6 +387,9 @@ class BillingSettingsRepositoryImpl implements BillingSettingsRepository {
     String billingCycle, {
     String? referralCode,
   }) async {
+    if (BillingAvailability.isWebCheckoutDisabled) {
+      throw StateError(BillingAvailability.disabledErrorMessage);
+    }
     final normalizedTier = normalizePaidTier(tierId);
     final normalizedCycle = billingCycle == 'yearly' ? 'annual' : billingCycle;
     if (normalizedTier == null ||
@@ -434,6 +438,9 @@ class BillingSettingsRepositoryImpl implements BillingSettingsRepository {
         (serverKeyId != null && serverKeyId.trim().isNotEmpty)
         ? serverKeyId.trim()
         : EnvConfig.razorpayKeyId;
+    if (BillingAvailability.isCheckoutDisabledForKey(resolvedKeyId)) {
+      throw StateError(BillingAvailability.disabledErrorMessage);
+    }
     return CheckoutSession(
       sessionId: id,
       url: url,
@@ -452,6 +459,9 @@ class BillingSettingsRepositoryImpl implements BillingSettingsRepository {
     String? paymentId,
     String? signature,
   }) async {
+    if (BillingAvailability.isWebCheckoutDisabled) {
+      throw StateError(BillingAvailability.disabledErrorMessage);
+    }
     final client = SupabaseConfig.client;
     if (client?.auth.currentUser == null) {
       throw StateError('Sign in to verify your subscription.');

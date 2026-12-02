@@ -97,6 +97,7 @@ class MessagesRepository extends ChangeNotifier {
   }
 
   void _resetOnAccountSwitch() {
+    _fetchGeneration++;
     _threads.clear();
     _requests.clear();
     _messages.clear();
@@ -122,6 +123,16 @@ class MessagesRepository extends ChangeNotifier {
     notifyListeners();
   }
 
+  static bool _isEncryptedPlaceholder(String text) {
+    final trimmed = text.trim();
+    return trimmed.isEmpty ||
+        trimmed == 'Encrypted message' ||
+        trimmed == 'Encrypted conversation' ||
+        trimmed == 'Encrypted message — unlock history to view.' ||
+        trimmed == 'Encrypted message unavailable on this device.' ||
+        trimmed.startsWith(MessageCipher.prefix);
+  }
+
   void _onEncryptionUnlockChanged() {
     if (PrivateMessageService.instance.isLocallyUnlockedFast) {
       unawaited(redecryptLockedMessages());
@@ -130,32 +141,39 @@ class MessagesRepository extends ChangeNotifier {
 
   Future<ChatMessage> _decryptMessage(
     ChatMessage message,
-    String sender,
-  ) async {
+    String sender, {
+    String? contextOverride,
+  }) async {
     if (!message.body.startsWith(MessageCipher.prefix)) {
       _lockedRawPayloads.remove(message.id);
       return message;
     }
+    final String context =
+        contextOverride ?? 'chat/${message.threadId}/${message.id}';
     // Retain only the authenticated ciphertext envelope for cold-restart
     // cache hydration; decrypted plaintext is never written to SharedPreferences.
     _encryptedMessageCache[message.id] = (
       rawBody: message.body,
       senderId: sender,
+      context: context,
     );
+    if (decryptOverride == null &&
+        !PrivateMessageService.instance.isLocallyUnlockedFast) {
+      _lockedRawPayloads[message.id] = (
+        rawBody: message.body,
+        senderId: sender,
+        context: context,
+      );
+      return message.copyWith(
+        body: 'Encrypted message — unlock history to view.',
+      );
+    }
     try {
-      if (decryptOverride == null &&
-          !PrivateMessageService.instance.isLocallyUnlockedFast) {
-        await PrivateMessageService.instance.warmFromCache();
-      }
       final plain = decryptOverride != null
-          ? await decryptOverride!(
-              message.body,
-              'chat/${message.threadId}/${message.id}',
-              sender,
-            )
+          ? await decryptOverride!(message.body, context, sender)
           : await PrivateMessageService.instance.decrypt(
               message.body,
-              'chat/${message.threadId}/${message.id}',
+              context,
               sender,
             );
       _lockedRawPayloads.remove(message.id);
@@ -171,12 +189,13 @@ class MessagesRepository extends ChangeNotifier {
         sharedRef: payload.ref,
       );
     } catch (e) {
-      if (e is! FormatException) {
-        _lockedRawPayloads[message.id] = (
-          rawBody: message.body,
-          senderId: sender,
-        );
-      }
+      // Keep the raw ciphertext queued so post-unlock or key-recovery passes
+      // can always retry decryption instead of leaving texts permanently stuck.
+      _lockedRawPayloads[message.id] = (
+        rawBody: message.body,
+        senderId: sender,
+        context: context,
+      );
       if (_loggedDecryptFailures.add(message.id)) {
         debugPrint(
           '[MessagesRepository] decrypt deferred for ${message.id}: $e',
@@ -212,10 +231,15 @@ class MessagesRepository extends ChangeNotifier {
       <String, Future<void>>{};
   final Map<String, String> _lastUploadedPathByUrl = <String, String>{};
   final Map<String, String> _decryptedAttachmentDataByKey = <String, String>{};
-  final Map<String, ({String rawBody, String senderId})> _lockedRawPayloads =
-      <String, ({String rawBody, String senderId})>{};
-  final Map<String, ({String rawBody, String senderId})>
-  _encryptedMessageCache = <String, ({String rawBody, String senderId})>{};
+  final Map<String, ({String rawBody, String senderId, String context})>
+  _lockedRawPayloads =
+      <String, ({String rawBody, String senderId, String context})>{};
+  final Map<String, ({String rawBody, String senderId, String context})>
+  _encryptedMessageCache =
+      <String, ({String rawBody, String senderId, String context})>{};
+  int _fetchGeneration = 0;
+  bool _redecrypting = false;
+  bool _redecryptPending = false;
   String? _activeThreadId;
   RealtimeChannel? _realtimeChannel;
   RealtimeChannel? _activeThreadChannel;
@@ -404,12 +428,16 @@ class MessagesRepository extends ChangeNotifier {
     if (!_accessEnabled) return;
     if (!PrivateMessageService.instance.isLocallyUnlockedFast) {
       try {
-        await PrivateMessageService.instance.warmFromCache();
+        await PrivateMessageService.instance.checkStatus();
       } catch (_) {}
     }
     final bool hydrated = await hydrateFromPersistentCache();
     _subscribeRealtime();
-    if (hydrated && (_threads.isNotEmpty || _requests.isNotEmpty)) {
+    final bool hasCachedMessages = _messages.values.any((list) => list.isNotEmpty);
+    if (hydrated &&
+        (_threads.isNotEmpty || _requests.isNotEmpty) &&
+        hasCachedMessages &&
+        _lockedRawPayloads.isEmpty) {
       await syncIncremental();
     } else {
       await fetchFromSupabase();
@@ -987,11 +1015,14 @@ class MessagesRepository extends ChangeNotifier {
     final currentUserId = _resolveUserId();
     if (currentUserId.isEmpty) return;
 
+    final int fetchGen = ++_fetchGeneration;
     if (!PrivateMessageService.instance.isLocallyUnlockedFast) {
       try {
-        await PrivateMessageService.instance.warmFromCache();
+        await PrivateMessageService.instance.checkStatus();
       } catch (_) {}
     }
+    final int unlockRevAtStart =
+        PrivateMessageService.instance.unlockRevision.value;
 
     try {
       final threadRows = await client
@@ -1278,9 +1309,7 @@ class MessagesRepository extends ChangeNotifier {
             effectiveLastAt = latest.sentAt;
           }
           if (!_lockedRawPayloads.containsKey(latest.id)) {
-            if (effectivePreview.isEmpty ||
-                effectivePreview == 'Encrypted message' ||
-                effectivePreview.startsWith(MessageCipher.prefix)) {
+            if (_isEncryptedPlaceholder(effectivePreview)) {
               effectivePreview = _previewFor(latest);
             }
           }
@@ -1314,18 +1343,33 @@ class MessagesRepository extends ChangeNotifier {
         loadedMessages[threadId] = threadMsgs;
       }
 
-      if (_resolveUserId() != currentUserId) return;
+      if (_resolveUserId() != currentUserId || fetchGen != _fetchGeneration) {
+        return;
+      }
       _threads = loadedThreads;
       _requests = loadedRequests;
       _messages = loadedMessages;
       _lastSyncedAt = DateTime.now().toUtc();
       _schedulePersistCache();
       notifyListeners();
+
+      // If E2EE unlocked while this fetch was in-flight, immediately re-decrypt
+      // any messages that were populated as locked placeholders during the fetch.
+      if (PrivateMessageService.instance.unlockRevision.value !=
+              unlockRevAtStart &&
+          PrivateMessageService.instance.isLocallyUnlockedFast &&
+          _lockedRawPayloads.isNotEmpty) {
+        unawaited(redecryptLockedMessages(fetchRemote: false));
+      }
     } catch (e) {
       debugPrint(
         '[MessagesRepository] fetchFromSupabase notice: $e. Falling back to conversations table.',
       );
-      await _fetchFromConversationsTable(client, currentUserId);
+      await _fetchFromConversationsTable(
+        client,
+        currentUserId,
+        fetchGen: fetchGen,
+      );
       if (_threads.isEmpty && CustomerDataPolicy.allowDemo) {
         _threads = MessagesSeed.threads();
         _requests = MessagesSeed.requests();
@@ -1337,8 +1381,9 @@ class MessagesRepository extends ChangeNotifier {
 
   Future<void> _fetchFromConversationsTable(
     SupabaseClient client,
-    String currentUserId,
-  ) async {
+    String currentUserId, {
+    int? fetchGen,
+  }) async {
     try {
       final res = await client
           .from('conversations')
@@ -1420,30 +1465,20 @@ class MessagesRepository extends ChangeNotifier {
           final sentAt =
               DateTime.tryParse(m['created_at']?.toString() ?? '') ??
               DateTime.now();
-          String content;
-          try {
-            content = await PrivateMessageService.instance.decrypt(
-              rawBody,
-              'legacy/$convId/$mId',
-              senderId,
-            );
-          } catch (_) {
-            content = PrivateMessageService.instance.isLocallyUnlockedFast
-                ? 'Encrypted message unavailable on this device.'
-                : 'Encrypted message — unlock history to view.';
-          }
-          lastPreview = content;
-          lastAt = sentAt;
-
-          threadMsgs.add(
+          final decryptedMsg = await _decryptMessage(
             ChatMessage(
               id: mId,
               threadId: convId,
-              body: content,
+              body: rawBody,
               fromMe: senderId == currentUserId,
               sentAt: sentAt,
             ),
+            senderId,
+            contextOverride: 'legacy/$convId/$mId',
           );
+          lastPreview = _previewFor(decryptedMsg);
+          lastAt = sentAt;
+          threadMsgs.add(decryptedMsg);
         }
 
         loadedMessages[convId] = threadMsgs;
@@ -1458,7 +1493,10 @@ class MessagesRepository extends ChangeNotifier {
         );
       }
 
-      if (_resolveUserId() != currentUserId) return;
+      if (_resolveUserId() != currentUserId ||
+          (fetchGen != null && fetchGen != _fetchGeneration)) {
+        return;
+      }
       if (loadedThreads.isNotEmpty) {
         _threads = loadedThreads;
         _messages = loadedMessages;
@@ -1471,46 +1509,83 @@ class MessagesRepository extends ChangeNotifier {
 
   /// Re-decrypts any cached locked messages in-memory immediately upon E2EE
   /// unlock and triggers a background sync + realtime reconnect.
-  Future<void> redecryptLockedMessages() async {
-    if (_lockedRawPayloads.isNotEmpty) {
-      var changed = false;
-      final snapshot = Map<String, ({String rawBody, String senderId})>.from(
-        _lockedRawPayloads,
-      );
-      for (final entry in _messages.entries) {
-        final threadId = entry.key;
-        final list = entry.value;
-        for (var i = 0; i < list.length; i++) {
-          final current = list[i];
-          final locked = snapshot[current.id];
-          if (locked == null) continue;
-          final decrypted = await _decryptMessage(
-            current.copyWith(body: locked.rawBody),
-            locked.senderId,
-          );
-          if (!_lockedRawPayloads.containsKey(decrypted.id)) {
-            list[i] = decrypted;
-            changed = true;
+  Future<void> redecryptLockedMessages({bool fetchRemote = true}) async {
+    if (_redecrypting) {
+      _redecryptPending = true;
+      return;
+    }
+    _redecrypting = true;
+    try {
+      do {
+        _redecryptPending = false;
+        final candidates =
+            <String, ({String rawBody, String senderId, String context})>{
+              ..._lockedRawPayloads,
+            };
+        for (final list in _messages.values) {
+          for (final msg in list) {
+            if (!candidates.containsKey(msg.id) &&
+                _isEncryptedPlaceholder(msg.body)) {
+              final cached = _encryptedMessageCache[msg.id];
+              if (cached != null) {
+                candidates[msg.id] = cached;
+              }
+            }
           }
         }
-        if (list.isNotEmpty && !_lockedRawPayloads.containsKey(list.last.id)) {
-          final latest = list.last;
-          _touchThread(
-            threadId,
-            preview: _previewFor(latest),
-            fromMe: latest.fromMe,
-            status: latest.status,
-            at: latest.sentAt,
-          );
+
+        if (candidates.isNotEmpty) {
+          var changed = false;
+          for (final entry in _messages.entries) {
+            final threadId = entry.key;
+            final list = entry.value;
+            for (var i = 0; i < list.length; i++) {
+              final current = list[i];
+              final locked = candidates[current.id];
+              if (locked == null) continue;
+              _loggedDecryptFailures.remove(current.id);
+              final decrypted = await _decryptMessage(
+                current.copyWith(body: locked.rawBody),
+                locked.senderId,
+                contextOverride: locked.context,
+              );
+              if (!_lockedRawPayloads.containsKey(decrypted.id)) {
+                list[i] = decrypted;
+                changed = true;
+              }
+            }
+            if (list.isNotEmpty &&
+                !_lockedRawPayloads.containsKey(list.last.id)) {
+              final latest = list.last;
+              final existingThread = threadById(threadId);
+              final nextPreview = _previewFor(latest);
+              if (existingThread == null ||
+                  _isEncryptedPlaceholder(existingThread.lastMessagePreview) ||
+                  existingThread.lastMessagePreview != nextPreview) {
+                _touchThread(
+                  threadId,
+                  preview: nextPreview,
+                  fromMe: latest.fromMe,
+                  status: latest.status,
+                  at: latest.sentAt,
+                );
+                changed = true;
+              }
+            }
+          }
+          if (changed) {
+            _schedulePersistCache();
+            notifyListeners();
+          }
         }
+      } while (_redecryptPending);
+
+      if (fetchRemote && _canUseSupabase && _resolveUserId().isNotEmpty) {
+        ensureRealtimeSubscribed();
+        await fetchFromSupabase();
       }
-      if (changed) {
-        notifyListeners();
-      }
-    }
-    if (_canUseSupabase && _resolveUserId().isNotEmpty) {
-      ensureRealtimeSubscribed();
-      await fetchFromSupabase();
+    } finally {
+      _redecrypting = false;
     }
   }
 

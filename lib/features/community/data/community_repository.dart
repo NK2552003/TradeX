@@ -7605,10 +7605,14 @@ class CommunityRepository extends ChangeNotifier {
     required List<CommunityPost> posts,
     List<CommunityAuthor>? suggestedTraders,
     DateTime? watermark,
+    bool? hasMorePosts,
   }) {
     _forYouPosts = List<CommunityPost>.from(posts);
     if (suggestedTraders != null) {
       _suggestedTraders = List<CommunityAuthor>.from(suggestedTraders);
+    }
+    if (hasMorePosts != null) {
+      _hasMorePosts = hasMorePosts;
     }
     _feedWatermarkCreatedAt =
         watermark ?? _computeNewestPostCreatedAt(_forYouPosts);

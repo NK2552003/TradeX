@@ -59,12 +59,14 @@ Widget _wrap(
   double width = 1280,
   double height = 900,
   double textScale = 1.0,
+  EdgeInsets padding = EdgeInsets.zero,
 }) {
   return MaterialApp(
     theme: ThemeData.dark(useMaterial3: true),
     home: MediaQuery(
       data: MediaQueryData(
         size: Size(width, height),
+        padding: padding,
         textScaler: TextScaler.linear(textScale),
       ),
       child: UiThemeScope(
@@ -1345,6 +1347,180 @@ void main() {
         final second = UiRemoteImage.decodeDataUriBytes(dataUri);
         expect(first, isNotNull);
         expect(identical(first, second), isTrue);
+      },
+    );
+
+    testWidgets(
+      'CommunityFeedList preserves bottom padding below closed frame at end of tall feed without clipping footer or shifting scroll extent',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(1100, 700));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final me = _author('me-bottom', 'Nitish', 'nitish');
+        final posts = List<CommunityPost>.generate(
+          10,
+          (int i) => CommunityPost(
+            id: 'bottom-pad-post-$i',
+            author: me,
+            body:
+                'Market note #$i: verifying that reaching the final footer leaves clean bottom padding below the closed rounded border.',
+            createdAt: DateTime.now().subtract(Duration(minutes: i * 3)),
+          ),
+        );
+        final repo = CommunityRepository(autoFetch: false);
+        addTearDown(repo.dispose);
+        repo.seedFeedForTesting(posts: posts, hasMorePosts: false);
+        final controller = ScrollController();
+        addTearDown(controller.dispose);
+
+        await tester.pumpWidget(
+          _wrap(
+            CommunityFeedList(
+              controller: controller,
+              posts: posts,
+              repository: repo,
+              currentUser: me,
+            ),
+            width: 1100,
+            height: 700,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final frameFinder = find.byType(CommunityScrollFramedContainer);
+        final frameWidget = tester.widget<CommunityScrollFramedContainer>(
+          frameFinder,
+        );
+        final frameRect = tester.getRect(frameFinder);
+        expect(frameWidget.initiallyClosedBottom, isFalse);
+        expect(frameWidget.bottomInsetWhenClosed, greaterThan(10.0));
+
+        ClipRRect currentClip() => tester.widget<ClipRRect>(
+          find
+              .descendant(of: frameFinder, matching: find.byType(ClipRRect))
+              .first,
+        );
+
+        // At top of a tall feed, frame stays open flush to the bottom edge.
+        final topClip = currentClip();
+        expect(topClip.clipBehavior, Clip.hardEdge);
+        final RRect topRRect = topClip.clipper!.getClip(frameRect.size);
+        expect(topRRect.bottom, closeTo(frameRect.height, 0.5));
+        expect(topRRect.blRadiusY, closeTo(0.0, 0.5));
+
+        expect(controller.position.maxScrollExtent, greaterThan(100.0));
+
+        // Scroll iteratively until SliverList lays out the final item + footer.
+        for (int i = 0; i < 6; i++) {
+          controller.jumpTo(controller.position.maxScrollExtent);
+          await tester.pump();
+          if (controller.position.extentAfter <= 0.1 &&
+              find.text("You're all caught up").evaluate().isNotEmpty) {
+            break;
+          }
+        }
+        final double maxExtentAtEnd = controller.position.maxScrollExtent;
+        await tester.pumpAndSettle();
+
+        final caughtUpFinder = find.text("You're all caught up");
+        expect(caughtUpFinder, findsOneWidget);
+
+        // Closing the bottom border must NOT change maxScrollExtent (no relayout/oscillation).
+        expect(
+          controller.position.maxScrollExtent,
+          closeTo(maxExtentAtEnd, 0.5),
+        );
+
+        final bottomClip = currentClip();
+        expect(bottomClip.clipBehavior, Clip.hardEdge);
+        final RRect bottomRRect = bottomClip.clipper!.getClip(frameRect.size);
+        expect(
+          frameRect.height - bottomRRect.bottom,
+          closeTo(frameWidget.bottomInsetWhenClosed, 0.5),
+        );
+        expect(bottomRRect.blRadiusY, greaterThan(0.0));
+
+        // Footer sits cleanly above the closed rounded bottom border.
+        final double clippedBottomY = frameRect.top + bottomRRect.bottom;
+        expect(
+          tester.getBottomLeft(caughtUpFinder).dy,
+          lessThan(clippedBottomY),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'CommunityFeedList honors mobile safe-area bottom padding below closed frame without scroll oscillation',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(390, 720));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final me = _author('me-mobile-bottom', 'Nitish', 'nitish');
+        final posts = List<CommunityPost>.generate(
+          8,
+          (int i) => CommunityPost(
+            id: 'mobile-pad-post-$i',
+            author: me,
+            body:
+                'Mobile feed item #$i testing safe-area bottom inset clearance.',
+            createdAt: DateTime.now().subtract(Duration(minutes: i * 4)),
+          ),
+        );
+        final repo = CommunityRepository(autoFetch: false);
+        addTearDown(repo.dispose);
+        repo.seedFeedForTesting(posts: posts, hasMorePosts: false);
+        final controller = ScrollController();
+        addTearDown(controller.dispose);
+
+        await tester.pumpWidget(
+          _wrap(
+            CommunityFeedList(
+              controller: controller,
+              posts: posts,
+              repository: repo,
+              currentUser: me,
+            ),
+            width: 390,
+            height: 720,
+            padding: const EdgeInsets.only(bottom: 34),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final frameFinder = find.byType(CommunityScrollFramedContainer);
+        final frameWidget = tester.widget<CommunityScrollFramedContainer>(
+          frameFinder,
+        );
+        expect(frameWidget.bottomInsetWhenClosed, greaterThanOrEqualTo(42.0));
+
+        for (int i = 0; i < 6; i++) {
+          controller.jumpTo(controller.position.maxScrollExtent);
+          await tester.pump();
+          if (controller.position.extentAfter <= 0.1 &&
+              find.text("You're all caught up").evaluate().isNotEmpty) {
+            break;
+          }
+        }
+        final double maxExtentAtEnd = controller.position.maxScrollExtent;
+        await tester.pumpAndSettle();
+
+        final frameRect = tester.getRect(frameFinder);
+        final bottomClip = tester.widget<ClipRRect>(
+          find
+              .descendant(of: frameFinder, matching: find.byType(ClipRRect))
+              .first,
+        );
+        final RRect bottomRRect = bottomClip.clipper!.getClip(frameRect.size);
+        expect(
+          frameRect.height - bottomRRect.bottom,
+          closeTo(frameWidget.bottomInsetWhenClosed, 0.5),
+        );
+        expect(
+          controller.position.maxScrollExtent,
+          closeTo(maxExtentAtEnd, 0.5),
+        );
+        expect(tester.takeException(), isNull);
       },
     );
   });

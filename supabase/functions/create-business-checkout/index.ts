@@ -15,6 +15,30 @@ const ALLOWED_CHECKOUT_HOSTS = new Set([
   'api.razorpay.com',
 ]);
 
+export function isTestRazorpayKey(keyId: string | null | undefined): boolean {
+  const normalized = String(keyId ?? '').trim().toLowerCase();
+  return normalized.length === 0 || !normalized.startsWith('rzp_live_');
+}
+
+export function isProductionWebHostname(hostname: string | null | undefined): boolean {
+  const normalized = String(hostname ?? '').trim().toLowerCase();
+  return normalized === 'alphajournal.in' || normalized.endsWith('.alphajournal.in');
+}
+
+export function isProductionWebRequest(request: Request): boolean {
+  for (const headerName of ['origin', 'referer']) {
+    const raw = request.headers.get(headerName);
+    if (!raw) continue;
+    try {
+      const host = new URL(raw).hostname;
+      if (isProductionWebHostname(host)) return true;
+    } catch {
+      // Ignore malformed header values.
+    }
+  }
+  return false;
+}
+
 function reply(status: number, body: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), { status, headers });
 }
@@ -182,6 +206,21 @@ export async function handleCheckoutRequest(
 
   if (body.action === 'cancel') {
     return await handleCancelSubscription(user.id, service, razorpayHeaders, logger);
+  }
+
+  // Block test-mode Razorpay checkout and verification when invoked from
+  // production alphajournal.in web origins so test keys cannot activate live
+  // web subscriptions. Automatically re-enables once rzp_live_* keys are set.
+  if (isTestRazorpayKey(keyId) && isProductionWebRequest(request)) {
+    logger.log('warn', 'test_keys_disabled_on_production', {
+      action: body.action ?? 'create_checkout',
+      origin: request.headers.get('origin') ?? request.headers.get('referer') ?? '',
+    });
+    return reply(503, {
+      error:
+        'Paid plan checkout is temporarily disabled on alphajournal.in while billing is in test mode.',
+      error_code: 'test_keys_disabled_on_production',
+    });
   }
 
   if (body.action === 'verify') {

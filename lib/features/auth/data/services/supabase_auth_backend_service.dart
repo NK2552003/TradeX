@@ -1,6 +1,8 @@
 import 'package:alphajournal/core/cache/stale_cache_store.dart';
+import 'package:alphajournal/core/data/app_session.dart';
 import 'package:alphajournal/core/notifications/push_service.dart';
 import 'package:alphajournal/features/market_data/data/asset_market_repository.dart';
+import 'package:alphajournal/features/settings/data/repositories/profile_settings_repository.dart';
 import 'package:alphajournal/core/privacy/legal_consent_record.dart';
 import 'package:alphajournal/core/privacy/legal_consent_repository.dart';
 import 'package:alphajournal/features/affiliate_program/data/affiliate_attribution.dart';
@@ -415,6 +417,12 @@ class SupabaseAuthBackendService implements AuthRepository {
     }
 
     final client = SupabaseConfig.client!;
+    if (role == UserRole.userAdmin && (adminKey?.trim().isEmpty ?? true)) {
+      return AuthResult.failure(
+        'Admin Security Clearance Key is required for User Admin sign in.',
+        errorCode: 'invalid_admin_key',
+      );
+    }
     if (_passwordSignInPending) {
       return AuthResult.failure('Sign-in is already in progress.');
     }
@@ -503,6 +511,7 @@ class SupabaseAuthBackendService implements AuthRepository {
         if (expectedKey.isEmpty || suppliedKey != expectedKey) {
           return AuthResult.failure(
             'Invalid Admin Security Clearance Key for this administrator account.',
+            errorCode: 'invalid_admin_key',
           );
         }
       }
@@ -582,14 +591,32 @@ class SupabaseAuthBackendService implements AuthRepository {
     } finally {
       if (!accepted &&
           signedInUserId != null &&
-          client.auth.currentUser?.id == signedInUserId) {
+          (client.auth.currentUser?.id == signedInUserId ||
+              client.auth.currentSession != null)) {
         setCurrentProfile(null);
+        ProfileSettingsRepositoryImpl.instance.clearCachedProfile();
+        AppSession.instance.hasAuthoritativeTier = false;
         try {
           await client.auth.signOut();
-        } catch (_) {}
+        } catch (_) {
+          // If global signOut fails over the network, guarantee the local
+          // session and cross-subdomain cookies are purged immediately so a
+          // rejected key can never leave the account signed in.
+          try {
+            await client.auth.signOut(scope: SignOutScope.local);
+          } catch (_) {}
+        }
+        if (client.auth.currentSession != null) {
+          try {
+            await client.auth.signOut(scope: SignOutScope.local);
+          } catch (_) {}
+        }
+        await PrivateMessageService.clearLocalUnlockCache(
+          userId: signedInUserId,
+        );
         await AuthSessionStorage.clearSession();
-    await StaleCacheStore.clearAll();
-    await AssetMarketRepository.shared.clearPaidCache();
+        await StaleCacheStore.clearAll();
+        await AssetMarketRepository.shared.clearPaidCache();
       }
       _passwordSignInPending = false;
     }
@@ -684,12 +711,20 @@ class SupabaseAuthBackendService implements AuthRepository {
 
   @override
   Future<void> signOut() async {
+    final String? previousUserId =
+        _currentUserProfile?.id ??
+        (SupabaseConfig.isConfigured
+            ? SupabaseConfig.client?.auth.currentUser?.id
+            : null);
     try {
       await PushService.instance.disable();
     } catch (_) {}
     _currentUserProfile = null;
     _currentAffiliateProfile = null;
+    ProfileSettingsRepositoryImpl.instance.clearCachedProfile();
+    AppSession.instance.hasAuthoritativeTier = false;
 
+    await PrivateMessageService.clearLocalUnlockCache(userId: previousUserId);
     await AuthSessionStorage.clearSession();
     await StaleCacheStore.clearAll();
     await AssetMarketRepository.shared.clearPaidCache();
@@ -697,7 +732,11 @@ class SupabaseAuthBackendService implements AuthRepository {
     if (SupabaseConfig.isConfigured) {
       try {
         await SupabaseConfig.client!.auth.signOut();
-      } catch (_) {}
+      } catch (_) {
+        try {
+          await SupabaseConfig.client!.auth.signOut(scope: SignOutScope.local);
+        } catch (_) {}
+      }
     }
 
     await AuthBackendService.instance.signOut();

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/billing/billing_availability.dart';
 import 'package:alphajournal/core/billing/razorpay_web_checkout.dart';
 import 'package:alphajournal/core/billing/revenuecat_billing.dart';
 import 'package:alphajournal/core/config/app_constants.dart';
@@ -245,6 +246,16 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
     PricingPlanModel plan, {
     String? referralCode,
   }) async {
+    if (BillingAvailability.isWebCheckoutDisabled) {
+      if (!mounted) return;
+      UiToast.show(
+        context,
+        title: BillingAvailability.disabledNoticeTitle,
+        message: BillingAvailability.disabledNoticeMessage,
+        intent: UiIntent.warning,
+      );
+      return;
+    }
     if (_processingTierId != null) return;
     setState(() => _processingTierId = plan.id);
     final String cycle = _isAnnual ? 'annual' : 'monthly';
@@ -319,6 +330,18 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                 modalResult.errorMessage ??
                 'Payment could not be completed. Returned to AlphaJournal.',
             intent: UiIntent.danger,
+          );
+          return;
+        }
+
+        if (modalResult.isDisabled) {
+          UiToast.show(
+            context,
+            title: BillingAvailability.disabledNoticeTitle,
+            message:
+                modalResult.errorMessage ??
+                BillingAvailability.disabledNoticeMessage,
+            intent: UiIntent.warning,
           );
           return;
         }
@@ -457,6 +480,16 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
   }
 
   void _showCheckoutDialog(PricingPlanModel plan) {
+    if (plan.tier != AppTier.free &&
+        BillingAvailability.isWebCheckoutDisabled) {
+      UiToast.show(
+        context,
+        title: BillingAvailability.disabledNoticeTitle,
+        message: BillingAvailability.disabledNoticeMessage,
+        intent: UiIntent.warning,
+      );
+      return;
+    }
     final bool isAffiliate = _isAffiliateAccount;
     final AppTier currentTier =
         _subscription?.tier ?? AppSession.instance.tier.value;
@@ -1023,6 +1056,15 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                   ),
                 ),
               ],
+              if (BillingAvailability.isWebCheckoutDisabled) ...<Widget>[
+                SizedBox(height: context.sp(theme.spacing.lg)),
+                const UiCallout(
+                  title: BillingAvailability.disabledNoticeTitle,
+                  message: BillingAvailability.disabledNoticeMessage,
+                  intent: UiIntent.warning,
+                  icon: Icons.pause_circle_outline_rounded,
+                ),
+              ],
               SizedBox(height: context.sp(theme.spacing.xl)),
 
               // 3 Pricing Cards Grid (Equal Heights)
@@ -1379,14 +1421,19 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
         ? UiIntent.success
         : (isFeatured ? UiIntent.primary : UiIntent.neutral);
 
+    final bool webCheckoutDisabled =
+        isPaidTier && BillingAvailability.isWebCheckoutDisabled;
     final bool useStoreOffer =
         RevenueCatBilling.isConfigured && plan.tier == AppTier.premium;
     final bool useRazorpayCheckout =
         isPaidTier &&
         plan.isPurchasable &&
+        !webCheckoutDisabled &&
         (_supportsBusinessCheckout || !RevenueCatBilling.isConfigured);
 
-    final String ctaLabel = useStoreOffer
+    final String ctaLabel = webCheckoutDisabled && !selected
+        ? BillingAvailability.disabledCtaLabel
+        : useStoreOffer
         ? 'View store offer'
         : useRazorpayCheckout
         ? (isProcessing
@@ -1406,7 +1453,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                     ? 'Switch to Free'
                     : 'Get ${plan.name}'));
 
-    final VoidCallback? onCtaTap = selected || isProcessing
+    final VoidCallback? onCtaTap = selected || isProcessing || webCheckoutDisabled
         ? null
         : useStoreOffer
         ? _openStoreOffer

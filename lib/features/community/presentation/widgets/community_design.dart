@@ -609,8 +609,14 @@ class CommunityFloatingTabShell extends StatelessWidget {
 /// Threads-style outlined scroll frame whose top arch stays pinned while inner
 /// content scrolls, hugs short content to its natural height, keeps the bottom
 /// open while more items exist below (preventing borders from slicing through
-/// media), and smoothly animates the bottom rounded border closed as the user
-/// reaches the end of the list.
+/// media), and smoothly closes the bottom rounded border with
+/// [bottomInsetWhenClosed] breathing room as the user reaches the end of the
+/// list — without changing the child viewport's layout constraints or causing
+/// scroll-metric feedback loops.
+///
+/// Scrollable children should reserve matching bottom scroll padding
+/// (`EdgeInsets.only(bottom: bottomInsetWhenClosed)`) so the final item and
+/// footer sit completely above the closed bottom border.
 class CommunityScrollFramedContainer extends StatefulWidget {
   const CommunityScrollFramedContainer({
     super.key,
@@ -634,14 +640,55 @@ class CommunityScrollFramedContainer extends StatefulWidget {
 
 class _CommunityScrollFramedContainerState
     extends State<CommunityScrollFramedContainer> {
-  late bool _atBottom = widget.initiallyClosedBottom;
+  late double _bottomProgress = widget.initiallyClosedBottom ? 1.0 : 0.0;
+  bool _hasMetrics = false;
+  double _lastMaxScrollExtent = 0.0;
+  double _lastExtentAfter = 0.0;
+
+  double _computeTargetProgress({
+    required double maxScrollExtent,
+    required double extentAfter,
+  }) {
+    if (maxScrollExtent <= 1.0) return 1.0;
+    final double inset = widget.bottomInsetWhenClosed;
+    if (inset <= 0.0) {
+      return extentAfter <= 24.0 ? 1.0 : 0.0;
+    }
+    final double revealed = (inset - extentAfter).clamp(0.0, inset);
+    return (revealed / inset).clamp(0.0, 1.0);
+  }
 
   void _updateFromMetrics(ScrollMetrics metrics) {
     if (metrics.axis != Axis.vertical) return;
-    final bool nextAtBottom =
-        metrics.maxScrollExtent <= 1.0 || metrics.extentAfter <= 24.0;
-    if (nextAtBottom != _atBottom && mounted) {
-      setState(() => _atBottom = nextAtBottom);
+    _hasMetrics = true;
+    _lastMaxScrollExtent = metrics.maxScrollExtent;
+    _lastExtentAfter = metrics.extentAfter;
+    final double nextProgress = _computeTargetProgress(
+      maxScrollExtent: _lastMaxScrollExtent,
+      extentAfter: _lastExtentAfter,
+    );
+    final bool snappedBoundary =
+        (nextProgress == 0.0 && _bottomProgress != 0.0) ||
+        (nextProgress == 1.0 && _bottomProgress != 1.0);
+    if ((snappedBoundary || (nextProgress - _bottomProgress).abs() >= 0.01) &&
+        mounted) {
+      setState(() => _bottomProgress = nextProgress);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant CommunityScrollFramedContainer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.bottomInsetWhenClosed != widget.bottomInsetWhenClosed) {
+      if (_hasMetrics) {
+        _bottomProgress = _computeTargetProgress(
+          maxScrollExtent: _lastMaxScrollExtent,
+          extentAfter: _lastExtentAfter,
+        );
+      }
+    } else if (!_hasMetrics &&
+        oldWidget.initiallyClosedBottom != widget.initiallyClosedBottom) {
+      _bottomProgress = widget.initiallyClosedBottom ? 1.0 : 0.0;
     }
   }
 
@@ -665,49 +712,88 @@ class _CommunityScrollFramedContainerState
           if (n.depth == 0) _updateFromMetrics(n.metrics);
           return false;
         },
-        child: Padding(
-          padding: EdgeInsets.only(
-            bottom: widget.initiallyClosedBottom
-                ? widget.bottomInsetWhenClosed
-                : 0.0,
-          ),
-          child: TweenAnimationBuilder<double>(
-            tween: Tween<double>(end: _atBottom ? 1.0 : 0.0),
-            duration: duration,
-            curve: Curves.easeOutCubic,
-            child: RepaintBoundary(child: widget.child),
-            builder: (BuildContext ctx, double t, Widget? child) {
-              final double bottomR = r * t;
-              final BorderRadius clipRadius = BorderRadius.vertical(
-                top: Radius.circular(r),
-                bottom: Radius.circular(bottomR),
-              );
-              return DecoratedBox(
-                key: widget.frameKey,
-                decoration: BoxDecoration(
-                  color: Colors.transparent,
-                  borderRadius: clipRadius,
+        child: TweenAnimationBuilder<double>(
+          tween: Tween<double>(end: _bottomProgress),
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          child: RepaintBoundary(child: widget.child),
+          builder: (BuildContext ctx, double t, Widget? child) {
+            final double bottomR = r * t;
+            final double currentBottomInset = widget.bottomInsetWhenClosed * t;
+            final BorderRadius clipRadius = BorderRadius.vertical(
+              top: Radius.circular(r),
+              bottom: Radius.circular(bottomR),
+            );
+            return DecoratedBox(
+              key: widget.frameKey,
+              decoration: BoxDecoration(
+                color: Colors.transparent,
+                borderRadius: clipRadius,
+              ),
+              child: CustomPaint(
+                foregroundPainter: _DynamicFrameBorderPainter(
+                  topRadius: r,
+                  bottomRadius: bottomR,
+                  bottomInset: currentBottomInset,
+                  bottomProgress: t,
+                  color: borderColor,
+                  strokeWidth: strokeWidth,
                 ),
-                child: CustomPaint(
-                  foregroundPainter: _DynamicFrameBorderPainter(
+                child: ClipRRect(
+                  clipper: _DynamicFrameRRectClipper(
                     topRadius: r,
                     bottomRadius: bottomR,
-                    bottomProgress: t,
-                    color: borderColor,
-                    strokeWidth: strokeWidth,
+                    bottomInset: currentBottomInset,
                   ),
-                  child: ClipRRect(
-                    borderRadius: clipRadius,
-                    clipBehavior: Clip.hardEdge,
-                    child: child,
-                  ),
+                  clipBehavior: Clip.hardEdge,
+                  child: child,
                 ),
-              );
-            },
-          ),
+              ),
+            );
+          },
         ),
       ),
     );
+  }
+}
+
+class _DynamicFrameRRectClipper extends CustomClipper<RRect> {
+  const _DynamicFrameRRectClipper({
+    required this.topRadius,
+    required this.bottomRadius,
+    required this.bottomInset,
+  });
+
+  final double topRadius;
+  final double bottomRadius;
+  final double bottomInset;
+
+  @override
+  RRect getClip(Size size) {
+    final double clipBottom = (size.height - bottomInset).clamp(
+      0.0,
+      size.height,
+    );
+    final double maxR = (clipBottom / 2).clamp(0.0, size.width / 2);
+    final double tr = topRadius.clamp(0.0, maxR);
+    final double br = bottomRadius.clamp(0.0, maxR);
+    return RRect.fromLTRBAndCorners(
+      0.0,
+      0.0,
+      size.width,
+      clipBottom,
+      topLeft: Radius.circular(tr),
+      topRight: Radius.circular(tr),
+      bottomLeft: Radius.circular(br),
+      bottomRight: Radius.circular(br),
+    );
+  }
+
+  @override
+  bool shouldReclip(covariant _DynamicFrameRRectClipper oldClipper) {
+    return oldClipper.topRadius != topRadius ||
+        oldClipper.bottomRadius != bottomRadius ||
+        oldClipper.bottomInset != bottomInset;
   }
 }
 
@@ -715,6 +801,7 @@ class _DynamicFrameBorderPainter extends CustomPainter {
   const _DynamicFrameBorderPainter({
     required this.topRadius,
     required this.bottomRadius,
+    required this.bottomInset,
     required this.bottomProgress,
     required this.color,
     required this.strokeWidth,
@@ -722,20 +809,26 @@ class _DynamicFrameBorderPainter extends CustomPainter {
 
   final double topRadius;
   final double bottomRadius;
+  final double bottomInset;
   final double bottomProgress;
   final Color color;
   final double strokeWidth;
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (size.width <= 0 || size.height <= 0) return;
+    final double frameHeight = (size.height - bottomInset).clamp(
+      0.0,
+      size.height,
+    );
+    if (size.width <= 0 || frameHeight <= 0) return;
     final double half = strokeWidth / 2;
     final double left = half;
     final double right = size.width - half;
     final double top = half;
-    final double bottom = size.height - half;
-    final double tr = topRadius.clamp(0.0, size.height / 2);
-    final double br = bottomRadius.clamp(0.0, size.height / 2);
+    final double bottom = (frameHeight - half).clamp(top, frameHeight);
+    final double maxR = (frameHeight / 2).clamp(0.0, size.width / 2);
+    final double tr = topRadius.clamp(0.0, maxR);
+    final double br = bottomRadius.clamp(0.0, maxR);
 
     final Paint railPaint = Paint()
       ..color = color
@@ -789,6 +882,7 @@ class _DynamicFrameBorderPainter extends CustomPainter {
   bool shouldRepaint(covariant _DynamicFrameBorderPainter oldDelegate) {
     return oldDelegate.topRadius != topRadius ||
         oldDelegate.bottomRadius != bottomRadius ||
+        oldDelegate.bottomInset != bottomInset ||
         oldDelegate.bottomProgress != bottomProgress ||
         oldDelegate.color != color ||
         oldDelegate.strokeWidth != strokeWidth;

@@ -188,7 +188,12 @@ class _AppScaffoldState extends State<AppScaffold> {
 
   UserRole? _previewRoleOverride;
   AccountAccess? _liveAccess;
+  String? _pendingInitialDestination;
+  bool _upgradeDialogOpen = false;
   late final _accessRepository = AccountAccessRepository();
+
+  bool get _awaitsLiveAccess =>
+      SupabaseConfig.isConfigured && !widget.showDevelopmentRoleSwitcher;
 
   bool _isRoleAllowedByLiveAccess(UserRole role, AccountAccess live) {
     if (!live.isActive) return role == UserRole.customer;
@@ -261,46 +266,95 @@ class _AppScaffoldState extends State<AppScaffold> {
 
   void _applyLiveAccess(AccountAccess access) {
     if (!mounted) return;
+    AppEntitlement? blockedToAnnounce;
     setState(() {
       _liveAccess = access;
-      _session.changeTier(access.tier);
+      _session.setAuthoritativeTier(access.tier);
       _syncSessionEligibility();
+      _syncPaidRepositoryAccess();
+
+      final String? pending = _pendingInitialDestination;
+      _pendingInitialDestination = null;
+      if (pending != null) {
+        final AppEntitlement? blockedPending = _blockedEntitlement(
+          pending,
+          access.tier,
+        );
+        if (blockedPending != null) {
+          _resetToOverview();
+          blockedToAnnounce = blockedPending;
+        } else if (_canReach(pending)) {
+          _selectedId = pending;
+          _showAffiliateApplication = pending == 'affiliate_application';
+        } else {
+          _resetToOverview();
+        }
+      }
+
       if (!_session.profileMode.value.supportsRole(_effectiveRole)) {
         _previewRoleOverride = UserRole.customer;
         _resetToOverview();
       } else if (!_isDestinationHandledByRole(_selectedId, _effectiveRole)) {
         _resetToOverview();
+      } else {
+        final AppEntitlement? blockedCurrent = _blockedEntitlement(
+          _selectedId,
+          access.tier,
+        );
+        if (blockedCurrent != null) {
+          _resetToOverview();
+          blockedToAnnounce ??= blockedCurrent;
+        }
       }
       if (!access.isActive || !access.allows('ai')) _aiRepo.stop();
     });
+    if (blockedToAnnounce != null) {
+      final AppEntitlement entitlement = blockedToAnnounce!;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_showEntitlementUpgrade(entitlement));
+      });
+    }
   }
 
   @override
   void initState() {
     super.initState();
     _syncSessionEligibility(_profiles.cachedProfile);
-    // The plan arrives with the profile but every gate in the app reads it from
-    // the session, so the session adopts it here. That makes entitlement
-    // single-owner: upgrading in billing unlocks DMs and copilot credits in the
-    // same frame instead of leaving each surface with its own stale copy.
-    final cachedSubTier = _profiles.cachedProfile.subscriptionTier;
-    if (cachedSubTier.isNotEmpty && cachedSubTier.toLowerCase() != 'free') {
-      _session.changeTier(appTierFromId(cachedSubTier));
-    } else {
-      _session.changeTier(widget.subscriptionTier);
-    }
-    final AppEntitlement? blockedInitial = _blockedEntitlement(
-      widget.initialDestination,
-    );
-    if (_canReach(widget.initialDestination)) {
-      _selectedId = widget.initialDestination;
-      _showAffiliateApplication = _selectedId == 'affiliate_application';
-    } else {
+    if (_awaitsLiveAccess) {
+      // Hold paid destinations and upgrade prompts until AccountAccessGate
+      // delivers the authoritative server tier so stale profiles or demo seed
+      // defaults never flip-flop Messages/AI Assistant or flash false paywalls.
+      if (!_session.hasAuthoritativeTier) {
+        _session.changeTier(widget.subscriptionTier);
+      }
+      _pendingInitialDestination = widget.initialDestination;
       _resetToOverview();
-      if (blockedInitial != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) unawaited(_showEntitlementUpgrade(blockedInitial));
-        });
+    } else {
+      // Offline / dev preview mode: honor an explicit free tier if the session
+      // was reset to Free, otherwise allow the demo profile tier.
+      final cachedSubTier = _profiles.cachedProfile.subscriptionTier;
+      if (widget.subscriptionTier != AppTier.free) {
+        _session.changeTier(widget.subscriptionTier);
+      } else if (cachedSubTier.isNotEmpty &&
+          cachedSubTier.toLowerCase() != 'free' &&
+          _session.tier.value != AppTier.free) {
+        _session.changeTier(appTierFromId(cachedSubTier));
+      } else {
+        _session.changeTier(widget.subscriptionTier);
+      }
+      final AppEntitlement? blockedInitial = _blockedEntitlement(
+        widget.initialDestination,
+      );
+      if (_canReach(widget.initialDestination)) {
+        _selectedId = widget.initialDestination;
+        _showAffiliateApplication = _selectedId == 'affiliate_application';
+      } else {
+        _resetToOverview();
+        if (blockedInitial != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) unawaited(_showEntitlementUpgrade(blockedInitial));
+          });
+        }
       }
     }
     _session.tier.addListener(_onTierChanged);
@@ -392,12 +446,24 @@ class _AppScaffoldState extends State<AppScaffold> {
       )
       .toList(growable: false);
 
-  Future<void> _showEntitlementUpgrade(AppEntitlement entitlement) =>
-      CustomerLimitations.showPlanUpgradeDialog(
+  Future<void> _showEntitlementUpgrade(AppEntitlement entitlement) async {
+    if (_upgradeDialogOpen || !mounted) return;
+    _upgradeDialogOpen = true;
+    try {
+      await CustomerLimitations.showPlanUpgradeDialog(
         context,
         featureTitle: '${entitlement.title} · Basic or Pro',
         reason: entitlement.reason,
       );
+    } finally {
+      _upgradeDialogOpen = false;
+      // Dismissing/exiting the upgrade dialog must never leave a blocked
+      // destination active underneath.
+      if (mounted && _blockedEntitlement(_selectedId) != null) {
+        setState(_resetToOverview);
+      }
+    }
+  }
 
   bool _guardEntitledDestination(String destination) {
     final blocked = _blockedEntitlement(destination);
@@ -407,6 +473,10 @@ class _AppScaffoldState extends State<AppScaffold> {
   }
 
   void _syncPaidRepositoryAccess() {
+    if (_awaitsLiveAccess && _liveAccess == null) {
+      _messagesRepo.setAccessEnabled(false);
+      return;
+    }
     final tier = _session.tier.value;
     _messagesRepo.setAccessEnabled(AppEntitlement.messages.allows(tier));
     if (!AppEntitlement.marketIntelligence.allows(tier)) {
@@ -416,6 +486,7 @@ class _AppScaffoldState extends State<AppScaffold> {
 
   void _onTierChanged() {
     _syncPaidRepositoryAccess();
+    if (_awaitsLiveAccess && _liveAccess == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final blocked = _blockedEntitlement(_selectedId);
@@ -559,24 +630,27 @@ class _AppScaffoldState extends State<AppScaffold> {
         _linkRequest?.kind == request?.kind &&
         _linkRequest?.id == request?.id;
     if (oldWidget.initialDestination != widget.initialDestination &&
-        !isOpenPostEcho &&
-        _canReach(widget.initialDestination)) {
-      if (_selectedId != widget.initialDestination) {
-        _destinationHistory.clear();
-        _linkedOrigins.clear();
-      }
-      _selectedId = widget.initialDestination;
-      _showAffiliateApplication = _selectedId == 'affiliate_application';
-      _activeSubpageTitle = null;
-      _activeSubpageIcon = null;
-      _activeSubpageOnBack = null;
-      _linkRequest = widget.initialOpenRequest;
-    } else if (oldWidget.initialDestination != widget.initialDestination) {
-      final blocked = _blockedEntitlement(widget.initialDestination);
-      if (blocked != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) unawaited(_showEntitlementUpgrade(blocked));
-        });
+        !isOpenPostEcho) {
+      if (_awaitsLiveAccess && _liveAccess == null) {
+        _pendingInitialDestination = widget.initialDestination;
+      } else if (_canReach(widget.initialDestination)) {
+        if (_selectedId != widget.initialDestination) {
+          _destinationHistory.clear();
+          _linkedOrigins.clear();
+        }
+        _selectedId = widget.initialDestination;
+        _showAffiliateApplication = _selectedId == 'affiliate_application';
+        _activeSubpageTitle = null;
+        _activeSubpageIcon = null;
+        _activeSubpageOnBack = null;
+        _linkRequest = widget.initialOpenRequest;
+      } else {
+        final blocked = _blockedEntitlement(widget.initialDestination);
+        if (blocked != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) unawaited(_showEntitlementUpgrade(blocked));
+          });
+        }
       }
     }
     if (request != null &&
@@ -591,7 +665,9 @@ class _AppScaffoldState extends State<AppScaffold> {
       _resetToOverview();
       _loadAffiliateApplicationStatus();
     }
-    if (oldWidget.subscriptionTier != widget.subscriptionTier) {
+    if (oldWidget.subscriptionTier != widget.subscriptionTier &&
+        (!_awaitsLiveAccess ||
+            (_liveAccess == null && !_session.hasAuthoritativeTier))) {
       _session.changeTier(widget.subscriptionTier);
     }
     if (oldWidget.userId != widget.userId ||
@@ -1736,10 +1812,24 @@ class _AppScaffoldState extends State<AppScaffold> {
     );
   }
 
+  void _exitPrivateGate() {
+    if (_destinationHistory.isNotEmpty) {
+      final String previous = _destinationHistory.last;
+      if (previous != 'messages' &&
+          previous != 'ai_copilot' &&
+          _canReach(previous)) {
+        _goBack();
+        return;
+      }
+    }
+    _go(_effectiveRole == UserRole.customer ? 'community' : 'overview');
+  }
+
   Widget _messagesPage() {
     return PrivateMessagingGate(
       key: ValueKey('e2ee-messages-${widget.userId}'),
       onLogout: widget.onLogout,
+      onExit: _exitPrivateGate,
       onUnlocked: () => _messagesRepo.redecryptLockedMessages(),
       builder: (BuildContext _) => MessagesRootScreen(
         communityRepository: _communityRepo,
@@ -1759,6 +1849,10 @@ class _AppScaffoldState extends State<AppScaffold> {
     return PrivateMessagingGate(
       key: ValueKey('e2ee-ai-${widget.userId}'),
       onLogout: widget.onLogout,
+      onExit: _exitPrivateGate,
+      onUnlocked: () {
+        if (!_aiRepo.connected) unawaited(_aiRepo.reload(quiet: false));
+      },
       builder: (BuildContext _) => CopilotScreen(
         key: _aiKey,
         userRole: _effectiveRole,

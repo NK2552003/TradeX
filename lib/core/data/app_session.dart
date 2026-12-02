@@ -101,6 +101,11 @@ class AppSession {
   /// Current plan. Listen to it to rebuild a gate the moment billing changes.
   final ValueNotifier<AppTier> tier = ValueNotifier<AppTier>(seedTier);
 
+  /// `true` once a live server authority (`AccountAccessGate` /
+  /// `CustomerQuotaUsage` / verified checkout) has established [tier].
+  /// Stale profile copies must never overwrite an authoritative tier.
+  bool hasAuthoritativeTier = false;
+
   /// Multi-role profile bundle owned by the user (`Trader Only`,
   /// `Trader + Affiliate`, `Trader + Admin`, or `Trader + Affiliate + Admin`).
   final ValueNotifier<UserProfileMode> profileMode =
@@ -152,6 +157,11 @@ class AppSession {
   bool allows(AppTier required) => tier.value.index >= required.index;
 
   void changeTier(AppTier value) => tier.value = value;
+
+  void setAuthoritativeTier(AppTier value) {
+    hasAuthoritativeTier = true;
+    tier.value = value;
+  }
 
   void setProfileMode(UserProfileMode mode) {
     hasCustomProfileModeOverride = true;
@@ -222,6 +232,7 @@ class AppSession {
   /// Records a completed checkout: the plan, the cycle it was bought on and the
   /// period it paid for. Renewal is live again and any coupon carries over.
   void startPeriod(AppTier value, String cycle) {
+    hasAuthoritativeTier = true;
     tier.value = value;
     billingCycle = cycle;
     cancelAtPeriodEnd = false;
@@ -234,6 +245,7 @@ class AppSession {
   /// Restores the seed subscription. Used by tests and the prototype's reset
   /// action; every field above is covered so no state leaks between tests.
   void reset() {
+    hasAuthoritativeTier = false;
     tier.value = seedTier;
     hasCustomProfileModeOverride = false;
     profileMode.value = UserProfileMode.traderAffiliateAdmin;

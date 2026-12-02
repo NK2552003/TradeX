@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/billing/billing_availability.dart';
 import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/billing/razorpay_web_checkout.dart';
 import 'package:alphajournal/core/billing/revenuecat_billing.dart';
@@ -879,6 +880,8 @@ class CustomerLimitations {
         builder: (BuildContext dialogCtx, StateSetter setDialogState) {
           final AppTier activeTier = session.tier.value;
           final bool activeIsAnnual = session.billingCycle == 'annual';
+          final bool webCheckoutDisabled =
+              BillingAvailability.isWebCheckoutDisabled;
           final UiTheme theme = dialogCtx.ui;
           final bool compact = MediaQuery.sizeOf(dialogCtx).width < 820;
 
@@ -896,6 +899,17 @@ class CustomerLimitations {
             if (processingTier != null) return;
             final CustomerTierQuota q = CustomerTierQuota.forTier(tier);
             final String cycle = isAnnual ? 'annual' : 'monthly';
+
+            if (tier != AppTier.free && webCheckoutDisabled) {
+              if (!context.mounted) return;
+              UiToast.show(
+                context,
+                title: BillingAvailability.disabledNoticeTitle,
+                message: BillingAvailability.disabledNoticeMessage,
+                intent: UiIntent.warning,
+              );
+              return;
+            }
 
             // If user is not signed into Supabase (e.g. local/widget test mode),
             // fall back to opening ChangePlanPage.
@@ -1078,6 +1092,18 @@ class CustomerLimitations {
                         modalResult.errorMessage ??
                         'Payment could not be completed. Returned to AlphaJournal.',
                     intent: UiIntent.danger,
+                  );
+                  return;
+                }
+                if (modalResult.isDisabled) {
+                  if (!context.mounted) return;
+                  UiToast.show(
+                    context,
+                    title: BillingAvailability.disabledNoticeTitle,
+                    message:
+                        modalResult.errorMessage ??
+                        BillingAvailability.disabledNoticeMessage,
+                    intent: UiIntent.warning,
                   );
                   return;
                 }
@@ -1379,10 +1405,14 @@ class CustomerLimitations {
               AppTier.enterprise => 'Everything in Basic, and:',
             };
 
+            final bool paidDisabled =
+                tier != AppTier.free && webCheckoutDisabled;
             final String ctaLabel = isProcessing
                 ? 'Starting checkout…'
                 : selected
                 ? 'Current plan'
+                : paidDisabled
+                ? BillingAvailability.disabledCtaLabel
                 : isCycleSwitch
                 ? 'Switch to ${isAnnual ? 'Annual' : 'Monthly'}'
                 : (tier == AppTier.free
@@ -1422,22 +1452,27 @@ class CustomerLimitations {
                 children: <Widget>[
                   Row(
                     children: <Widget>[
-                      Text(
-                        q.planName,
-                        style: dialogCtx.uiText.heading.copyWith(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          color: theme.colors.foreground,
+                      Expanded(
+                        child: Text(
+                          q.planName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: dialogCtx.uiText.heading.copyWith(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: theme.colors.foreground,
+                          ),
                         ),
                       ),
-                      const Spacer(),
-                      if (badgeText != null)
+                      if (badgeText != null) ...<Widget>[
+                        const SizedBox(width: 8),
                         UiBadge(
                           label: badgeText,
                           intent: badgeIntent,
                           variant: UiBadgeVariant.soft,
                           size: UiSize.xs,
                         ),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 14),
@@ -1445,15 +1480,22 @@ class CustomerLimitations {
                     crossAxisAlignment: CrossAxisAlignment.baseline,
                     textBaseline: TextBaseline.alphabetic,
                     children: <Widget>[
-                      Text(
-                        displayMonthlyInr == 0
-                            ? '₹0'
-                            : formatInrAmount(displayMonthlyInr),
-                        style: dialogCtx.uiText.display.copyWith(
-                          fontSize: 32,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.8,
-                          color: theme.colors.foreground,
+                      Flexible(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            displayMonthlyInr == 0
+                                ? '₹0'
+                                : formatInrAmount(displayMonthlyInr),
+                            maxLines: 1,
+                            style: dialogCtx.uiText.display.copyWith(
+                              fontSize: 32,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.8,
+                              color: theme.colors.foreground,
+                            ),
+                          ),
                         ),
                       ),
                       const SizedBox(width: 4),
@@ -1483,9 +1525,9 @@ class CustomerLimitations {
                   _OverlayPlanCtaButton(
                     label: ctaLabel,
                     selected: selected,
-                    highlighted: highlighted,
+                    highlighted: highlighted && !paidDisabled,
                     loading: isProcessing,
-                    onTap: selected || processingTier != null
+                    onTap: selected || paidDisabled || processingTier != null
                         ? null
                         : () => handleSelectTier(tier),
                   ),
@@ -1641,11 +1683,23 @@ class CustomerLimitations {
                               color: theme.colors.foreground,
                             ),
                           ),
-                          if (featureTitle.isNotEmpty ||
-                              reason.isNotEmpty) ...<Widget>[
+                          if (featureTitle.isNotEmpty) ...<Widget>[
                             const SizedBox(height: 6),
                             Text(
-                              reason.isNotEmpty ? reason : featureTitle,
+                              featureTitle,
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: dialogCtx.uiText.bodyStrong.copyWith(
+                                fontSize: 13,
+                                color: theme.colors.foreground,
+                              ),
+                            ),
+                          ],
+                          if (reason.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 4),
+                            Text(
+                              reason,
                               textAlign: TextAlign.center,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
@@ -1653,6 +1707,16 @@ class CustomerLimitations {
                                 fontSize: 12.5,
                                 color: theme.colors.foregroundMuted,
                               ),
+                            ),
+                          ],
+                          if (webCheckoutDisabled) ...<Widget>[
+                            const SizedBox(height: 10),
+                            const UiCallout(
+                              title: BillingAvailability.disabledNoticeTitle,
+                              message:
+                                  BillingAvailability.disabledNoticeMessage,
+                              intent: UiIntent.warning,
+                              icon: Icons.pause_circle_outline_rounded,
                             ),
                           ],
                           const SizedBox(height: 12),

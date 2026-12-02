@@ -48,6 +48,28 @@
 
   const DEFAULT_APP_ICON_URL = 'https://app.alphajournal.in/icons/Icon-192.png';
 
+  function isProductionWebHost() {
+    try {
+      const loc = window && window.location;
+      let host = (loc && loc.hostname) || '';
+      if (!host && loc && loc.origin) {
+        const match = String(loc.origin).match(/^https?:\/\/([^/:?#]+)/i);
+        if (match && match[1]) host = match[1];
+      }
+      const normalized = String(host || '').trim().toLowerCase();
+      return (
+        normalized === 'alphajournal.in' ||
+        normalized.endsWith('.alphajournal.in')
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function isLiveRazorpayKey(keyId) {
+    return typeof keyId === 'string' && /^rzp_live_/i.test(keyId.trim());
+  }
+
   function resolveAppIconUrl(customUrl) {
     if (typeof customUrl === 'string' && /^https:\/\//i.test(customUrl.trim())) {
       return customUrl.trim();
@@ -191,6 +213,15 @@
       return JSON.stringify({
         status: 'error',
         error: 'Invalid checkout configuration.',
+      });
+    }
+
+    if (isProductionWebHost() && !isLiveRazorpayKey(options && options.key_id)) {
+      return JSON.stringify({
+        status: 'disabled',
+        code: 'TEST_KEY_DISABLED',
+        error:
+          'Paid plan checkout is temporarily disabled on alphajournal.in while billing is in test mode.',
       });
     }
 

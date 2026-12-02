@@ -348,6 +348,17 @@ class _AppQuietDockScaffoldState extends State<AppQuietDockScaffold>
 
   void _select(int index, {bool fromSwipe = false}) {
     if (index < 0 || index >= widget.destinations.length) return;
+    if (widget.lockedDestinationIndices.contains(index)) {
+      if (_menuOpen) {
+        setState(() => _menuOpen = false);
+      }
+      final PageController? page = _pageController;
+      if (fromSwipe && page != null && page.hasClients) {
+        page.jumpToPage(_index);
+      }
+      widget.onDestinationSelected?.call(index);
+      return;
+    }
     final int previous = _index;
     setState(() {
       _menuOpen = false;
@@ -434,6 +445,13 @@ class _AppQuietDockScaffoldState extends State<AppQuietDockScaffold>
   }
 
   void _handleDestinationTap(int index) {
+    if (widget.lockedDestinationIndices.contains(index)) {
+      if (_menuOpen) {
+        setState(() => _menuOpen = false);
+      }
+      widget.onDestinationSelected?.call(index);
+      return;
+    }
     final bool isAlreadyActive =
         index == _index &&
         !widget.centerActionActive &&

@@ -119,7 +119,11 @@ class CopilotController extends ChangeNotifier {
       activeThread?.approvals.any((a) => a['status'] == 'pending') ?? false;
 
   void _onEncryptionUnlocked() {
-    if (_disposed || !SupabaseConfig.isConfigured) return;
+    if (_disposed ||
+        !SupabaseConfig.isConfigured ||
+        !PrivateMessageService.instance.isLocallyUnlockedFast) {
+      return;
+    }
     if (!connected || (error != null && !generating)) {
       _pollFailures = 0;
       unawaited(reload(quiet: false));

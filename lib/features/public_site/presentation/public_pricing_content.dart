@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/billing/billing_availability.dart';
 import 'package:alphajournal/core/config/customer_limitations.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
@@ -17,6 +18,7 @@ class PublicPricingContent extends StatelessWidget {
     this.busyPlan,
     this.showDetails = true,
     this.isAuthenticated = true,
+    this.paidCheckoutDisabled,
   });
 
   final PricingCatalogueResponse catalogue;
@@ -26,6 +28,10 @@ class PublicPricingContent extends StatelessWidget {
   final String? busyPlan;
   final bool showDetails;
   final bool isAuthenticated;
+  final bool? paidCheckoutDisabled;
+
+  bool get _isPaidCheckoutDisabled =>
+      paidCheckoutDisabled ?? BillingAvailability.isWebCheckoutDisabled;
 
   List<({String heading, List<({IconData icon, String label})> items})>
   _sectionsForTier(AppTier tier) {
@@ -222,10 +228,15 @@ class PublicPricingContent extends StatelessWidget {
         ? catalogue.text('processing')
         : 'Processing…';
 
+    final bool paidDisabled =
+        plan.tier != AppTier.free && _isPaidCheckoutDisabled;
+
     final String ctaLabel = isBusy
         ? processingText
         : selected
         ? currentText
+        : paidDisabled
+        ? BillingAvailability.disabledCtaLabel
         : !isAuthenticated
         ? (plan.tier == AppTier.free ? 'Start Free' : 'Get ${plan.name}')
         : !plan.isPurchasable
@@ -251,6 +262,7 @@ class PublicPricingContent extends StatelessWidget {
 
     final bool canPress =
         busyPlan == null &&
+        !paidDisabled &&
         (!isAuthenticated || plan.isPurchasable || selected);
 
     return RepaintBoundary(
@@ -493,6 +505,15 @@ class PublicPricingContent extends StatelessWidget {
           ),
         ),
         UiGap.v(theme.spacing.md),
+        if (_isPaidCheckoutDisabled) ...<Widget>[
+          const UiCallout(
+            title: BillingAvailability.disabledNoticeTitle,
+            message: BillingAvailability.disabledNoticeMessage,
+            intent: UiIntent.warning,
+            icon: Icons.pause_circle_outline_rounded,
+          ),
+          UiGap.v(theme.spacing.md),
+        ],
         Center(
           child: Container(
             decoration: BoxDecoration(

@@ -232,29 +232,51 @@ class AuthBackendService implements AuthRepository {
       profile = _profilesByHandle[handleQuery];
     }
 
-    // Fallback search across database mock if not found in cache map
-    profile ??= _profilesById.values.firstWhere(
+    // Fallback search across database mock if not found in cache map.
+    // Never synthesize a fake Admin account with the caller's arbitrary key.
+    profile ??= _profilesById.values.where(
       (p) =>
           p.email.toLowerCase() == query ||
           p.handle.toLowerCase() == query ||
           p.handle.toLowerCase() == '@$query',
-      orElse: () => UserProfileModel(
+    ).firstOrNull;
+    if (profile == null) {
+      if (role == UserRole.userAdmin) {
+        return AuthResult.failure(
+          'Access Denied: No authorized administrator account found for this identifier.',
+          errorCode: 'invalid_admin_key',
+        );
+      }
+      profile = UserProfileModel(
         id: 'usr_demo_active',
         handle: query.startsWith('@') ? query : '@$query',
         email: query.contains('@') ? query : '$query@alphajournal.in',
         displayName: _deriveDisplayName(query, query),
         role: role,
-        adminKey: adminKey,
-        subscriptionTier: role == UserRole.userAdmin ? 'enterprise' : 'free',
-      ),
-    );
+        subscriptionTier: 'free',
+      );
+    }
 
     // 2. Validate User Admin Security Clearance Key
     if (role == UserRole.userAdmin) {
+      if (profile.role != UserRole.userAdmin) {
+        return AuthResult.failure(
+          'Access Denied: Account lacks User Admin security clearance.',
+          errorCode: 'invalid_admin_key',
+        );
+      }
       final key = adminKey?.trim() ?? '';
       if (key.isEmpty) {
         return AuthResult.failure(
           'Admin Security Clearance Key is required to login as Admin.',
+          errorCode: 'invalid_admin_key',
+        );
+      }
+      final expectedKey = profile.adminKey?.trim() ?? '';
+      if (expectedKey.isEmpty || key != expectedKey) {
+        return AuthResult.failure(
+          'Invalid Admin Security Clearance Key for this administrator account.',
+          errorCode: 'invalid_admin_key',
         );
       }
     }

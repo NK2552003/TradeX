@@ -67,10 +67,18 @@ class CommunityFeedList extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
   final Widget? emptyState;
 
+  double _resolveFramedBottomInset(BuildContext context, UiTheme theme) {
+    final bool isMobile = context.uiRes.isMobile;
+    final EdgeInsets mediaPad = MediaQuery.paddingOf(context);
+    return mediaPad.bottom +
+        context.sp(isMobile ? theme.spacing.md : theme.spacing.lg);
+  }
+
   Widget _buildFramedShell(
     BuildContext context, {
     required UiTheme theme,
     required double maxHeight,
+    required double bottomInset,
     required bool shrinkToContent,
     required Widget? outerHeader,
     required Widget innerScrollable,
@@ -86,9 +94,6 @@ class CommunityFeedList extends StatelessWidget {
     final double rightInset = resolvedPad.right > 0
         ? resolvedPad.right
         : context.sp(isMobile ? theme.spacing.xs : theme.spacing.sm);
-    final double bottomInset =
-        mediaPad.bottom +
-        context.sp(isMobile ? theme.spacing.sm : theme.spacing.md);
 
     return _CollapsibleHeaderFramedShell(
       topOffset: topOffset,
@@ -118,15 +123,19 @@ class CommunityFeedList extends StatelessWidget {
             framed && constraints.hasBoundedHeight && constraints.maxHeight > 220;
         final bool showHeaderAboveFrame =
             useStickyFrame && header != null && constraints.maxHeight >= 340;
+        final double framedBottomInset = useStickyFrame
+            ? _resolveFramedBottomInset(context, theme)
+            : 0.0;
+        final EdgeInsetsGeometry innerScrollPadding = useStickyFrame
+            ? EdgeInsets.only(bottom: framedBottomInset)
+            : (padding ?? EdgeInsets.zero);
 
         // 1. Loading skeletons
         if (effectiveLoading && posts.isEmpty) {
           Widget skeletonList = UiLazyList(
             controller: controller,
             shrinkWrap: useStickyFrame,
-            padding: useStickyFrame
-                ? EdgeInsets.zero
-                : (padding ?? EdgeInsets.zero),
+            padding: innerScrollPadding,
             headerBuilder: (!showHeaderAboveFrame && header != null)
                 ? (_) => header!
                 : null,
@@ -157,6 +166,7 @@ class CommunityFeedList extends StatelessWidget {
               context,
               theme: theme,
               maxHeight: constraints.maxHeight,
+              bottomInset: framedBottomInset,
               shrinkToContent: true,
               outerHeader: showHeaderAboveFrame ? header : null,
               innerScrollable: skeletonList,
@@ -187,7 +197,7 @@ class CommunityFeedList extends StatelessWidget {
             Widget emptyScrollable = ListView(
               controller: controller,
               shrinkWrap: true,
-              padding: EdgeInsets.zero,
+              padding: EdgeInsets.only(bottom: framedBottomInset),
               physics: const AlwaysScrollableScrollPhysics(),
               children: <Widget>[
                 if (!showHeaderAboveFrame && header != null) header!,
@@ -209,6 +219,7 @@ class CommunityFeedList extends StatelessWidget {
               context,
               theme: theme,
               maxHeight: constraints.maxHeight,
+              bottomInset: framedBottomInset,
               shrinkToContent: true,
               outerHeader: showHeaderAboveFrame ? header : null,
               innerScrollable: emptyScrollable,
@@ -318,9 +329,7 @@ class CommunityFeedList extends StatelessWidget {
         Widget list = UiLazyList(
           controller: controller,
           shrinkWrap: shrinkToContent,
-          padding: useStickyFrame
-              ? EdgeInsets.zero
-              : (padding ?? EdgeInsets.zero),
+          padding: innerScrollPadding,
           headerBuilder: (!showHeaderAboveFrame && header != null)
               ? (_) => header!
               : null,
@@ -449,6 +458,7 @@ class CommunityFeedList extends StatelessWidget {
             context,
             theme: theme,
             maxHeight: constraints.maxHeight,
+            bottomInset: framedBottomInset,
             shrinkToContent: shrinkToContent,
             outerHeader: showHeaderAboveFrame ? header : null,
             innerScrollable: list,

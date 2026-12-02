@@ -11,7 +11,6 @@ import 'package:alphajournal/core/config/supabase_storage_egress.dart';
 import 'package:alphajournal/core/security/private_message_service.dart';
 import 'package:alphajournal/features/auth/data/services/supabase_auth_backend_service.dart';
 import 'package:alphajournal/core/data/app_session.dart';
-import 'package:alphajournal/core/data/session_trader.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/auth/models/user_profile_model.dart';
 import 'package:alphajournal/features/journal/data/journal_repository.dart';
@@ -261,6 +260,18 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
     role: UserRole.customer,
   );
 
+  /// Clears in-memory cached profile state on logout or account switch so the
+  /// next user never inherits a prior session's identity or subscription tier.
+  void clearCachedProfile() {
+    _profile = UserProfileModel(
+      id: '',
+      handle: '',
+      email: '',
+      displayName: 'Your account',
+      role: UserRole.customer,
+    );
+  }
+
   Future<void> _hydrateLocalVisibilityPrefs() async {
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -287,11 +298,28 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
   }
 
   @override
-  UserProfileModel get cachedProfile => _profile.subscriptionTier.isNotEmpty
-      ? _profile
-      : _profile.copyWith(
-          subscriptionTier: AppSession.instance.tier.value.name,
+  UserProfileModel get cachedProfile {
+    if (SupabaseConfig.isConfigured) {
+      final activeUserId = SupabaseConfig.client?.auth.currentUser?.id;
+      if (activeUserId != null &&
+          _profile.id.isNotEmpty &&
+          _profile.id != activeUserId) {
+        return UserProfileModel(
+          id: '',
+          handle: '',
+          email: '',
+          displayName: 'Your account',
+          role: UserRole.customer,
         );
+      }
+      return _profile;
+    }
+    return _profile.subscriptionTier.isNotEmpty
+        ? _profile
+        : _profile.copyWith(
+            subscriptionTier: AppSession.instance.tier.value.name,
+          );
+  }
 
   @override
   Future<UserProfileModel> getProfile() async {
@@ -363,8 +391,11 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
             publicStats: resolvedStats,
             publicJournals: resolvedJournals,
           );
-          final tierFromProfile = appTierFromId(_profile.subscriptionTier);
-          AppSession.instance.changeTier(tierFromProfile);
+          // Authoritative tier in live Supabase mode comes from
+          // AccountAccessGate (`get_my_admin_access`) and CustomerQuotaUsage
+          // (`get_customer_quota_usage`), which evaluate `effective_tier`
+          // (subscriptions, admin overrides, and affiliate milestones).
+          // Advisory `profiles.subscription_tier` must never overwrite it.
           return _profile;
         }
       } catch (e) {

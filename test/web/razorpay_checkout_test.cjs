@@ -78,7 +78,7 @@ function createFakeEnv({ origin = 'https://app.alphajournal.in' } = {}) {
 
   const sandbox = {
     window: {
-      location: { origin },
+      location: { origin, hostname: new URL(origin).hostname },
       Razorpay: FakeRazorpay,
     },
     document,
@@ -99,7 +99,7 @@ test('Razorpay checkout adapts to dark/light app theme and includes AlphaJournal
   const darkEnv = createFakeEnv();
   const darkPromise = darkEnv.bridge.openCheckout(
     JSON.stringify({
-      key_id: 'rzp_test_123',
+      key_id: 'rzp_live_123',
       subscription_id: 'sub_123',
       name: 'AlphaJournal',
       is_dark: true,
@@ -132,7 +132,7 @@ test('Razorpay checkout adapts to dark/light app theme and includes AlphaJournal
   const lightEnv = createFakeEnv();
   const lightPromise = lightEnv.bridge.openCheckout(
     JSON.stringify({
-      key_id: 'rzp_test_123',
+      key_id: 'rzp_live_123',
       subscription_id: 'sub_456',
       name: 'AlphaJournal',
       is_dark: false,
@@ -154,4 +154,41 @@ test('Razorpay checkout adapts to dark/light app theme and includes AlphaJournal
 
   lightBtn.listeners.click();
   await lightPromise;
+});
+
+test('Razorpay checkout blocks test keys on alphajournal.in while keeping localhost testing active', async () => {
+  for (const prodOrigin of [
+    'https://alphajournal.in',
+    'https://www.alphajournal.in',
+    'https://app.alphajournal.in',
+    'https://community.alphajournal.in',
+  ]) {
+    const prodEnv = createFakeEnv({ origin: prodOrigin });
+    const raw = await prodEnv.bridge.openCheckout(
+      JSON.stringify({
+        key_id: 'rzp_test_123',
+        subscription_id: 'sub_test_1',
+        name: 'AlphaJournal',
+      }),
+    );
+    const parsed = JSON.parse(raw);
+    assert.equal(parsed.status, 'disabled', `Expected disabled on ${prodOrigin}`);
+    assert.equal(parsed.code, 'TEST_KEY_DISABLED');
+    assert.equal(prodEnv.getCapturedOptions(), null);
+    assert.equal(prodEnv.byId.get('aj-razorpay-backdrop'), undefined);
+  }
+
+  const localEnv = createFakeEnv({ origin: 'http://localhost:8080' });
+  const localPromise = localEnv.bridge.openCheckout(
+    JSON.stringify({
+      key_id: 'rzp_test_123',
+      subscription_id: 'sub_local_1',
+      name: 'AlphaJournal',
+    }),
+  );
+  await new Promise((r) => setImmediate(r));
+  assert.equal(localEnv.getCapturedOptions().key, 'rzp_test_123');
+  localEnv.byId.get('aj-razorpay-return-btn').listeners.click();
+  const localResult = JSON.parse(await localPromise);
+  assert.equal(localResult.status, 'cancelled');
 });
