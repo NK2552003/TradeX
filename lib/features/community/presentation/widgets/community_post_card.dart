@@ -74,9 +74,13 @@ class CommunityPostCard extends StatefulWidget {
     this.loading = false,
     this.currentUser,
     this.inlineComments = true,
+    this.localAudioBytes,
+    this.localAudioCoverBytes,
   });
 
   final bool inlineComments;
+  final Uint8List? localAudioBytes;
+  final Uint8List? localAudioCoverBytes;
   final CommunityPost post;
   final CommunityPostCardVariant variant;
   final dynamic repository;
@@ -1014,12 +1018,14 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
           CommunityHighlightedText(text: post.body, onTagTap: widget.onTagTap),
         ],
 
-        // Inline Audio Attachment Pill (Threads-style compact player)
+        // Inline Audio Attachment Pill (opaque album sleeve + spinning vinyl)
         if (post.audioAttachment != null) ...<Widget>[
           SizedBox(height: context.sp(theme.spacing.xs)),
           CommunityAudioAttachmentCard(
             audio: post.audioAttachment!,
             compact: true,
+            localBytes: widget.localAudioBytes,
+            localCoverBytes: widget.localAudioCoverBytes,
           ),
         ],
 

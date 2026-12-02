@@ -184,6 +184,7 @@ class _MessagesThreadViewState extends State<MessagesThreadView> {
             intent: UiIntent.info,
           ),
         );
+        await Future<void>.delayed(Duration.zero);
 
         final Uint8List bytes = await picked.readAsBytes();
         final uploaded = await widget.repository.uploadChatAttachment(
@@ -225,6 +226,7 @@ class _MessagesThreadViewState extends State<MessagesThreadView> {
             intent: UiIntent.info,
           ),
         );
+        await Future<void>.delayed(Duration.zero);
 
         final uploaded = await widget.repository.uploadChatAttachment(
           threadId: widget.threadId,

@@ -40,6 +40,8 @@ class _Repository extends CommunityRepository {
     File? file,
     Uint8List? bytes,
     String? filename,
+    bool alreadyCompressed = false,
+    String? contentType,
   }) async {
     expect(img.decodeWebP(bytes!), isNotNull);
     expect(bytes.length, lessThanOrEqualTo(100 * 1024));

@@ -19,3 +19,5 @@ Future<BrowserAudioCompressionResult?> compressAudioInBrowser(
   String filename,
   int maxBytes,
 ) async => null;
+
+Future<String?> computeSha256HexInBrowser(Uint8List bytes) async => null;

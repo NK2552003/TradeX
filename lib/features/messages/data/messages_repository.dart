@@ -416,15 +416,31 @@ class MessagesRepository extends ChangeNotifier {
     }
   }
 
-  static Map<String, dynamic> _encodeTraderForCache(AppTrader t) =>
-      <String, dynamic>{
-        'id': t.id,
-        'handle': t.handle,
-        'display_name': t.displayName,
-        if (t.avatarUrl != null) 'avatar_url': t.avatarUrl,
-        'tier': t.tier.name,
-        'verified': t.verified,
-      };
+  static const int _maxCacheDataUriChars = 2048;
+  static const int _maxCachedCipherBodyChars = 16 * 1024;
+  static const int _maxCachePayloadBytes = 520 * 1024;
+
+  static String? _cacheableAvatarUrl(String? raw) {
+    final trimmed = raw?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    if (trimmed.startsWith('data:') &&
+        trimmed.length > _maxCacheDataUriChars) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  static Map<String, dynamic> _encodeTraderForCache(AppTrader t) {
+    final safeAvatar = _cacheableAvatarUrl(t.avatarUrl);
+    return <String, dynamic>{
+      'id': t.id,
+      'handle': t.handle,
+      'display_name': t.displayName,
+      'avatar_url': ?safeAvatar,
+      'tier': t.tier.name,
+      'verified': t.verified,
+    };
+  }
 
   static AppTrader _decodeTraderFromCache(Object? raw) {
     final map = raw is Map
@@ -583,18 +599,20 @@ class MessagesRepository extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Persists ONLY thread metadata and authenticated E2EE ciphertext envelopes.
+  /// Persists ONLY thread metadata and bounded authenticated E2EE ciphertext
+  /// envelopes (fitting safely within [StaleCacheStore.maxEntryBytes]).
   /// Decrypted message bodies and plaintext previews are never written to disk.
   Future<bool> persistCacheNow({String? actorOverride}) async {
     if (!_accessEnabled) return false;
     final actor = actorOverride ?? _resolveUserId();
     if (actor.isEmpty) return false;
-    final allThreads = <MessageThread>[..._threads, ..._requests].take(40);
+    final allThreads = <MessageThread>[..._threads, ..._requests]
+        .take(40)
+        .toList(growable: false);
     if (allThreads.isEmpty) return false;
 
     DateTime? watermark;
     final encodedThreads = <Map<String, dynamic>>[];
-    final encodedMessages = <String, List<Map<String, dynamic>>>{};
 
     for (final t in allThreads) {
       final utc = t.lastMessageAt.toUtc();
@@ -615,40 +633,77 @@ class MessagesRepository extends ChangeNotifier {
         'archived': t.archived,
         'is_request': t.isRequest,
       });
+    }
 
-      final msgs = _messages[t.id] ?? const <ChatMessage>[];
-      final recentEncrypted = <Map<String, dynamic>>[];
-      final start = msgs.length > 20 ? msgs.length - 20 : 0;
-      for (var i = start; i < msgs.length; i++) {
-        final m = msgs[i];
-        final cipher = _encryptedMessageCache[m.id];
-        if (cipher == null || !cipher.rawBody.startsWith(MessageCipher.prefix)) {
-          continue;
+    Map<String, List<Map<String, dynamic>>> buildBoundedMessages(
+      int perThreadLimit,
+      int maxCipherChars,
+    ) {
+      final encodedMessages = <String, List<Map<String, dynamic>>>{};
+      if (perThreadLimit <= 0) return encodedMessages;
+      for (final t in allThreads) {
+        final msgs = _messages[t.id] ?? const <ChatMessage>[];
+        final recentEncrypted = <Map<String, dynamic>>[];
+        final start = msgs.length > perThreadLimit
+            ? msgs.length - perThreadLimit
+            : 0;
+        for (var i = start; i < msgs.length; i++) {
+          final m = msgs[i];
+          final cipher = _encryptedMessageCache[m.id];
+          if (cipher == null ||
+              !cipher.rawBody.startsWith(MessageCipher.prefix) ||
+              cipher.rawBody.length > maxCipherChars) {
+            continue;
+          }
+          final mUtc = m.sentAt.toUtc();
+          final currentWatermark = watermark;
+          if (currentWatermark == null || mUtc.isAfter(currentWatermark)) {
+            watermark = mUtc;
+          }
+          recentEncrypted.add(<String, dynamic>{
+            'id': m.id,
+            'sender_id': cipher.senderId,
+            'cipher_body': cipher.rawBody,
+            'sent_at': m.sentAt.toUtc().toIso8601String(),
+            'status': m.status.name,
+            if (m.replyToId != null) 'reply_to_id': m.replyToId,
+            'system_notice': m.systemNotice,
+          });
         }
-        final mUtc = m.sentAt.toUtc();
-        if (watermark == null || mUtc.isAfter(watermark)) watermark = mUtc;
-        recentEncrypted.add(<String, dynamic>{
-          'id': m.id,
-          'sender_id': cipher.senderId,
-          'cipher_body': cipher.rawBody,
-          'sent_at': m.sentAt.toUtc().toIso8601String(),
-          'status': m.status.name,
-          if (m.replyToId != null) 'reply_to_id': m.replyToId,
-          'system_notice': m.systemNotice,
-        });
+        if (recentEncrypted.isNotEmpty) {
+          encodedMessages[t.id] = recentEncrypted;
+        }
       }
-      if (recentEncrypted.isNotEmpty) {
-        encodedMessages[t.id] = recentEncrypted;
+      return encodedMessages;
+    }
+
+    // Progressively shrink cached message envelopes until the serialized JSON
+    // payload fits comfortably under StaleCacheStore's 640 KB entry ceiling.
+    Map<String, dynamic> payload = <String, dynamic>{
+      'threads': encodedThreads,
+      'messages': const <String, List<Map<String, dynamic>>>{},
+    };
+    for (final tier in const <({int limit, int maxChars})>[
+      (limit: 12, maxChars: _maxCachedCipherBodyChars),
+      (limit: 6, maxChars: 8 * 1024),
+      (limit: 2, maxChars: 4 * 1024),
+      (limit: 0, maxChars: 0),
+    ]) {
+      final candidate = <String, dynamic>{
+        'threads': encodedThreads,
+        'messages': buildBoundedMessages(tier.limit, tier.maxChars),
+      };
+      final int encodedBytes = utf8.encode(jsonEncode(candidate)).length;
+      if (encodedBytes <= _maxCachePayloadBytes) {
+        payload = candidate;
+        break;
       }
     }
 
     return StaleCacheStore.write(
       _cacheNamespace,
       actor: actor,
-      data: <String, dynamic>{
-        'threads': encodedThreads,
-        'messages': encodedMessages,
-      },
+      data: payload,
       watermark: watermark ?? _lastSyncedAt,
     );
   }

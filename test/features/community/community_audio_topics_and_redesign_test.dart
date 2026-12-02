@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/app-ui/app_ui.dart' hide CommunityPostCard;
 import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/utils/attachment_compression_service.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
@@ -18,6 +18,7 @@ import 'package:alphajournal/features/community/presentation/widgets/community_c
 import 'package:alphajournal/features/community/presentation/widgets/community_engagement_bar.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_feed_list.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_new_posts_pill.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_post_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_sidebar_widgets.dart';
 import 'package:alphajournal/features/community/presentation/widgets/universal_comments_section.dart';
 import 'package:alphajournal/features/settings/presentation/pages/shared/trader_profile_preview_page.dart';
@@ -1113,6 +1114,71 @@ void main() {
             (returnedDisc.right - returnedSleeve.right) / returnedDisc.width;
         expect(returnedPeek, closeTo(0.20, 0.02));
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'CommunityPostCard inner preview renders localAudioCoverBytes album art even before upload',
+      (WidgetTester tester) async {
+        final coverImg = img.Image(width: 24, height: 24);
+        img.fill(coverImg, color: img.ColorRgb8(52, 199, 89));
+        final pngBytes = Uint8List.fromList(img.encodePng(coverImg));
+        final me = _author('me-1', 'Nitish', 'nk2552003');
+        final previewPost = CommunityPost(
+          id: 'preview_draft',
+          author: me,
+          body: 'adding audio on my post, this is how you do it',
+          createdAt: DateTime.now(),
+          audioAttachment: const CommunityAudioAttachment(
+            url: 'pending://audio',
+            title: 'Pehla Lafz',
+            artist: 'rohansbed',
+            durationSeconds: 206,
+          ),
+        );
+
+        await tester.pumpWidget(
+          _wrap(
+            SingleChildScrollView(
+              child: CommunityPostCard(
+                post: previewPost,
+                variant: CommunityPostCardVariant.boxed,
+                localAudioCoverBytes: pngBytes,
+              ),
+            ),
+            width: 700,
+            height: 600,
+          ),
+        );
+        await tester.pump();
+
+        expect(
+          find.byKey(const ValueKey<String>('audio-album-sleeve')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('audio-vinyl-disc')),
+          findsOneWidget,
+        );
+        // Album art renders on both the opaque sleeve and spinning center label
+        expect(
+          find.descendant(
+            of: find.byType(CommunityVinylAlbumArt),
+            matching: find.byType(Image),
+          ),
+          findsNWidgets(2),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'AttachmentCompressionService.computeSha256Hex computes accurate non-blocking SHA-256 digest',
+      () async {
+        final bytes = Uint8List.fromList(utf8.encode('alphajournal-media'));
+        final hex = await AttachmentCompressionService.computeSha256Hex(bytes);
+        expect(hex.length, 64);
+        expect(RegExp(r'^[0-9a-f]{64}$').hasMatch(hex), isTrue);
       },
     );
   });

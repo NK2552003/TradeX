@@ -10,7 +10,6 @@ import 'package:alphajournal/core/config/customer_data_policy.dart';
 import 'package:alphajournal/core/config/customer_limitations.dart';
 import 'dart:async';
 import 'dart:convert';
-import 'package:crypto/crypto.dart';
 import 'dart:io';
 import 'dart:math' as math;
 import 'package:alphajournal/features/market_data/data/asset_market_repository.dart';
@@ -940,7 +939,8 @@ class CommunityRepository extends ChangeNotifier {
     _checkingForNewPosts = true;
     _lastNewPostsCheckAt = DateTime.now();
     try {
-      final client = SupabaseConfig.client!;
+      final client = SupabaseConfig.client;
+      if (client == null) return 0;
       final DateTime? watermark =
           _feedWatermarkCreatedAt ?? _computeNewestPostCreatedAt(_forYouPosts);
       final String? sinceIso = watermark
@@ -1040,6 +1040,14 @@ class CommunityRepository extends ChangeNotifier {
       }
       return newlyAdded;
     } catch (e) {
+      final String errText = e.toString();
+      if (errText.contains('Client is already closed')) {
+        // Underlying HTTP client was shut down (e.g. session reset/hot-restart);
+        // stop the periodic timer cleanly so it cannot spam errors.
+        _newPostsPollTimer?.cancel();
+        _newPostsPollTimer = null;
+        return 0;
+      }
       debugPrint('[CommunityRepository] checkForNewPosts error: $e');
       return 0;
     } finally {
@@ -2913,6 +2921,8 @@ class CommunityRepository extends ChangeNotifier {
         _followLoadedForUserId = targetUserId;
         _authorFollowersCount[targetUserId] = nextFollowerIds.length;
         _authorFollowingCount[targetUserId] = nextFollowedIds.length;
+        _applyAuthorCountsToCollections();
+        if (!_disposed) notifyListeners();
       }
 
       final currentRefreshEpoch = _blockRefreshEpoch;
@@ -3030,10 +3040,16 @@ class CommunityRepository extends ChangeNotifier {
         final missingFollowedIds = _followedAuthorIds.where(
           (id) => !loadedProfileIds.contains(id),
         );
-        final missingIds = {
+        final missingPostAuthorIds = page.posts
+            .map((p) => p.author.id)
+            .where((id) => _isUuid(id) && !loadedProfileIds.contains(id));
+        final missingIds = <String>{
+          if (_isUuid(targetUserId) && !loadedProfileIds.contains(targetUserId))
+            targetUserId,
           ...missingFollowerIds,
           ...missingFollowedIds,
-        }.take(40).toList();
+          ...missingPostAuthorIds,
+        }.take(60).toList();
         if (missingIds.isNotEmpty) {
           final extraProfiles = await client
               .from('profiles')
@@ -3044,11 +3060,47 @@ class CommunityRepository extends ChangeNotifier {
           );
         }
 
-        // Rely on denormalized `profiles.followers_count`/`following_count`
-        // merged with the current user's scoped follows instead of scanning
-        // thousands of `community_follows` rows across 60 authors on every boot.
-        final Map<String, int> graphFollowers = scopedFollowersByAuthor;
-        final Map<String, int> graphFollowing = scopedFollowingByAuthor;
+        // Seed follower/following maps from embedded post authors first, then
+        // overlay trigger-maintained `profiles.followers_count`/`following_count`
+        // merged with the current user's scoped follows (and exact batch counts
+        // if denormalized columns appear unpopulated).
+        for (final post in page.posts) {
+          final a = post.author;
+          if (a.id.isEmpty) continue;
+          if (a.followers > 0 || !_authorFollowersCount.containsKey(a.id)) {
+            _authorFollowersCount[a.id] = math.max(
+              a.followers,
+              _authorFollowersCount[a.id] ?? 0,
+            );
+          }
+          if (a.following > 0 || !_authorFollowingCount.containsKey(a.id)) {
+            _authorFollowingCount[a.id] = math.max(
+              a.following,
+              _authorFollowingCount[a.id] ?? 0,
+            );
+          }
+        }
+
+        final bool anyDbCountPositive = rawProfiles.any(
+          (pmap) =>
+              ((pmap['followers_count'] as num?)?.toInt() ?? 0) > 0 ||
+              ((pmap['following_count'] as num?)?.toInt() ?? 0) > 0,
+        );
+        Map<String, int> graphFollowers = scopedFollowersByAuthor;
+        Map<String, int> graphFollowing = scopedFollowingByAuthor;
+        bool hasFullFollowCounts = false;
+        if (!anyDbCountPositive && rawProfiles.isNotEmpty) {
+          final batchIds = rawProfiles
+              .map((p) => p['id']?.toString() ?? '')
+              .where(_isUuid)
+              .toSet();
+          final batchCounts = await _fetchAuthorFollowCounts(client, batchIds);
+          if (!_disposed && batchCounts.succeeded) {
+            graphFollowers = batchCounts.followers;
+            graphFollowing = batchCounts.following;
+            hasFullFollowCounts = true;
+          }
+        }
 
         final List<CommunityAuthor> authors = [
           for (final pmap in rawProfiles)
@@ -3057,7 +3109,7 @@ class CommunityRepository extends ChangeNotifier {
               targetUserId: targetUserId,
               graphFollowersByAuthor: graphFollowers,
               graphFollowingByAuthor: graphFollowing,
-              hasFullFollowCounts: false,
+              hasFullFollowCounts: hasFullFollowCounts,
             ),
         ];
 
@@ -5498,6 +5550,8 @@ class CommunityRepository extends ChangeNotifier {
     File? file,
     Uint8List? bytes,
     String? filename,
+    bool alreadyCompressed = false,
+    String? contentType,
   }) async {
     if (SupabaseConfig.isConfigured) {
       try {
@@ -5511,16 +5565,36 @@ class CommunityRepository extends ChangeNotifier {
         final originalName =
             filename ??
             (file != null ? file.path.split('/').last : 'attachment.png');
-        final compressed =
-            await AttachmentCompressionService.compressAttachment(
-              bytes: rawBytes,
-              filename: originalName,
-            );
+        final Uint8List uploadBytes;
+        final String resolvedName;
+        final String resolvedMime;
+        if (alreadyCompressed) {
+          uploadBytes = rawBytes;
+          resolvedName = originalName;
+          resolvedMime =
+              contentType ??
+              (originalName.toLowerCase().endsWith('.webp')
+                  ? 'image/webp'
+                  : 'application/octet-stream');
+        } else {
+          final compressed =
+              await AttachmentCompressionService.compressAttachment(
+                bytes: rawBytes,
+                filename: originalName,
+                mimeType: contentType,
+              );
+          uploadBytes = compressed.bytes;
+          resolvedName = compressed.filename;
+          resolvedMime = compressed.mimeType;
+        }
 
-        final ext = compressed.filename.contains('.')
-            ? compressed.filename.split('.').last
+        final ext = resolvedName.contains('.')
+            ? resolvedName.split('.').last
             : 'webp';
-        final cleanName = '${sha256.convert(compressed.bytes)}.$ext';
+        final digestHex = await AttachmentCompressionService.computeSha256Hex(
+          uploadBytes,
+        );
+        final cleanName = '$digestHex.$ext';
         final actor = client.auth.currentUser?.id;
         if (actor == null) throw StateError('Sign in to upload an attachment.');
         final storagePath = '$actor/$postId/$cleanName';
@@ -5530,9 +5604,9 @@ class CommunityRepository extends ChangeNotifier {
               .from('community-attachments')
               .uploadBinary(
                 storagePath,
-                compressed.bytes,
+                uploadBytes,
                 fileOptions: FileOptions(
-                  contentType: compressed.mimeType,
+                  contentType: resolvedMime,
                   // SHA-256 content-addressed object is immutable -> maximize Smart CDN Cached Egress.
                   cacheControl: SupabaseStorageEgress
                       .communityAttachments
@@ -5565,6 +5639,7 @@ class CommunityRepository extends ChangeNotifier {
     required Uint8List bytes,
     required String filename,
     String? mimeType,
+    bool alreadyCompressed = false,
   }) async {
     if (bytes.isEmpty) {
       throw ArgumentError('Audio file is empty.');
@@ -5572,21 +5647,50 @@ class CommunityRepository extends ChangeNotifier {
     if (bytes.length > AttachmentCompressionService.hardMaxAudioBytes) {
       throw StateError('Audio files must be 20 MB or smaller.');
     }
-    final CompressedAttachment compressed =
-        await AttachmentCompressionService.compressAudio(
-          bytes: bytes,
-          filename: filename,
-          mimeType: mimeType,
-        );
-    final Uint8List uploadBytes = compressed.bytes;
-    final String lower = compressed.filename.toLowerCase();
+    final Uint8List uploadBytes;
+    final String resolvedFilename;
+    final String resolvedMime;
+    if (alreadyCompressed) {
+      uploadBytes = bytes;
+      resolvedFilename = filename;
+      final lower = filename.toLowerCase();
+      resolvedMime =
+          (mimeType != null && mimeType.trim().isNotEmpty)
+              ? mimeType.trim()
+              : (lower.endsWith('.wav')
+                    ? 'audio/wav'
+                    : lower.endsWith('.m4a')
+                    ? 'audio/mp4'
+                    : lower.endsWith('.aac')
+                    ? 'audio/aac'
+                    : lower.endsWith('.ogg')
+                    ? 'audio/ogg'
+                    : lower.endsWith('.webm')
+                    ? 'audio/webm'
+                    : lower.endsWith('.flac')
+                    ? 'audio/flac'
+                    : 'audio/mpeg');
+    } else {
+      final CompressedAttachment compressed =
+          await AttachmentCompressionService.compressAudio(
+            bytes: bytes,
+            filename: filename,
+            mimeType: mimeType,
+          );
+      uploadBytes = compressed.bytes;
+      resolvedFilename = compressed.filename;
+      resolvedMime = compressed.mimeType;
+    }
+    final String lower = resolvedFilename.toLowerCase();
     final String ext = lower.contains('.') ? lower.split('.').last : 'mp3';
-    final String resolvedMime = compressed.mimeType;
     if (SupabaseConfig.isConfigured) {
       final client = SupabaseConfig.client!;
       final actor = client.auth.currentUser?.id;
       if (actor == null) throw StateError('Sign in to upload an audio clip.');
-      final cleanName = '${sha256.convert(uploadBytes)}.$ext';
+      final digestHex = await AttachmentCompressionService.computeSha256Hex(
+        uploadBytes,
+      );
+      final cleanName = '$digestHex.$ext';
       final storagePath = '$actor/$postId/$cleanName';
       try {
         await client.storage

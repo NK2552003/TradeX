@@ -6,7 +6,6 @@ import 'package:alphajournal/core/config/customer_limitations.dart';
 import 'package:alphajournal/features/community/data/workspace_attachment_service.dart';
 import 'dart:convert';
 import 'dart:async';
-import 'package:crypto/crypto.dart';
 import 'package:alphajournal/core/utils/attachment_compression_service.dart';
 
 import 'package:flutter/foundation.dart';
@@ -727,6 +726,8 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
           () => _preparingLabel =
               'Preparing image ${index + 1} of ${picked.length}...',
         );
+        // Yield a frame so the loading label paints smoothly before decoding.
+        await Future<void>.delayed(Duration.zero);
         final file = picked[index];
         try {
           final image = await AttachmentCompressionService.compressAttachment(
@@ -745,7 +746,9 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
             _preparedImages[preview] = image;
             _imageUrls.add(preview);
           });
-          await _inspectChartImage(preview);
+          // Run optional AI chart detection in the background so attaching
+          // images never blocks or hangs the composer UI.
+          unawaited(_inspectChartImage(preview));
         } catch (error) {
           if (!mounted) return;
           setState(() {
@@ -769,12 +772,17 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         result.add(url);
         continue;
       }
+      final digestHex = await AttachmentCompressionService.computeSha256Hex(
+        image.bytes,
+      );
       final uploaded =
           _uploadedImages[url] ??
           await widget.repository.uploadAttachment(
             postId: _uploadBatchId,
             bytes: image.bytes,
-            filename: '${sha256.convert(image.bytes)}.webp',
+            filename: '$digestHex.webp',
+            alreadyCompressed: true,
+            contentType: image.mimeType,
           );
       _uploadedImages[url] = uploaded;
       result.add(uploaded);
@@ -1201,6 +1209,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
               postId: _uploadBatchId,
               bytes: _pendingAudioBytes!,
               filename: _pendingAudioFilename ?? 'audio_clip.mp3',
+              alreadyCompressed: true,
             );
         _uploadedAudioUrl = uploadedUrl;
         finalAudio = finalAudio.copyWith(url: uploadedUrl);
@@ -1215,6 +1224,8 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
                 postId: _uploadBatchId,
                 bytes: _pendingAudioCoverBytes!,
                 filename: _pendingAudioCoverFilename ?? 'audio_cover.webp',
+                alreadyCompressed: true,
+                contentType: 'image/webp',
               );
           if (uploadedCoverUrl.trim().isNotEmpty) {
             _uploadedAudioCoverUrl = uploadedCoverUrl;
@@ -2151,6 +2162,8 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
           post: previewPost,
           variant: CommunityPostCardVariant.boxed,
           repository: widget.repository,
+          localAudioBytes: _pendingAudioBytes,
+          localAudioCoverBytes: _pendingAudioCoverBytes,
         ),
       ],
     );

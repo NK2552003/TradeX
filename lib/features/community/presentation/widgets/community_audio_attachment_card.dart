@@ -1242,6 +1242,7 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
             pickingCover = true;
             errorText = null;
           });
+          await Future<void>.delayed(Duration.zero);
           try {
             final res = await FilePicker.platform.pickFiles(
               type: FileType.image,
@@ -1287,6 +1288,7 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
             picking = true;
             errorText = null;
           });
+          await Future<void>.delayed(Duration.zero);
           try {
             final res = await FilePicker.platform.pickFiles(
               type: FileType.custom,
