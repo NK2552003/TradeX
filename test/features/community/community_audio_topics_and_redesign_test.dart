@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/cache/stale_cache_store.dart';
+import 'package:alphajournal/core/utils/attachment_compression_service.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/community/data/community_cache_codec.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
@@ -13,6 +15,7 @@ import 'package:alphajournal/features/community/presentation/widgets/community_c
 import 'package:alphajournal/features/community/presentation/widgets/community_composer_trigger_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_engagement_bar.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_feed_list.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_new_posts_pill.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_sidebar_widgets.dart';
 import 'package:alphajournal/features/community/presentation/widgets/universal_comments_section.dart';
 import 'package:alphajournal/features/settings/presentation/pages/shared/trader_profile_preview_page.dart';
@@ -639,7 +642,7 @@ void main() {
     );
 
     testWidgets(
-      'CommunityComposerTriggerCard omits straight bottom divider above sticky feed container',
+      'CommunityComposerTriggerCard omits straight bottom divider and has no hover background fill',
       (WidgetTester tester) async {
         final me = _author('me-1', 'Nitish', 'nitish');
         await tester.pumpWidget(
@@ -654,7 +657,171 @@ void main() {
         await tester.pump();
 
         expect(find.byType(UiDivider), findsNothing);
+        for (final ink in tester.widgetList<InkWell>(find.byType(InkWell))) {
+          expect(ink.hoverColor, Colors.transparent);
+        }
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'CommunityFeedList scrolls header inside frame, hugs short content height, and styles New Posts pill without shadow',
+      (WidgetTester tester) async {
+        await tester.binding.setSurfaceSize(const Size(900, 900));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final me = _author('me-1', 'Nitish', 'nitish');
+        final shortPost = CommunityPost(
+          id: 'short-1',
+          author: me,
+          body: 'Quick intraday note.',
+          createdAt: DateTime.now(),
+        );
+        final repo = CommunityRepository(autoFetch: false);
+        addTearDown(repo.dispose);
+        repo.seedFeedForTesting(posts: <CommunityPost>[shortPost]);
+
+        await tester.pumpWidget(
+          _wrap(
+            Column(
+              children: <Widget>[
+                CommunityNewPostsPill(count: 2, onTap: () {}),
+                Expanded(
+                  child: CommunityFeedList(
+                    posts: <CommunityPost>[shortPost],
+                    header: CommunityComposerTriggerCard(
+                      currentUser: me,
+                      onTap: (_) {},
+                    ),
+                    repository: repo,
+                    currentUser: me,
+                  ),
+                ),
+              ],
+            ),
+            width: 900,
+            height: 900,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Composer header sits inside the rounded frame's scrollable UiLazyList
+        final frameFinder = find.byKey(
+          const ValueKey<String>('community-feed-inner-frame'),
+        );
+        expect(
+          find.descendant(
+            of: frameFinder,
+            matching: find.byType(CommunityComposerTriggerCard),
+          ),
+          findsOneWidget,
+        );
+        // Short 1-post feed hugs content height instead of stretching full 900px
+        expect(tester.getSize(frameFinder).height, lessThan(600));
+
+        // New Posts pill uses clean outline theme with zero shadow
+        final pillBtn = tester.widget<UiButton>(
+          find.descendant(
+            of: find.byType(CommunityNewPostsPill),
+            matching: find.byType(UiButton),
+          ),
+        );
+        expect(pillBtn.variant, UiVariant.outline);
+        expect(pillBtn.elevate, isFalse);
+        expect(pillBtn.style?.shadow, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Audio & Image compression before preview and server upload', () {
+    test(
+      'compressAudio downmixes stereo 44.1kHz WAV to compact mono WAV and extracts duration',
+      () async {
+        // Synthesize 1.0s stereo 16-bit 44.1kHz PCM WAV (176,444 bytes)
+        const sampleRate = 44100;
+        const channels = 2;
+        const bitsPerSample = 16;
+        const frames = sampleRate;
+        const dataBytes = frames * channels * (bitsPerSample ~/ 8);
+        final bd = ByteData(44 + dataBytes);
+        void ascii(int off, String s) {
+          for (var i = 0; i < s.length; i++) {
+            bd.setUint8(off + i, s.codeUnitAt(i));
+          }
+        }
+
+        ascii(0, 'RIFF');
+        bd.setUint32(4, 36 + dataBytes, Endian.little);
+        ascii(8, 'WAVE');
+        ascii(12, 'fmt ');
+        bd.setUint32(16, 16, Endian.little);
+        bd.setUint16(20, 1, Endian.little);
+        bd.setUint16(22, channels, Endian.little);
+        bd.setUint32(24, sampleRate, Endian.little);
+        bd.setUint32(28, sampleRate * channels * 2, Endian.little);
+        bd.setUint16(32, channels * 2, Endian.little);
+        bd.setUint16(34, bitsPerSample, Endian.little);
+        ascii(36, 'data');
+        bd.setUint32(40, dataBytes, Endian.little);
+        for (var i = 0; i < frames * channels; i++) {
+          bd.setInt16(44 + i * 2, ((i % 64) - 32) * 512, Endian.little);
+        }
+        final rawWav = bd.buffer.asUint8List();
+
+        final compressed = await AttachmentCompressionService.compressAudio(
+          bytes: rawWav,
+          filename: 'market_brief.wav',
+        );
+
+        expect(compressed.isAudio, isTrue);
+        expect(compressed.mimeType, 'audio/wav');
+        expect(compressed.durationSeconds, 1);
+        // Stereo 44.1kHz -> Mono 22.05kHz reduces size by ~75%
+        expect(compressed.compressedByteSize, lessThan(rawWav.length ~/ 3));
+        expect(compressed.savingsRatio, greaterThan(0.7));
+      },
+    );
+
+    test(
+      'compressAttachment strips oversized ID3v2/ID3v1 bloat from MP3 files while preserving MPEG frames',
+      () async {
+        const tagPayloadLen = 32768; // 32 KB embedded cover art bloat
+        final mp3 = Uint8List(10 + tagPayloadLen + 256 + 128);
+        // Leading ID3v2 header
+        mp3[0] = 0x49; // 'I'
+        mp3[1] = 0x44; // 'D'
+        mp3[2] = 0x33; // '3'
+        mp3[3] = 0x03; // v2.3
+        mp3[4] = 0x00;
+        mp3[5] = 0x00;
+        // Synchsafe 28-bit integer for 32768 (0x00, 0x02, 0x00, 0x00)
+        mp3[6] = (tagPayloadLen >> 21) & 0x7F;
+        mp3[7] = (tagPayloadLen >> 14) & 0x7F;
+        mp3[8] = (tagPayloadLen >> 7) & 0x7F;
+        mp3[9] = tagPayloadLen & 0x7F;
+        // Valid MPEG audio frame sync immediately after ID3v2
+        final frameStart = 10 + tagPayloadLen;
+        mp3[frameStart] = 0xFF;
+        mp3[frameStart + 1] = 0xFB;
+        // Trailing ID3v1 128-byte 'TAG' block
+        final tagStart = mp3.length - 128;
+        mp3[tagStart] = 0x54; // 'T'
+        mp3[tagStart + 1] = 0x41; // 'A'
+        mp3[tagStart + 2] = 0x47; // 'G'
+
+        final compressed = await AttachmentCompressionService.compressAttachment(
+          bytes: mp3,
+          filename: 'desk_update.mp3',
+          mimeType: 'audio/mpeg',
+        );
+
+        expect(compressed.isAudio, isTrue);
+        expect(compressed.mimeType, 'audio/mpeg');
+        expect(compressed.bytes.length, 256);
+        expect(compressed.bytes[0], 0xFF);
+        expect(compressed.bytes[1], 0xFB);
+        expect(compressed.savingsRatio, greaterThan(0.95));
       },
     );
   });

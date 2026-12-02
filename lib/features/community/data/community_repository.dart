@@ -5543,8 +5543,8 @@ class CommunityRepository extends ChangeNotifier {
     return file?.path ?? filename ?? '';
   }
 
-  /// Uploads an audio attachment (.mp3, .m4a, .wav, .aac, .ogg, .webm) to
-  /// `community-attachments` and returns its Smart CDN public URL.
+  /// Compresses and uploads an audio attachment (.mp3, .m4a, .wav, .aac, .ogg,
+  /// .webm, .flac) to `community-attachments` and returns its Smart CDN URL.
   Future<String> uploadAudioAttachment({
     required String postId,
     required Uint8List bytes,
@@ -5554,34 +5554,31 @@ class CommunityRepository extends ChangeNotifier {
     if (bytes.isEmpty) {
       throw ArgumentError('Audio file is empty.');
     }
-    if (bytes.length > 20 * 1024 * 1024) {
+    if (bytes.length > AttachmentCompressionService.hardMaxAudioBytes) {
       throw StateError('Audio files must be 20 MB or smaller.');
     }
-    final String lower = filename.toLowerCase();
+    final CompressedAttachment compressed =
+        await AttachmentCompressionService.compressAudio(
+          bytes: bytes,
+          filename: filename,
+          mimeType: mimeType,
+        );
+    final Uint8List uploadBytes = compressed.bytes;
+    final String lower = compressed.filename.toLowerCase();
     final String ext = lower.contains('.') ? lower.split('.').last : 'mp3';
-    final String resolvedMime = mimeType ??
-        switch (ext) {
-          'mp3' => 'audio/mpeg',
-          'm4a' || 'mp4' => 'audio/mp4',
-          'aac' => 'audio/aac',
-          'wav' => 'audio/wav',
-          'ogg' => 'audio/ogg',
-          'webm' => 'audio/webm',
-          'flac' => 'audio/flac',
-          _ => 'audio/mpeg',
-        };
+    final String resolvedMime = compressed.mimeType;
     if (SupabaseConfig.isConfigured) {
       final client = SupabaseConfig.client!;
       final actor = client.auth.currentUser?.id;
       if (actor == null) throw StateError('Sign in to upload an audio clip.');
-      final cleanName = '${sha256.convert(bytes)}.$ext';
+      final cleanName = '${sha256.convert(uploadBytes)}.$ext';
       final storagePath = '$actor/$postId/$cleanName';
       try {
         await client.storage
             .from('community-attachments')
             .uploadBinary(
               storagePath,
-              bytes,
+              uploadBytes,
               fileOptions: FileOptions(
                 contentType: resolvedMime,
                 cacheControl: SupabaseStorageEgress
@@ -5600,7 +5597,7 @@ class CommunityRepository extends ChangeNotifier {
       );
     }
     RecordAccess.requireService();
-    return 'data:$resolvedMime;base64,${base64Encode(bytes)}';
+    return 'data:$resolvedMime;base64,${base64Encode(uploadBytes)}';
   }
 
   /// Removes this user's staged uploads only when no post references them.

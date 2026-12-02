@@ -12,6 +12,7 @@ class UiLazyList extends StatefulWidget {
     this.pageSize = 20,
     this.maxWidth,
     this.controller,
+    this.shrinkWrap = false,
   });
   final int itemCount, pageSize;
   final IndexedWidgetBuilder itemBuilder;
@@ -19,6 +20,7 @@ class UiLazyList extends StatefulWidget {
   final EdgeInsetsGeometry padding;
   final double? maxWidth;
   final ScrollController? controller;
+  final bool shrinkWrap;
   @override
   State<UiLazyList> createState() => _UiLazyListState();
 }
@@ -62,6 +64,7 @@ class _UiLazyListState extends State<UiLazyList> {
           },
           child: CustomScrollView(
             controller: widget.controller,
+            shrinkWrap: widget.shrinkWrap,
             physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverSafeArea(

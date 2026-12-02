@@ -135,6 +135,9 @@ class CommunityAuthorHeader extends StatelessWidget {
           label: 'Topic ${activeTopic.name}',
           child: InkWell(
             borderRadius: context.radius(theme.radii.sm),
+            hoverColor: Colors.transparent,
+            splashColor: Colors.transparent,
+            highlightColor: Colors.transparent,
             onTap: onTopicTap,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),

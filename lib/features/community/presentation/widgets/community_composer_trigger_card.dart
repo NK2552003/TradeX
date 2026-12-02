@@ -88,6 +88,9 @@ class CommunityComposerTriggerCard extends StatelessWidget {
                             label: 'Start a thread',
                             child: InkWell(
                               borderRadius: context.radius(theme.radii.md),
+                              hoverColor: Colors.transparent,
+                              highlightColor: Colors.transparent,
+                              splashColor: Colors.transparent,
                               onTap: () => onTap(ComposerMode.post),
                               child: ConstrainedBox(
                                 constraints: const BoxConstraints(
@@ -216,6 +219,9 @@ class _TriggerOption extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           borderRadius: context.radius(theme.radii.pill),
+          hoverColor: Colors.transparent,
+          highlightColor: Colors.transparent,
+          splashColor: Colors.transparent,
           onTap: onTap,
           child: Container(
             constraints: const BoxConstraints(minHeight: 34),

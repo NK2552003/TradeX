@@ -44,6 +44,9 @@ class _FollowSuggestionPillButton extends StatelessWidget {
         ),
         child: InkWell(
           borderRadius: context.radius(theme.radii.md),
+          hoverColor: Colors.transparent,
+          splashColor: Colors.transparent,
+          highlightColor: Colors.transparent,
           onTap: onPressed,
           child: ConstrainedBox(
             constraints: BoxConstraints(
@@ -99,6 +102,9 @@ class CommunityTraderCard extends StatelessWidget {
         color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
+          hoverColor: Colors.transparent,
+          splashColor: Colors.transparent,
+          highlightColor: Colors.transparent,
           child: Padding(
             padding: EdgeInsets.symmetric(
               horizontal: context.sp(theme.spacing.md),
@@ -362,6 +368,9 @@ class CommunityTraderRow extends StatelessWidget {
     if (onTap == null) return body;
     return InkWell(
       onTap: onTap,
+      hoverColor: Colors.transparent,
+      splashColor: Colors.transparent,
+      highlightColor: Colors.transparent,
       borderRadius: context.radius(theme.radii.md),
       child: Padding(
         padding: EdgeInsets.symmetric(

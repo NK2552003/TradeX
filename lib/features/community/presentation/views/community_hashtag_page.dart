@@ -305,6 +305,9 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
                   child: InkWell(
                     key: const ValueKey<String>('topic-hub-composer-trigger'),
                     borderRadius: context.radius(theme.radii.lg),
+                    hoverColor: Colors.transparent,
+                    splashColor: Colors.transparent,
+                    highlightColor: Colors.transparent,
                     onTap: () => _openTopicComposer(topic),
                     child: Container(
                       constraints: const BoxConstraints(minHeight: 52),
@@ -416,60 +419,77 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
       );
     }
     final UiTheme theme = context.ui;
-    final colors = theme.colors;
     final bool isMobile = context.uiRes.isMobile;
-    final double frameRadius = context.sz(20);
     final double hPad = context.sp(
       isMobile ? theme.spacing.xs : theme.spacing.sm,
     );
     final double bottomInset =
         MediaQuery.paddingOf(context).bottom +
         context.sp(isMobile ? theme.spacing.sm : theme.spacing.md);
+    final bool shrinkToContent = authors.length <= 6;
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        hPad,
-        context.sp(theme.spacing.xs),
-        hPad,
-        bottomInset,
-      ),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(frameRadius),
-          border: Border.all(
-            color: colors.border.withValues(alpha: 0.72),
-            width: theme.borders.hairline,
-          ),
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(frameRadius),
-          child: ListView.separated(
-            padding: EdgeInsets.zero,
-            itemCount: authors.length,
-            separatorBuilder: (_, _) => const UiDivider(spacing: 0),
-            itemBuilder: (ctx, idx) {
-              final rawAuthor = authors[idx];
-              final bool isSelf =
-                  rawAuthor.id.isNotEmpty && rawAuthor.id == myId;
-              final bool liveFollowing = widget.repository.isFollowing(
-                rawAuthor.id,
-              );
-              final CommunityAuthor author = rawAuthor.copyWith(
-                isFollowing: liveFollowing,
-              );
-              return CommunityTraderCard(
-                trader: author,
-                borderless: true,
-                onTap: () => widget.onAuthorTap?.call(author),
-                onFollow: isSelf
-                    ? null
-                    : () => widget.repository.toggleFollow(author.id),
-              );
-            },
-          ),
-        ),
-      ),
+    return LayoutBuilder(
+      builder: (BuildContext ctx, BoxConstraints constraints) {
+        final double topPad = ctx.sp(theme.spacing.xs);
+        final double maxFrameH = constraints.hasBoundedHeight
+            ? (constraints.maxHeight - topPad).clamp(120.0, double.infinity)
+            : double.infinity;
+        final Widget list = ListView.separated(
+          shrinkWrap: shrinkToContent,
+          padding: EdgeInsets.zero,
+          physics: const AlwaysScrollableScrollPhysics(),
+          itemCount: authors.length,
+          separatorBuilder: (_, _) => const UiDivider(spacing: 0),
+          itemBuilder: (itemCtx, idx) {
+            final rawAuthor = authors[idx];
+            final bool isSelf =
+                rawAuthor.id.isNotEmpty && rawAuthor.id == myId;
+            final bool liveFollowing = widget.repository.isFollowing(
+              rawAuthor.id,
+            );
+            final CommunityAuthor author = rawAuthor.copyWith(
+              isFollowing: liveFollowing,
+            );
+            return CommunityTraderCard(
+              trader: author,
+              borderless: true,
+              onTap: () => widget.onAuthorTap?.call(author),
+              onFollow: isSelf
+                  ? null
+                  : () => widget.repository.toggleFollow(author.id),
+            );
+          },
+        );
+        final Widget frame = CommunityScrollFramedContainer(
+          bottomInsetWhenClosed: bottomInset,
+          initiallyClosedBottom: shrinkToContent,
+          child: list,
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            SizedBox(height: topPad),
+            if (shrinkToContent)
+              Flexible(
+                fit: FlexFit.loose,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: hPad),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: maxFrameH),
+                    child: frame,
+                  ),
+                ),
+              )
+            else
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: hPad),
+                  child: frame,
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 }

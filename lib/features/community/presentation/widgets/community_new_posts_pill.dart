@@ -34,8 +34,9 @@ class CommunityNewPostsPill extends StatelessWidget {
     if (count <= 0 && !isLoading) return const SizedBox.shrink();
 
     final UiTheme theme = context.ui;
-    final Color bg = theme.colors.primary;
-    final Color fg = theme.colors.onPrimary;
+    final Color bg = theme.colors.surface;
+    final Color fg = theme.colors.foreground;
+    final Color border = theme.colors.border;
     final List<CommunityAuthor> visibleAuthors = authors.take(3).toList();
     final String unit = count == 1 ? singularLabel : pluralLabel;
     final String label = '$count new $unit';
@@ -93,10 +94,10 @@ class CommunityNewPostsPill extends StatelessWidget {
         loading: isLoading,
         loadingLabel: effectiveLoadingLabel,
         onPressed: isLoading ? null : onTap,
-        variant: UiVariant.primary,
+        variant: UiVariant.outline,
         size: UiSize.sm,
         rounded: true,
-        elevate: true,
+        elevate: false,
         leading: leading,
         semanticLabel: 'Load $label',
         style: UiButtonStyle(
@@ -104,23 +105,15 @@ class CommunityNewPostsPill extends StatelessWidget {
           padding: EdgeInsets.symmetric(
             horizontal: context.sp(theme.spacing.md),
           ),
-          borderColor: fg.withValues(alpha: 0.2),
+          background: bg,
+          foreground: fg,
+          borderColor: border,
           textStyle: context.uiText.bodyStrong.copyWith(
             fontSize: context.fs(13),
-            fontWeight: FontWeight.w700,
+            fontWeight: FontWeight.w600,
+            color: fg,
           ),
-          shadow: <BoxShadow>[
-            BoxShadow(
-              color: theme.colors.primary.withValues(alpha: 0.28),
-              blurRadius: 16,
-              offset: const Offset(0, 6),
-            ),
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.2),
-              blurRadius: 10,
-              offset: const Offset(0, 3),
-            ),
-          ],
+          shadow: const <BoxShadow>[],
         ),
       ),
     );

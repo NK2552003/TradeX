@@ -526,9 +526,7 @@ class CommunityEngagementButton extends StatelessWidget {
                 ? const BoxConstraints(minHeight: 44, minWidth: 44)
                 : const BoxConstraints(minHeight: 36, minWidth: 36),
             decoration: BoxDecoration(
-              color: isHovered
-                  ? (hoverColor ?? activeColor.withValues(alpha: 0.05))
-                  : Colors.transparent,
+              color: Colors.transparent,
               borderRadius: context.radius(theme.radii.sm),
             ),
             child: FittedBox(

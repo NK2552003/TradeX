@@ -502,15 +502,9 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
 
     return InkWell(
       onTap: widget.onTap,
-      hoverColor: isDesktop
-          ? theme.colors.surfaceMuted.withValues(alpha: 0.24)
-          : null,
-      splashColor: isDesktop
-          ? Colors.transparent
-          : theme.colors.primary.withValues(alpha: 0.03),
-      highlightColor: isDesktop
-          ? Colors.transparent
-          : theme.colors.surfaceMuted.withValues(alpha: 0.08),
+      hoverColor: Colors.transparent,
+      splashColor: Colors.transparent,
+      highlightColor: Colors.transparent,
       child: Padding(
         padding: EdgeInsets.symmetric(
           horizontal: context.sp(
@@ -654,6 +648,9 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
         label: 'View $repliesLabel',
         child: InkWell(
           borderRadius: context.radius(theme.radii.sm),
+          hoverColor: Colors.transparent,
+          splashColor: Colors.transparent,
+          highlightColor: Colors.transparent,
           onTap: () {
             if (widget.inlineComments &&
                 widget.repository is CommunityRepository) {

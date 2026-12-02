@@ -464,25 +464,50 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
     }
 
     final colors = theme.colors;
-    final double frameRadius = context.sz(20);
-    final Color borderColor = colors.border.withValues(alpha: 0.72);
     final double hPad = context.sp(
       isMobile ? theme.spacing.xs : theme.spacing.md,
     );
     final EdgeInsets mediaPad = MediaQuery.paddingOf(context);
     final double bottomInset =
-        mediaPad.bottom + context.sp(isMobile ? theme.spacing.sm : theme.spacing.md);
+        mediaPad.bottom +
+        context.sp(isMobile ? theme.spacing.sm : theme.spacing.md);
+    final bool shrinkToContent = traders.length <= 6;
 
     final Widget innerList = MediaQuery.removePadding(
       context: context,
       removeTop: true,
       removeBottom: true,
       child: ListView.separated(
+        shrinkWrap: shrinkToContent,
         padding: EdgeInsets.zero,
         physics: const AlwaysScrollableScrollPhysics(),
-        itemCount: traders.length,
-        separatorBuilder: (_, _) => const UiDivider(spacing: 0),
-        itemBuilder: (BuildContext ctx, int index) {
+        itemCount: traders.length + (sectionTitle != null ? 1 : 0),
+        separatorBuilder: (_, int idx) {
+          if (sectionTitle != null && idx == 0) {
+            return const SizedBox.shrink();
+          }
+          return const UiDivider(spacing: 0);
+        },
+        itemBuilder: (BuildContext ctx, int rawIndex) {
+          if (sectionTitle != null && rawIndex == 0) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                ctx.sp(theme.spacing.md),
+                ctx.sp(theme.spacing.md),
+                ctx.sp(theme.spacing.md),
+                ctx.sp(theme.spacing.xs),
+              ),
+              child: Text(
+                sectionTitle,
+                style: ctx.uiText.bodyStrong.copyWith(
+                  color: colors.foregroundMuted,
+                  fontWeight: FontWeight.w600,
+                  fontSize: ctx.fs(14),
+                ),
+              ),
+            );
+          }
+          final int index = sectionTitle != null ? rawIndex - 1 : rawIndex;
           final trader = traders[index];
           final bool isSelf =
               trader.id.isNotEmpty &&
@@ -499,47 +524,42 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
       ),
     );
 
-    final Widget content = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        SizedBox(height: effectiveTop + context.sp(theme.spacing.xs)),
-        if (sectionTitle != null)
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              hPad + context.sp(theme.spacing.xs),
-              0,
-              hPad + context.sp(theme.spacing.xs),
-              context.sp(theme.spacing.xs),
-            ),
-            child: Text(
-              sectionTitle,
-              style: context.uiText.bodyStrong.copyWith(
-                color: colors.foregroundMuted,
-                fontWeight: FontWeight.w600,
-                fontSize: context.fs(14),
-              ),
-            ),
-          ),
-        Expanded(
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(hPad, 0, hPad, bottomInset),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: Colors.transparent,
-                borderRadius: BorderRadius.circular(frameRadius),
-                border: Border.all(
-                  color: borderColor,
-                  width: theme.borders.hairline,
+    final Widget content = LayoutBuilder(
+      builder: (BuildContext ctx, BoxConstraints constraints) {
+        final double topGap = effectiveTop + ctx.sp(theme.spacing.xs);
+        final double maxFrameH = constraints.hasBoundedHeight
+            ? (constraints.maxHeight - topGap).clamp(120.0, double.infinity)
+            : double.infinity;
+        final Widget frame = CommunityScrollFramedContainer(
+          bottomInsetWhenClosed: bottomInset,
+          initiallyClosedBottom: shrinkToContent,
+          child: innerList,
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            SizedBox(height: topGap),
+            if (shrinkToContent)
+              Flexible(
+                fit: FlexFit.loose,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: hPad),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: maxFrameH),
+                    child: frame,
+                  ),
+                ),
+              )
+            else
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: hPad),
+                  child: frame,
                 ),
               ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(frameRadius),
-                child: innerList,
-              ),
-            ),
-          ),
-        ),
-      ],
+          ],
+        );
+      },
     );
 
     return Align(

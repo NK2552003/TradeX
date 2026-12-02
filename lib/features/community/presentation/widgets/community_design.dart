@@ -506,9 +506,9 @@ class _CommunityPillTabItem extends StatelessWidget {
       child: InkWell(
         borderRadius: pillRadius,
         onTap: onTap,
-        hoverColor: selected
-            ? Colors.transparent
-            : theme.colors.primary.withValues(alpha: 0.08),
+        hoverColor: Colors.transparent,
+        splashColor: Colors.transparent,
+        highlightColor: Colors.transparent,
         child: AnimatedContainer(
           duration: theme.motion.fast,
           height: context.sz(34),
@@ -619,5 +619,190 @@ class CommunityFloatingTabShell extends StatelessWidget {
         ),
       ],
     );
+  }
+}
+
+/// Threads-style outlined scroll frame whose top arch stays pinned while inner
+/// content scrolls, hugs short content to its natural height, keeps the bottom
+/// open while more items exist below (preventing borders from slicing through
+/// media), and smoothly animates the bottom rounded border closed as the user
+/// reaches the end of the list.
+class CommunityScrollFramedContainer extends StatefulWidget {
+  const CommunityScrollFramedContainer({
+    super.key,
+    required this.child,
+    this.frameKey,
+    this.borderRadius = 20,
+    this.bottomInsetWhenClosed = 14,
+    this.initiallyClosedBottom = false,
+  });
+
+  final Widget child;
+  final Key? frameKey;
+  final double borderRadius;
+  final double bottomInsetWhenClosed;
+  final bool initiallyClosedBottom;
+
+  @override
+  State<CommunityScrollFramedContainer> createState() =>
+      _CommunityScrollFramedContainerState();
+}
+
+class _CommunityScrollFramedContainerState
+    extends State<CommunityScrollFramedContainer> {
+  late bool _atBottom = widget.initiallyClosedBottom;
+
+  void _updateFromMetrics(ScrollMetrics metrics) {
+    if (metrics.axis != Axis.vertical) return;
+    final bool nextAtBottom =
+        metrics.maxScrollExtent <= 1.0 || metrics.extentAfter <= 24.0;
+    if (nextAtBottom != _atBottom && mounted) {
+      setState(() => _atBottom = nextAtBottom);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final UiTheme theme = context.ui;
+    final double r = context.sz(widget.borderRadius);
+    final Color borderColor = theme.colors.border.withValues(alpha: 0.72);
+    final double strokeWidth = theme.borders.hairline;
+    final Duration duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 220);
+
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (ScrollMetricsNotification n) {
+        if (n.depth == 0) _updateFromMetrics(n.metrics);
+        return false;
+      },
+      child: NotificationListener<ScrollNotification>(
+        onNotification: (ScrollNotification n) {
+          if (n.depth == 0) _updateFromMetrics(n.metrics);
+          return false;
+        },
+        child: TweenAnimationBuilder<double>(
+          tween: Tween<double>(end: _atBottom ? 1.0 : 0.0),
+          duration: duration,
+          curve: Curves.easeOutCubic,
+          child: widget.child,
+          builder: (BuildContext ctx, double t, Widget? child) {
+            final double bottomR = r * t;
+            final double bottomPad = widget.bottomInsetWhenClosed * t;
+            final BorderRadius clipRadius = BorderRadius.vertical(
+              top: Radius.circular(r),
+              bottom: Radius.circular(bottomR),
+            );
+            return Padding(
+              padding: EdgeInsets.only(bottom: bottomPad),
+              child: DecoratedBox(
+                key: widget.frameKey,
+                decoration: BoxDecoration(
+                  color: Colors.transparent,
+                  borderRadius: clipRadius,
+                ),
+                child: CustomPaint(
+                  foregroundPainter: _DynamicFrameBorderPainter(
+                    topRadius: r,
+                    bottomRadius: bottomR,
+                    bottomProgress: t,
+                    color: borderColor,
+                    strokeWidth: strokeWidth,
+                  ),
+                  child: ClipRRect(
+                    borderRadius: clipRadius,
+                    child: child,
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _DynamicFrameBorderPainter extends CustomPainter {
+  const _DynamicFrameBorderPainter({
+    required this.topRadius,
+    required this.bottomRadius,
+    required this.bottomProgress,
+    required this.color,
+    required this.strokeWidth,
+  });
+
+  final double topRadius;
+  final double bottomRadius;
+  final double bottomProgress;
+  final Color color;
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+    final double half = strokeWidth / 2;
+    final double left = half;
+    final double right = size.width - half;
+    final double top = half;
+    final double bottom = size.height - half;
+    final double tr = topRadius.clamp(0.0, size.height / 2);
+    final double br = bottomRadius.clamp(0.0, size.height / 2);
+
+    final Paint railPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
+
+    // Continuous top arch + left & right vertical rails
+    final Path topAndSides = Path()
+      ..moveTo(left, bottom - br)
+      ..lineTo(left, top + tr)
+      ..arcToPoint(
+        Offset(left + tr, top),
+        radius: Radius.circular(tr),
+        clockwise: true,
+      )
+      ..lineTo(right - tr, top)
+      ..arcToPoint(
+        Offset(right, top + tr),
+        radius: Radius.circular(tr),
+        clockwise: true,
+      )
+      ..lineTo(right, bottom - br);
+    canvas.drawPath(topAndSides, railPaint);
+
+    // Animated bottom arch + closing line when reaching end of scroll or
+    // when content fits naturally inside the viewport
+    if (bottomProgress > 0.01) {
+      final Paint bottomPaint = Paint()
+        ..color = color.withValues(alpha: color.a * bottomProgress)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth;
+
+      final Path bottomArch = Path()
+        ..moveTo(right, bottom - br)
+        ..arcToPoint(
+          Offset(right - br, bottom),
+          radius: Radius.circular(br),
+          clockwise: true,
+        )
+        ..lineTo(left + br, bottom)
+        ..arcToPoint(
+          Offset(left, bottom - br),
+          radius: Radius.circular(br),
+          clockwise: true,
+        );
+      canvas.drawPath(bottomArch, bottomPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DynamicFrameBorderPainter oldDelegate) {
+    return oldDelegate.topRadius != topRadius ||
+        oldDelegate.bottomRadius != bottomRadius ||
+        oldDelegate.bottomProgress != bottomProgress ||
+        oldDelegate.color != color ||
+        oldDelegate.strokeWidth != strokeWidth;
   }
 }

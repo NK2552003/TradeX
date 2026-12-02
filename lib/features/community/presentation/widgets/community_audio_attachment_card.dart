@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
+import 'package:alphajournal/core/utils/attachment_compression_service.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 
 /// Coordinates audio playback across the community feed so only one clip plays
@@ -291,6 +292,9 @@ class _CommunityAudioAttachmentCardState
               '${_isPlaying ? 'Pause' : 'Play'} audio ${widget.audio.title}${artist.isNotEmpty ? ' by $artist' : ''}',
           child: InkWell(
             borderRadius: context.radius(theme.radii.pill),
+            hoverColor: Colors.transparent,
+            splashColor: Colors.transparent,
+            highlightColor: Colors.transparent,
             onTap: _togglePlay,
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 44),
@@ -730,6 +734,8 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
 
   Uint8List? pickedBytes = initialBytes;
   String? pickedFilename = initialFilename;
+  int? detectedDurationSeconds = initialAudio?.durationSeconds;
+  String? compressionSavingsLabel;
   String? errorText;
   bool picking = false;
 
@@ -782,13 +788,22 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
               });
               return;
             }
+            final compressed = await AttachmentCompressionService.compressAudio(
+              bytes: bytes,
+              filename: file.name,
+            );
             final baseTitle = file.name
                 .replaceFirst(RegExp(r'\.[^.]+$'), '')
                 .replaceAll(RegExp(r'[_-]+'), ' ')
                 .trim();
             setDialogState(() {
-              pickedBytes = bytes;
-              pickedFilename = file.name;
+              pickedBytes = compressed.bytes;
+              pickedFilename = compressed.filename;
+              detectedDurationSeconds =
+                  compressed.durationSeconds ?? detectedDurationSeconds;
+              compressionSavingsLabel = compressed.savingsRatio >= 0.05
+                  ? 'compressed -${compressed.savingsPercent}'
+                  : null;
               urlCtrl.clear();
               if (titleCtrl.text.trim().isEmpty && baseTitle.isNotEmpty) {
                 titleCtrl.text = baseTitle;
@@ -799,13 +814,13 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
           } catch (error) {
             setDialogState(() {
               picking = false;
-              errorText = 'Could not open audio picker: $error';
+              errorText = 'Could not prepare audio file: $error';
             });
           }
         }
 
         final String sizeLabel = pickedBytes != null
-            ? '${(pickedBytes!.length / (1024 * 1024)).toStringAsFixed(2)} MB'
+            ? '${(pickedBytes!.length / (1024 * 1024)).toStringAsFixed(2)} MB${compressionSavingsLabel != null ? ' · $compressionSavingsLabel' : ''}'
             : '';
 
         return UiDialog(
@@ -991,7 +1006,7 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
                       title: resolvedTitle,
                       artist: resolvedArtist,
                       coverUrl: initialAudio?.coverUrl,
-                      durationSeconds: initialAudio?.durationSeconds,
+                      durationSeconds: detectedDurationSeconds,
                       highlightText: resolvedHighlight,
                       lyrics: resolvedLyricsLines.isEmpty
                           ? null
