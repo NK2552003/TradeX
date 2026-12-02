@@ -514,7 +514,7 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
 
         return DecoratedBox(
           decoration: BoxDecoration(
-            color: colors.surface,
+            color: Colors.transparent,
             borderRadius: itemRadius,
             border: Border(
               left: side,

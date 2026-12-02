@@ -10,6 +10,7 @@ import 'package:alphajournal/features/community/presentation/views/community_fol
 import 'package:alphajournal/features/community/presentation/views/community_hashtag_page.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_audio_attachment_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_composer_card.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_engagement_bar.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_feed_list.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_sidebar_widgets.dart';
 import 'package:alphajournal/features/settings/presentation/pages/shared/trader_profile_preview_page.dart';
@@ -263,11 +264,19 @@ void main() {
         );
         await tester.pump();
 
-        // Outlined inner feed frame present
-        expect(
-          find.byKey(const ValueKey<String>('community-feed-inner-frame')),
-          findsOneWidget,
+        // Outlined inner feed frame present with transparent background (matches outer canvas)
+        final frameFinder = find.byKey(
+          const ValueKey<String>('community-feed-inner-frame'),
         );
+        expect(frameFinder, findsOneWidget);
+        final frameBox = tester.widget<DecoratedBox>(frameFinder);
+        expect((frameBox.decoration as BoxDecoration).color, Colors.transparent);
+
+        // Engagement bar inside post card has no inner top border line
+        final engagementBar = tester.widget<CommunityEngagementBar>(
+          find.byType(CommunityEngagementBar),
+        );
+        expect(engagementBar.showBorder, isFalse);
 
         // Topic breadcrumb rendered & tappable
         expect(find.textContaining('Price Action'), findsOneWidget);

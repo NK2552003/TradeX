@@ -302,7 +302,7 @@ class CommunityFeedList extends StatelessWidget {
                   ? const ValueKey<String>('community-feed-inner-frame')
                   : null,
               decoration: BoxDecoration(
-                color: itemTheme.colors.surface,
+                color: Colors.transparent,
                 borderRadius: itemRadius,
                 border: Border(
                   left: side,

@@ -313,7 +313,7 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
                         vertical: context.sp(theme.spacing.xs) + 2,
                       ),
                       decoration: BoxDecoration(
-                        color: colors.surface,
+                        color: Colors.transparent,
                         borderRadius: context.radius(theme.radii.lg),
                         border: Border.all(
                           color: colors.border.withValues(alpha: 0.72),

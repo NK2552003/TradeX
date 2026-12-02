@@ -1226,7 +1226,7 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
                     repository: _resolvedRepository,
                   )
                 : null,
-            showBorder: true,
+            showBorder: false,
           ),
           UiReveal(
             child: _commentsExpanded && widget.repository is CommunityRepository
@@ -1479,10 +1479,7 @@ class CommunityPostCardSkeleton extends StatelessWidget {
             ),
           ],
 
-          UiGap.v(theme.spacing.md),
-
-          UiDivider(spacing: theme.spacing.none),
-          UiGap.v(theme.spacing.xs),
+          UiGap.v(theme.spacing.sm),
           Row(
             children: <Widget>[
               for (final width in [44.0, 40.0, 22.0, 22.0]) ...[
