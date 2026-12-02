@@ -142,6 +142,25 @@ class CommunityRepository extends ChangeNotifier {
   bool hasLoadedCommentsForPost(String postId) =>
       _commentsSyncedAtByPost.containsKey(postId) ||
       (_commentsByPost[postId]?.isNotEmpty ?? false);
+  bool isLoadingCommentsForPost(String postId) =>
+      _commentLoadsByPost.containsKey(postId.trim());
+
+  /// Returns true while replies for [postId] are actively being fetched or
+  /// before an initial remote load has completed for a post known to have
+  /// replies (`expectedCount > 0`), preventing a misleading "No comments yet"
+  /// flash when tapping "1 reply" / "3 replies".
+  bool isLoadingComments(String postId, {int expectedCount = 0}) {
+    final cleanId = postId.trim();
+    if (cleanId.isEmpty) return false;
+    if (_commentLoadsByPost.containsKey(cleanId)) return true;
+    if (SupabaseConfig.isConfigured &&
+        _isUuid(cleanId) &&
+        expectedCount > 0 &&
+        !hasLoadedCommentsForPost(cleanId)) {
+      return true;
+    }
+    return false;
+  }
   List<String> get pendingNewPostIds =>
       List<String>.unmodifiable(_pendingNewPostIds);
   List<CommunityAuthor> get pendingNewPostAuthors {
@@ -1298,7 +1317,13 @@ class CommunityRepository extends ChangeNotifier {
 
     final load = _loadCommentsForPostInternal(cleanId, forceDelta: forceDelta);
     _commentLoadsByPost[cleanId] = load;
-    return load.whenComplete(() => _commentLoadsByPost.remove(cleanId));
+    scheduleMicrotask(() {
+      if (!_disposed) notifyListeners();
+    });
+    return load.whenComplete(() {
+      _commentLoadsByPost.remove(cleanId);
+      if (!_disposed) notifyListeners();
+    });
   }
 
   Future<List<CommunityComment>> _loadCommentsForPostInternal(
@@ -1351,10 +1376,17 @@ class CommunityRepository extends ChangeNotifier {
       }
     }
 
-    final fetched = await _fetchCommentsQuery(
-      postId: postId,
-      afterCreatedAt: existingFlat.isNotEmpty ? newestCommentAt : null,
-    );
+    final List<CommunityComment> fetched;
+    try {
+      fetched = await _fetchCommentsQuery(
+        postId: postId,
+        afterCreatedAt: existingFlat.isNotEmpty ? newestCommentAt : null,
+      );
+    } catch (e) {
+      debugPrint('[CommunityRepository] ensureCommentsLoaded($postId) error: $e');
+      _commentsSyncedAtByPost[postId] = DateTime.now().toUtc();
+      return commentsForPost(postId);
+    }
     if (_disposed) return commentsForPost(postId);
 
     if (fetched.isNotEmpty || existingFlat.isEmpty) {

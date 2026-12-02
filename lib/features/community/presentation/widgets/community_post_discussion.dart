@@ -20,6 +20,8 @@ class CommunityPostDiscussion extends StatefulWidget {
     this.repository,
     this.postAuthorId,
     this.showComposer = true,
+    this.isLoading = false,
+    this.expectedCount = 0,
   });
   final List<CommunityComment> comments;
   final CommunityAuthor currentUser;
@@ -35,6 +37,8 @@ class CommunityPostDiscussion extends StatefulWidget {
   final CommunityRepository? repository;
   final String? postAuthorId;
   final bool showComposer;
+  final bool isLoading;
+  final int expectedCount;
 
   @override
   State<CommunityPostDiscussion> createState() =>
@@ -114,7 +118,9 @@ class _CommunityPostDiscussionState extends State<CommunityPostDiscussion> {
             ),
           ),
         ),
-        if (comments.isEmpty)
+        if (comments.isEmpty && widget.isLoading)
+          _buildCommentsLoadingSkeleton(context, theme)
+        else if (comments.isEmpty)
           const UiEmptyState(
             icon: Icons.chat_bubble_outline,
             title: 'No comments yet',
@@ -146,6 +152,79 @@ class _CommunityPostDiscussionState extends State<CommunityPostDiscussion> {
             ),
         ],
       ],
+    );
+  }
+
+  Widget _buildCommentsLoadingSkeleton(BuildContext context, UiTheme theme) {
+    final int skeletonCount = (widget.expectedCount > 0
+            ? widget.expectedCount
+            : 2)
+        .clamp(1, 3);
+    final colors = theme.colors;
+
+    return Padding(
+      key: const ValueKey<String>('comments-loading-skeleton'),
+      padding: EdgeInsets.symmetric(vertical: context.sp(theme.spacing.sm)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          for (int i = 0; i < skeletonCount; i++) ...<Widget>[
+            if (i > 0) UiGap.v(theme.spacing.md),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                UiSkeleton(
+                  width: context.sz(32),
+                  height: context.sz(32),
+                  borderRadius: context.radius(theme.radii.pill),
+                ),
+                UiGap.h(theme.spacing.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          UiSkeleton(
+                            width: context.sz(104),
+                            height: context.sz(12),
+                          ),
+                          UiGap.h(theme.spacing.xs),
+                          UiSkeleton(
+                            width: context.sz(48),
+                            height: context.sz(10),
+                          ),
+                        ],
+                      ),
+                      UiGap.v(theme.spacing.xs),
+                      UiSkeleton(
+                        width: double.infinity,
+                        height: context.sz(12),
+                      ),
+                      UiGap.v(theme.spacing.xxs),
+                      UiSkeleton(
+                        width: context.sz(i.isEven ? 210 : 160),
+                        height: context.sz(12),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+          UiGap.v(theme.spacing.sm),
+          Text(
+            widget.expectedCount == 1
+                ? 'Loading reply...'
+                : 'Loading replies...',
+            style: context.uiText.caption.copyWith(
+              color: colors.foregroundMuted,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

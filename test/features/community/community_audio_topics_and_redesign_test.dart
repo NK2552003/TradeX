@@ -13,6 +13,7 @@ import 'package:alphajournal/features/community/presentation/widgets/community_c
 import 'package:alphajournal/features/community/presentation/widgets/community_engagement_bar.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_feed_list.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_sidebar_widgets.dart';
+import 'package:alphajournal/features/community/presentation/widgets/universal_comments_section.dart';
 import 'package:alphajournal/features/settings/presentation/pages/shared/trader_profile_preview_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -569,6 +570,64 @@ void main() {
         await tester.tap(find.text('See profiles'));
         await tester.pump();
         expect(exploreTapped, isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'UniversalCommentsSection displays loading skeleton instead of No comments yet while replies load',
+      (WidgetTester tester) async {
+        final me = _author('me-1', 'Nitish', 'nitish');
+        await tester.pumpWidget(
+          _wrap(
+            SingleChildScrollView(
+              child: UniversalCommentsSection(
+                targetId: 'post-1',
+                targetType: 'post',
+                comments: const <CommunityComment>[],
+                currentUser: me,
+                isLoading: true,
+                expectedCount: 3,
+                onAddComment: (_, {parentCommentId, sentiment}) async {},
+              ),
+            ),
+            width: 720,
+          ),
+        );
+        await tester.pump();
+
+        expect(
+          find.byKey(const ValueKey<String>('comments-loading-skeleton')),
+          findsOneWidget,
+        );
+        expect(find.text('Loading replies...'), findsOneWidget);
+        expect(find.text('3'), findsOneWidget);
+        expect(find.text('No comments yet'), findsNothing);
+
+        // Once loading finishes with genuinely 0 comments, empty state appears.
+        await tester.pumpWidget(
+          _wrap(
+            SingleChildScrollView(
+              child: UniversalCommentsSection(
+                targetId: 'post-1',
+                targetType: 'post',
+                comments: const <CommunityComment>[],
+                currentUser: me,
+                isLoading: false,
+                expectedCount: 0,
+                onAddComment: (_, {parentCommentId, sentiment}) async {},
+              ),
+            ),
+            width: 720,
+          ),
+        );
+        await tester.pump();
+
+        expect(
+          find.byKey(const ValueKey<String>('comments-loading-skeleton')),
+          findsNothing,
+        );
+        expect(find.text('No comments yet'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

@@ -700,6 +700,11 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
                               repository: widget.repository,
                               postAuthorId: _currentPost.author.id,
                               comments: comments,
+                              isLoading: widget.repository.isLoadingComments(
+                                widget.post.id,
+                                expectedCount: _currentPost.comments,
+                              ),
+                              expectedCount: _currentPost.comments,
                               currentUser: widget.currentUser,
                               isPublic: _currentPost.isPublic,
                               canToggleVisibility:
@@ -911,6 +916,11 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
                     repository: widget.repository,
                     postAuthorId: _currentPost.author.id,
                     comments: comments,
+                    isLoading: widget.repository.isLoadingComments(
+                      widget.post.id,
+                      expectedCount: _currentPost.comments,
+                    ),
+                    expectedCount: _currentPost.comments,
                     currentUser: widget.currentUser,
                     isPublic: _currentPost.isPublic,
                     canToggleVisibility:

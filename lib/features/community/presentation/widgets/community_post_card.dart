@@ -1243,6 +1243,11 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
                           comments: _resolvedRepository.commentsForPost(
                             post.id,
                           ),
+                          isLoading: _resolvedRepository.isLoadingComments(
+                            post.id,
+                            expectedCount: post.comments,
+                          ),
+                          expectedCount: post.comments,
                           currentUser:
                               widget.currentUser ??
                               _resolvedRepository.currentAuthor,

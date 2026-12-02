@@ -26,6 +26,8 @@ class UniversalCommentsSection extends StatelessWidget {
     this.onToggleVisibility,
     this.repository,
     this.postAuthorId,
+    this.isLoading = false,
+    this.expectedCount = 0,
   });
   final String targetId;
   final String targetType;
@@ -47,6 +49,8 @@ class UniversalCommentsSection extends StatelessWidget {
   final ValueChanged<bool>? onToggleVisibility;
   final CommunityRepository? repository;
   final String? postAuthorId;
+  final bool isLoading;
+  final int expectedCount;
 
   String get _targetLabel => switch (targetType) {
     'note' => 'Note',
@@ -88,7 +92,8 @@ class UniversalCommentsSection extends StatelessWidget {
               children: [
                 Text(title, style: context.uiText.heading),
                 UiBadge(
-                  label: '${_count(buildCommunityCommentTree(comments))}',
+                  label:
+                      '${isLoading && comments.isEmpty && expectedCount > 0 ? expectedCount : _count(buildCommunityCommentTree(comments))}',
                   size: UiSize.xs,
                 ),
                 UiBadge(
@@ -119,6 +124,8 @@ class UniversalCommentsSection extends StatelessWidget {
           repository: repository,
           postAuthorId: postAuthorId,
           showComposer: showPrimaryComposer,
+          isLoading: isLoading,
+          expectedCount: expectedCount,
         ),
       ],
     );
