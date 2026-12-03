@@ -72,6 +72,9 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
   final ScrollController _rightSidebarController = ScrollController();
   bool? _authorFollowingOverride;
   late CommunityPost _currentPost = widget.post;
+  late bool _postUnavailable = widget.repository.isPostUnavailable(
+    widget.post.id,
+  );
 
   @override
   void initState() {
@@ -92,6 +95,7 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
     if (oldWidget.post.id != widget.post.id) {
       oldWidget.repository.unwatchPostComments(oldWidget.post.id);
       _currentPost = widget.post;
+      _postUnavailable = widget.repository.isPostUnavailable(widget.post.id);
       unawaited(widget.repository.ensureCommentsLoaded(widget.post.id));
       widget.repository.watchPostComments(widget.post.id);
     }
@@ -108,6 +112,13 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
 
   void _onDataChanged() {
     if (!mounted) return;
+    if (widget.repository.isPostUnavailable(widget.post.id)) {
+      setState(() => _postUnavailable = true);
+      return;
+    }
+    if (_postUnavailable) {
+      setState(() => _postUnavailable = false);
+    }
     final updated = widget.repository.loadPostById(widget.post.id);
     setState(() => _currentPost = updated ?? widget.post);
   }
@@ -272,6 +283,20 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
 
   @override
   Widget build(BuildContext context) {
+    if (_postUnavailable) {
+      return Center(
+        child: UiEmptyState(
+          icon: Icons.article_outlined,
+          title: 'Post unavailable',
+          message: 'This post was deleted or is no longer available.',
+          action: UiButton(
+            label: 'Back to Community',
+            onPressed:
+                widget.onBack ?? () => Navigator.of(context).maybePop(),
+          ),
+        ),
+      );
+    }
     final UiTheme theme = context.ui;
     final author = _currentPost.author;
     final comments = widget.repository.commentsForPost(widget.post.id);

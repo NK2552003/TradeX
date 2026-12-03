@@ -424,6 +424,8 @@ class CommunityCacheCodec {
       'author': encodeAuthor(p.author, compact: true),
       'body': _truncateText(p.body, 4000) ?? '',
       'created_at': p.createdAt.toUtc().toIso8601String(),
+      if (p.updatedAt != null)
+        'updated_at': p.updatedAt!.toUtc().toIso8601String(),
       'is_pinned': p.isPinned,
       'is_public': p.isPublic,
       if (p.repostedBy != null) 'reposted_by': p.repostedBy,
@@ -511,6 +513,7 @@ class CommunityCacheCodec {
       createdAt:
           DateTime.tryParse(map['created_at']?.toString() ?? '') ??
           DateTime.now(),
+      updatedAt: DateTime.tryParse(map['updated_at']?.toString() ?? ''),
       isPinned: map['is_pinned'] == true,
       isPublic: map['is_public'] != false,
       repostedBy: map['reposted_by']?.toString(),

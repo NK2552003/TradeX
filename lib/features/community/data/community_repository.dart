@@ -103,6 +103,8 @@ class CommunityRepository extends ChangeNotifier {
   final Set<String> _loadedAuthorPostIds = <String>{};
   final Map<String, Future<void>> _authorPostLoads = <String, Future<void>>{};
   final Set<String> _locallyCreatedPostIds = <String>{};
+  final Set<String> _deletedPostIds = <String>{};
+  final Set<String> _unavailablePostIds = <String>{};
   final List<String> _pendingNewPostIds = <String>[];
   final Map<String, CommunityAuthor> _pendingNewPostAuthorsById =
       <String, CommunityAuthor>{};
@@ -114,6 +116,7 @@ class CommunityRepository extends ChangeNotifier {
   RealtimeChannel? _realtimeChannel;
   RealtimeChannel? _followsChannel;
   Timer? _realtimeDebounceTimer;
+  Timer? _postContentSyncTimer;
   bool _pendingRealtimeRefresh = false;
   DateTime? _suppressRealtimeUntil;
 
@@ -129,6 +132,8 @@ class CommunityRepository extends ChangeNotifier {
   bool get isLoadingMore => _isLoadingMore;
   bool get isLoadingNewPosts => _isLoadingNewPosts;
   bool get isRefreshingIncremental => _isRefreshingIncremental;
+  bool isPostUnavailable(String postId) =>
+      _unavailablePostIds.contains(postId);
   bool get hydratedFromCache => _hydratedFromCache;
   DateTime? get lastFeedSyncedAt => _lastFeedSyncedAt;
   bool get isRealtimeConnected => _isRealtimeConnected;
@@ -547,7 +552,6 @@ class CommunityRepository extends ChangeNotifier {
         actor: actor,
       );
     }
-    if (_forYouPosts.isEmpty && _notifications.isEmpty) return false;
     final snapshot = CommunityFeedCacheSnapshot(
       posts: _forYouPosts,
       bookmarkedPosts: _bookmarkedPosts,
@@ -590,16 +594,19 @@ class CommunityRepository extends ChangeNotifier {
         // Stale-while-revalidate: keep showing the cached feed immediately,
         // surface any newly published posts via the "X new posts" pill instead
         // of re-downloading the entire feed, refresh visible author avatars /
-        // profiles when stale or missing, and refresh live counters + delta
-        // notifications when the cache age exceeds the freshness window.
+        // profiles when stale or missing. Cached content and counters are
+        // always reconciled; delta notifications refresh when the cache ages.
         unawaited(checkForNewPostsNow());
         final bool isFresh =
             _lastFeedSyncedAt != null &&
             DateTime.now().toUtc().difference(_lastFeedSyncedAt!) <=
                 _feedFreshTtl;
         unawaited(syncVisibleAuthorProfiles(force: !isFresh));
+        // Reconcile cached IDs even while the general feed snapshot is fresh:
+        // hard-deleted rows are absent from the server response and must not
+        // remain visible just because the realtime delete broadcast was missed.
+        unawaited(syncVisiblePostCounters());
         if (!isFresh) {
-          unawaited(syncVisiblePostCounters());
           unawaited(fetchNewNotificationsFromSupabase());
         }
       } else {
@@ -623,6 +630,7 @@ class CommunityRepository extends ChangeNotifier {
     if (_newPostsWatchers > 0 &&
         (SupabaseConfig.isConfigured || enablePollingWithoutSupabase)) {
       unawaited(checkForNewPosts());
+      unawaited(syncVisiblePostCounters());
     }
   }
 
@@ -669,6 +677,7 @@ class CommunityRepository extends ChangeNotifier {
         return;
       }
       unawaited(checkForNewPosts());
+      unawaited(syncVisiblePostCounters());
     });
   }
 
@@ -722,6 +731,57 @@ class CommunityRepository extends ChangeNotifier {
     return removedId || removedAuthor;
   }
 
+  /// Removes a post and every in-memory or persistent feed reference to it.
+  ///
+  /// A hard-deleted row is absent from counter/delta queries, so callers must
+  /// treat absence as removal instead of retaining stale cached content.
+  bool _removePostFromLocalState(
+    String postId, {
+    bool deleted = false,
+  }) {
+    if (postId.isEmpty) return false;
+    _unavailablePostIds.add(postId);
+    if (deleted) _deletedPostIds.add(postId);
+    bool changed = _removePendingNewPost(postId);
+    bool removeFrom(List<CommunityPost> posts) {
+      final int before = posts.length;
+      posts.removeWhere((CommunityPost post) => post.id == postId);
+      return before != posts.length;
+    }
+
+    changed = removeFrom(_forYouPosts) || changed;
+    changed = removeFrom(_followingPosts) || changed;
+    changed = removeFrom(_signalPosts) || changed;
+    changed = removeFrom(_bookmarkedPosts) || changed;
+    changed = _commentsByPost.remove(postId) != null || changed;
+    changed = _commentsSyncedAtByPost.remove(postId) != null || changed;
+    changed = _pendingNewReplyIdsByPost.remove(postId) != null || changed;
+    changed = _loadingNewRepliesByPost.remove(postId) != null || changed;
+    changed = _networkReactions.remove(postId) != null || changed;
+    changed = _networkReposts.remove(postId) != null || changed;
+    _locallyCreatedPostIds.remove(postId);
+
+    if (_activeCommentsPostId == postId) {
+      unwatchPostComments(postId);
+    }
+    _rebuildDerivedFeedCollections();
+    _rebuildBookmarks();
+    unawaited(
+      StaleCacheStore.remove(
+        '$_commentsCacheNamespacePrefix$postId',
+        actor: _resolveUserId(),
+      ),
+    );
+    unawaited(
+      EntityTickerLinksRepository.instance.removeLinks(
+        entityType: 'community_post',
+        entityId: postId,
+      ),
+    );
+    _schedulePersistCache();
+    return changed;
+  }
+
   void _rebuildDerivedFeedCollections() {
     _followingPosts = _forYouPosts
         .where(
@@ -737,6 +797,7 @@ class CommunityRepository extends ChangeNotifier {
   static const String feedBroadcastTopic = 'community:feed_updates';
   static const String feedBroadcastPostPublishedEvent = 'post_published';
   static const String feedBroadcastPostDeletedEvent = 'post_deleted';
+  static const String feedBroadcastPostUpdatedEvent = 'post_updated';
 
   /// Processes a lightweight Realtime Broadcast ping on `community:feed_updates`
   /// (replacing unfiltered `postgres_changes` WAL fanout on `community_posts`).
@@ -750,6 +811,10 @@ class CommunityRepository extends ChangeNotifier {
     final Map<String, dynamic> record = nested is Map
         ? Map<String, dynamic>.from(nested)
         : Map<String, dynamic>.from(payload);
+    if (event == feedBroadcastPostUpdatedEvent) {
+      _schedulePostContentSync();
+      return;
+    }
     final String rawEventType =
         record['event_type']?.toString().toUpperCase().trim() ?? '';
     final PostgresChangeEvent eventType =
@@ -788,6 +853,16 @@ class CommunityRepository extends ChangeNotifier {
     } catch (_) {}
   }
 
+  void _schedulePostContentSync() {
+    _postContentSyncTimer?.cancel();
+    _postContentSyncTimer = Timer(const Duration(seconds: 2), () {
+      _postContentSyncTimer = null;
+      if (!_disposed && SupabaseConfig.isConfigured) {
+        unawaited(syncVisiblePostCounters());
+      }
+    });
+  }
+
   /// Processes a Supabase Realtime event on `public.community_posts` without
   /// triggering a disruptive full-feed reload.
   @visibleForTesting
@@ -803,15 +878,8 @@ class CommunityRepository extends ChangeNotifier {
     if (postId.isEmpty) return;
 
     if (eventType == PostgresChangeEvent.delete) {
-      bool changed = _removePendingNewPost(postId);
-      final beforeLen = _forYouPosts.length;
-      _forYouPosts = _forYouPosts.where((p) => p.id != postId).toList();
-      if (_forYouPosts.length != beforeLen) {
-        _rebuildDerivedFeedCollections();
-        _rebuildBookmarks();
-        changed = true;
-      }
-      if (changed && !_disposed) notifyListeners();
+      _removePostFromLocalState(postId, deleted: true);
+      if (!_disposed) notifyListeners();
       return;
     }
 
@@ -826,19 +894,14 @@ class CommunityRepository extends ChangeNotifier {
         (authorId.isNotEmpty && authorId == targetUserId);
 
     if (!isVisibleToViewer || _blockedUsers.contains(authorId)) {
-      bool changed = _removePendingNewPost(postId);
+      _removePendingNewPost(postId);
       if (authorId != targetUserId) {
-        final beforeLen = _forYouPosts.length;
-        _forYouPosts = _forYouPosts.where((p) => p.id != postId).toList();
-        if (_forYouPosts.length != beforeLen) {
-          _rebuildDerivedFeedCollections();
-          _rebuildBookmarks();
-          changed = true;
-        }
+        _removePostFromLocalState(postId);
       }
-      if (changed && !_disposed) notifyListeners();
+      if (!_disposed) notifyListeners();
       return;
     }
+    _unavailablePostIds.remove(postId);
 
     // If this post is already rendered in the feed, update counters/flags in place
     // so the user's scroll position and pending-new-posts pill stay undisturbed.
@@ -1121,43 +1184,52 @@ class CommunityRepository extends ChangeNotifier {
   }
 
   /// Refreshes live engagement counters (`likes`, `comments`, `reposts`,
-  /// `views`, `is_pinned`, visibility) for up to 40 cached feed posts using a
-  /// single compact RPC call (`community_posts_counters_sync`).
+  /// `views`, `is_pinned`, visibility) for cached feed posts in bounded
+  /// batches using the compact `community_posts_counters_sync` RPC.
   Future<bool> syncVisiblePostCounters() async {
-    if (_disposed || !SupabaseConfig.isConfigured || _forYouPosts.isEmpty) {
+    if (_disposed ||
+        !SupabaseConfig.isConfigured ||
+        (_forYouPosts.isEmpty && _bookmarkedPosts.isEmpty)) {
       return false;
     }
-    final List<String> ids = _forYouPosts
+    final List<CommunityPost> cachedPosts = <CommunityPost>[
+      ..._forYouPosts,
+      ..._bookmarkedPosts,
+    ];
+    final Set<String> requestedIds = cachedPosts
         .map((p) => p.id)
         .where(_isUuid)
-        .take(40)
-        .toList(growable: false);
+        .toSet();
+    final List<String> ids = requestedIds.toList(growable: false);
     if (ids.isEmpty) return false;
 
     try {
       final client = SupabaseConfig.client;
       if (client == null) return false;
       final List<Map<String, dynamic>> rows = <Map<String, dynamic>>[];
-      try {
-        final List<dynamic> rpcRes = await client.rpc<List<dynamic>>(
-          'community_posts_counters_sync',
-          params: <String, dynamic>{'p_post_ids': ids},
-        );
-        for (final Object? item in rpcRes) {
-          if (item is Map) {
-            rows.add(Map<String, dynamic>.from(item));
+      for (int start = 0; start < ids.length; start += 40) {
+        final List<String> chunk = ids.skip(start).take(40).toList();
+        try {
+          final List<dynamic> rpcRes = await client.rpc<List<dynamic>>(
+            'community_posts_counters_sync',
+            params: <String, dynamic>{'p_post_ids': chunk},
+          );
+          for (final Object? item in rpcRes) {
+            if (item is Map) {
+              rows.add(Map<String, dynamic>.from(item));
+            }
           }
+        } on PostgrestException catch (error) {
+          if (error.code != 'PGRST202' && error.code != '42883') rethrow;
+          final List<Map<String, dynamic>> fallbackRes = await client
+              .from('community_posts')
+              .select(
+                'id, likes_count, comments_count, reposts_count, views_count, '
+                'is_pinned, is_public, moderation_status, updated_at',
+              )
+              .inFilter('id', chunk);
+          rows.addAll(fallbackRes);
         }
-      } on PostgrestException catch (error) {
-        if (error.code != 'PGRST202' && error.code != '42883') rethrow;
-        final List<Map<String, dynamic>> fallbackRes = await client
-            .from('community_posts')
-            .select(
-              'id, likes_count, comments_count, reposts_count, views_count, '
-              'is_pinned, is_public, moderation_status',
-            )
-            .inFilter('id', ids);
-        rows.addAll(fallbackRes);
       }
 
       if (_disposed) return false;
@@ -1167,14 +1239,61 @@ class CommunityRepository extends ChangeNotifier {
               if ((r['id']?.toString() ?? '').isNotEmpty) r['id'].toString(): r,
           };
 
+      final Set<String> contentChangedIds = <String>{};
+      final Set<String> checkedContentIds = <String>{};
+      for (final CommunityPost post in cachedPosts) {
+        if (!checkedContentIds.add(post.id)) continue;
+        final DateTime? serverUpdatedAt = DateTime.tryParse(
+          byId[post.id]?['updated_at']?.toString() ?? '',
+        );
+        if (serverUpdatedAt != null &&
+            (post.updatedAt == null ||
+                !serverUpdatedAt.isAtSameMomentAs(post.updatedAt!))) {
+          contentChangedIds.add(post.id);
+        }
+      }
+      final Map<String, CommunityPost> refreshedContent =
+          <String, CommunityPost>{};
+      final List<String> contentIds = contentChangedIds.toList(
+        growable: false,
+      );
+      for (int start = 0; start < contentIds.length; start += _postsPageSize) {
+        final List<String> chunk = contentIds
+            .skip(start)
+            .take(_postsPageSize)
+            .toList();
+        try {
+          final page = await _fetchPostsPage(
+            client: client,
+            targetUserId: _resolveUserId(),
+            offset: 0,
+            limit: chunk.length,
+            postIds: chunk,
+          );
+          for (final CommunityPost post in page.posts) {
+            refreshedContent[post.id] = post;
+          }
+        } catch (e) {
+          debugPrint('[CommunityRepository] sync edited posts error: $e');
+        }
+      }
+
       final String currentUid = _resolveUserId();
       bool changed = false;
       final List<CommunityPost> nextPosts = <CommunityPost>[];
+      final Set<String> removedPostIds = <String>{};
       for (final CommunityPost p in _forYouPosts) {
         final Map<String, dynamic>? fresh = byId[p.id];
         if (fresh == null) {
-          // Keep locally cached posts even if not part of the top-40 sync slice.
-          nextPosts.add(p);
+          if (!requestedIds.contains(p.id)) {
+            // A post arrived after the current sync request began.
+            nextPosts.add(p);
+            continue;
+          }
+          // The ID was included in this sync request. No visible row means the
+          // post was deleted or is no longer readable, so don't retain it.
+          removedPostIds.add(p.id);
+          changed = true;
           continue;
         }
         final bool nextPublic = fresh['is_public'] as bool? ?? p.isPublic;
@@ -1184,6 +1303,18 @@ class CommunityRepository extends ChangeNotifier {
             (nextPublic && nextMod.toLowerCase() != 'rejected') ||
             (p.author.id.isNotEmpty && p.author.id == currentUid);
         if (!visible) {
+          removedPostIds.add(p.id);
+          changed = true;
+          continue;
+        }
+        final CommunityPost? refreshed = refreshedContent[p.id];
+        if (contentChangedIds.contains(p.id)) {
+          if (refreshed == null) {
+            removedPostIds.add(p.id);
+            changed = true;
+            continue;
+          }
+          nextPosts.add(refreshed);
           changed = true;
           continue;
         }
@@ -1219,9 +1350,50 @@ class CommunityRepository extends ChangeNotifier {
         }
       }
 
+      for (final CommunityPost post in _bookmarkedPosts) {
+        final Map<String, dynamic>? fresh = byId[post.id];
+        if (fresh == null && !requestedIds.contains(post.id)) continue;
+        final bool isPublic = fresh?['is_public'] as bool? ?? post.isPublic;
+        final String moderationStatus =
+            fresh?['moderation_status']?.toString().toLowerCase() ??
+            post.moderationStatus.toLowerCase();
+        final bool visible =
+            (isPublic && moderationStatus != 'rejected') ||
+            post.author.id == currentUid;
+        if ((fresh == null && requestedIds.contains(post.id)) || !visible) {
+          removedPostIds.add(post.id);
+          changed = true;
+        }
+      }
+
+      if (refreshedContent.isNotEmpty) changed = true;
       _lastFeedSyncedAt = DateTime.now().toUtc();
-      if (changed) {
-        _forYouPosts = nextPosts;
+      if (changed || refreshedContent.isNotEmpty) {
+        CommunityPost replaceUpdatedReferences(CommunityPost post) {
+          final CommunityPost updated = refreshedContent[post.id] ?? post;
+          final CommunityPost? updatedQuote =
+              updated.quoted == null
+                  ? null
+                  : refreshedContent[updated.quoted!.id];
+          return updatedQuote == null
+              ? updated
+              : updated.copyWith(quoted: updatedQuote);
+        }
+
+        _forYouPosts = nextPosts
+            .where((post) => !removedPostIds.contains(post.id))
+            .map(replaceUpdatedReferences)
+            .toList();
+        _bookmarkedPosts = _bookmarkedPosts
+            .where((post) => !removedPostIds.contains(post.id))
+            .map(replaceUpdatedReferences)
+            .toList();
+        for (final String removedId in removedPostIds) {
+          _removePostFromLocalState(
+            removedId,
+            deleted: !byId.containsKey(removedId),
+          );
+        }
         _rebuildDerivedFeedCollections();
         _rebuildBookmarks();
         _schedulePersistCache();
@@ -1889,6 +2061,15 @@ class CommunityRepository extends ChangeNotifier {
               );
             },
           )
+          .onBroadcast(
+            event: feedBroadcastPostUpdatedEvent,
+            callback: (Map<String, dynamic> payload) {
+              handleBroadcastPostEvent(
+                event: feedBroadcastPostUpdatedEvent,
+                payload: payload,
+              );
+            },
+          )
         ..subscribe((status, [error]) {
           if (_disposed) return;
           final bool nowConnected =
@@ -1931,6 +2112,7 @@ class CommunityRepository extends ChangeNotifier {
 
   static const String _postSelectColumns =
       'id, author_id, body, created_at, is_pinned, is_public, tickers, tags, topic, '
+      'updated_at, '
       'likes_count, comments_count, reposts_count, views_count, moderation_status, '
       'profiles!community_posts_author_id_fkey(id, handle, display_name, avatar_url, bio, role, experience_level, trading_style, location, website, avg_hold_duration, primary_market, top_strategy, risk_mantra, verified, win_rate, followers_count, following_count, posts_count, subscription_tier), '
       'community_post_trade_setups(ticker, side, entry, stop_loss, target1), '
@@ -1993,7 +2175,17 @@ class CommunityRepository extends ChangeNotifier {
           .range(offset, offset + limit - 1);
     }
 
-    final rawRows = (res as List).whereType<Map<String, dynamic>>().toList();
+    final rawRows = (res as List)
+        .whereType<Map<String, dynamic>>()
+        .where(
+          (Map<String, dynamic> row) =>
+              !_deletedPostIds.contains(row['id']?.toString() ?? ''),
+        )
+        .toList();
+    for (final Map<String, dynamic> row in rawRows) {
+      final String id = row['id']?.toString() ?? '';
+      if (id.isNotEmpty) _unavailablePostIds.remove(id);
+    }
     final pagePostIds = <String>[];
     final pagePollIds = <String>[];
 
@@ -2319,6 +2511,7 @@ class CommunityRepository extends ChangeNotifier {
           createdAt:
               DateTime.tryParse(row['created_at']?.toString() ?? '') ??
               DateTime.now(),
+          updatedAt: DateTime.tryParse(row['updated_at']?.toString() ?? ''),
           isPinned: row['is_pinned'] as bool? ?? false,
           isPublic: row['is_public'] as bool? ?? false,
           tickers:
@@ -4124,6 +4317,8 @@ class CommunityRepository extends ChangeNotifier {
     _newPostsPollTimer?.cancel();
     _newPostsPollTimer = null;
     _realtimeDebounceTimer?.cancel();
+    _postContentSyncTimer?.cancel();
+    _postContentSyncTimer = null;
     _persistCacheScheduled = false;
     _viewFlushTimer?.cancel();
     _viewFlushTimer = null;
@@ -6396,18 +6591,8 @@ class CommunityRepository extends ChangeNotifier {
     if (urlsToDiscard.isNotEmpty) {
       await discardUnusedAttachments(urlsToDiscard);
     }
-    _forYouPosts.removeWhere((p) => p.id == postId);
-    _followingPosts.removeWhere((p) => p.id == postId);
-    _signalPosts.removeWhere((p) => p.id == postId);
-    _bookmarkedPosts.removeWhere((p) => p.id == postId);
-    _schedulePersistCache();
+    _removePostFromLocalState(postId, deleted: true);
     notifyListeners();
-    unawaited(
-      EntityTickerLinksRepository.instance.removeLinks(
-        entityType: 'community_post',
-        entityId: postId,
-      ),
-    );
   }
 
   /// @backend DELETE /api/v1/community/posts/{postId}/comments/{commentId}
@@ -6832,6 +7017,49 @@ class CommunityRepository extends ChangeNotifier {
       replyAudience: replyAudience,
       imageUrls: imageUrls,
     );
+    _bookmarkedPosts = _editPostInList(
+      _bookmarkedPosts,
+      postId,
+      newBody,
+      tickers: tickers,
+      tags: tags,
+      topic: topic,
+      clearTopic: clearTopic,
+      tradeSetup: tradeSetup,
+      clearTradeSetup: clearTradeSetup,
+      attachment: attachment,
+      clearAttachment: clearAttachment,
+      poll: poll,
+      clearPoll: clearPoll,
+      sentiment: sentiment,
+      clearSentiment: clearSentiment,
+      quoted: quoted,
+      clearQuoted: clearQuoted,
+      videoUrl: videoUrl,
+      clearVideoUrl: clearVideoUrl,
+      audioAttachment: audioAttachment,
+      clearAudioAttachment: clearAudioAttachment,
+      replyAudience: replyAudience,
+      imageUrls: imageUrls,
+    );
+    final CommunityPost? editedPost = _forYouPosts
+        .where((post) => post.id == postId)
+        .firstOrNull ??
+        _bookmarkedPosts.where((post) => post.id == postId).firstOrNull;
+    if (editedPost != null) {
+      List<CommunityPost> replaceQuotedReference(List<CommunityPost> posts) =>
+          posts
+              .map(
+                (post) => post.quoted?.id == postId
+                    ? post.copyWith(quoted: editedPost)
+                    : post,
+              )
+              .toList();
+      _forYouPosts = replaceQuotedReference(_forYouPosts);
+      _followingPosts = replaceQuotedReference(_followingPosts);
+      _signalPosts = replaceQuotedReference(_signalPosts);
+      _bookmarkedPosts = replaceQuotedReference(_bookmarkedPosts);
+    }
     _schedulePersistCache();
     notifyListeners();
 
@@ -6858,6 +7086,14 @@ class CommunityRepository extends ChangeNotifier {
         ),
       );
     }
+    _broadcastFeedEvent(
+      event: feedBroadcastPostUpdatedEvent,
+      payload: <String, dynamic>{
+        'event_type': 'UPDATE',
+        'id': postId,
+        'author_id': actor,
+      },
+    );
   }
 
   Future<CommunityPost?> setPostVisibility(String postId, bool isPublic) async {
@@ -6951,6 +7187,7 @@ class CommunityRepository extends ChangeNotifier {
         imageUrls: imageUrls,
         isEdited: true,
         editedAt: DateTime.now(),
+        updatedAt: DateTime.now(),
       );
     }).toList();
   }

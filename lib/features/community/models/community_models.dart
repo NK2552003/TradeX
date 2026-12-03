@@ -740,6 +740,7 @@ class CommunityPost {
     required this.author,
     required this.body,
     required this.createdAt,
+    this.updatedAt,
     this.isPinned = false,
     this.isPublic = true,
     this.repostedBy,
@@ -778,6 +779,7 @@ class CommunityPost {
   final CommunityAuthor author;
   final String body;
   final DateTime createdAt;
+  final DateTime? updatedAt;
   final bool isPinned;
   final bool isPublic;
 
@@ -895,6 +897,7 @@ class CommunityPost {
     CommunityReplyAudience? replyAudience,
     bool? isEdited,
     DateTime? editedAt,
+    DateTime? updatedAt,
     List<String>? imageUrls,
     List<String>? tickers,
     List<String>? tags,
@@ -914,6 +917,7 @@ class CommunityPost {
     author: author ?? this.author,
     body: body ?? this.body,
     createdAt: createdAt,
+    updatedAt: updatedAt ?? this.updatedAt,
     isPinned: isPinned ?? this.isPinned,
     isPublic: isPublic ?? this.isPublic,
     repostedBy: repostedBy ?? this.repostedBy,

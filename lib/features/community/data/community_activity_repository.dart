@@ -78,7 +78,12 @@ extension CommunityActivityRepository on CommunityRepository {
   }) async {
     final request = ++_networkRequest;
     final visibleIds = posts
-        .where((p) => p.isPublic && p.moderationStatus == 'approved')
+        .where(
+          (p) =>
+              p.isPublic &&
+              p.moderationStatus == 'approved' &&
+              !_deletedPostIds.contains(p.id),
+        )
         .map((p) => p.id)
         .toList();
     if (_followedAuthorIds.isEmpty || visibleIds.isEmpty) {
