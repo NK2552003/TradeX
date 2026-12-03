@@ -287,12 +287,19 @@ class _CommunityAudioAttachmentCardState
     final colors = theme.colors;
     final hasNote = widget.audio.hasExpandedNote;
     final artist = _subtitleText;
-    final durationLabel = _isPlaying && _position > Duration.zero
-        ? _formatDuration(_position)
+    final String totalDuration = _duration > Duration.zero
+        ? _formatDuration(_duration)
         : widget.audio.formattedDuration;
+    final String durationLabel = (_isPlaying || _progress > 0) &&
+            _position > Duration.zero
+        ? (totalDuration.isNotEmpty
+              ? '${_formatDuration(_position)} / $totalDuration'
+              : _formatDuration(_position))
+        : totalDuration;
+    final bool showProgress = _isPlaying || _progress > 0;
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+      crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         Semantics(
@@ -305,153 +312,190 @@ class _CommunityAudioAttachmentCardState
             splashColor: Colors.transparent,
             highlightColor: Colors.transparent,
             onTap: _togglePlay,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 52),
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  vertical: context.sp(theme.spacing.xs),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    // Opaque album-art sleeve + animated spinning vinyl disc
-                    CommunityVinylAlbumArt(
-                      isPlaying: _isPlaying,
-                      coverUrl: widget.audio.coverUrl,
-                      coverBytes: widget.localCoverBytes,
-                      size: context.sz(48),
-                      semanticLabel: '${widget.audio.title} album artwork',
-                    ),
-                    SizedBox(width: context.sp(theme.spacing.sm)),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Text.rich(
-                            TextSpan(
-                              children: <InlineSpan>[
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                vertical: context.sp(theme.spacing.xs),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.max,
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  // Opaque album-art sleeve + animated spinning vinyl disc
+                  CommunityVinylAlbumArt(
+                    isPlaying: _isPlaying,
+                    progress: _progress,
+                    showProgress: showProgress,
+                    coverUrl: widget.audio.coverUrl,
+                    coverBytes: widget.localCoverBytes,
+                    size: context.sz(44),
+                    semanticLabel: '${widget.audio.title} album artwork',
+                  ),
+                  SizedBox(width: context.sp(theme.spacing.sm) + 4),
+                  Expanded(
+                    child: Column(
+                      key: const ValueKey<String>('audio-meta-column'),
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text.rich(
+                          TextSpan(
+                            children: <InlineSpan>[
+                              TextSpan(
+                                text: widget.audio.title,
+                                style: context.uiText.body.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: colors.foreground,
+                                  fontSize: context.fs(13.5),
+                                  height: 1.2,
+                                ),
+                              ),
+                              if (artist.isNotEmpty) ...<InlineSpan>[
                                 TextSpan(
-                                  text: widget.audio.title,
+                                  text: ' · ',
                                   style: context.uiText.body.copyWith(
+                                    color: colors.foregroundMuted,
                                     fontWeight: FontWeight.w600,
-                                    color: colors.foreground,
                                     fontSize: context.fs(13.5),
+                                    height: 1.2,
                                   ),
                                 ),
-                                if (artist.isNotEmpty) ...<InlineSpan>[
-                                  TextSpan(
-                                    text: ' · ',
-                                    style: context.uiText.body.copyWith(
-                                      color: colors.foregroundMuted,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                                TextSpan(
+                                  text: artist,
+                                  style: context.uiText.body.copyWith(
+                                    color: colors.foregroundMuted,
+                                    fontSize: context.fs(13.5),
+                                    height: 1.2,
                                   ),
-                                  TextSpan(
-                                    text: artist,
-                                    style: context.uiText.body.copyWith(
-                                      color: colors.foregroundMuted,
-                                      fontSize: context.fs(13.5),
-                                    ),
-                                  ),
-                                ],
+                                ),
                               ],
-                            ),
+                            ],
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textHeightBehavior: const TextHeightBehavior(
+                            applyHeightToFirstAscent: false,
+                            applyHeightToLastDescent: false,
+                          ),
+                        ),
+                        if (durationLabel.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 3),
+                          Text(
+                            durationLabel,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
+                            textHeightBehavior: const TextHeightBehavior(
+                              applyHeightToFirstAscent: false,
+                              applyHeightToLastDescent: false,
+                            ),
+                            style: context.uiText.caption.copyWith(
+                              color: colors.foregroundSubtle,
+                              fontSize: context.fs(11.5),
+                              height: 1.15,
+                            ),
                           ),
-                          if (durationLabel.isNotEmpty) ...<Widget>[
-                            const SizedBox(height: 2),
-                            Text(
-                              durationLabel,
-                              style: context.uiText.caption.copyWith(
-                                color: colors.foregroundSubtle,
-                                fontSize: context.fs(11.5),
-                              ),
-                            ),
-                          ],
-                          if (_isPlaying || _progress > 0) ...<Widget>[
-                            const SizedBox(height: 5),
-                            ClipRRect(
-                              borderRadius: context.radius(theme.radii.pill),
-                              child: LinearProgressIndicator(
-                                value: _progress > 0 ? _progress : null,
-                                minHeight: 2.5,
-                                backgroundColor: colors.surfaceMuted,
-                                color: colors.primary,
-                              ),
-                            ),
-                          ],
                         ],
-                      ),
+                      ],
                     ),
-                    SizedBox(width: context.sp(theme.spacing.xs)),
-                    // Circular play/pause control
-                    AnimatedContainer(
-                      duration: MediaQuery.disableAnimationsOf(context)
-                          ? Duration.zero
-                          : theme.motion.fast,
-                      width: context.sz(34),
-                      height: context.sz(34),
-                      decoration: BoxDecoration(
-                        color: _isPlaying
-                            ? colors.primary
-                            : colors.surfaceMuted,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: _isPlaying
-                              ? colors.primary
-                              : colors.border.withValues(alpha: 0.8),
-                          width: theme.borders.hairline,
-                        ),
-                      ),
-                      child: Center(
-                        child: _isLoading
-                            ? SizedBox(
-                                width: context.sz(14),
-                                height: context.sz(14),
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: _isPlaying
-                                      ? colors.onPrimary
-                                      : colors.foreground,
+                  ),
+                  SizedBox(width: context.sp(theme.spacing.md)),
+                  // Circular play/pause control optically aligned with the cover & metadata
+                  SizedBox(
+                    key: const ValueKey<String>('audio-play-toggle'),
+                    width: context.sz(36),
+                    height: context.sz(36),
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: <Widget>[
+                        if (showProgress && !_isLoading)
+                          Positioned.fill(
+                            child: CustomPaint(
+                              painter: _AudioButtonProgressRingPainter(
+                                progress: _progress,
+                                trackColor: colors.border.withValues(
+                                  alpha: 0.45,
                                 ),
-                              )
-                            : Icon(
-                                _isPlaying
-                                    ? Icons.pause_rounded
-                                    : Icons.play_arrow_rounded,
-                                size: context.sz(18),
-                                color: _isPlaying
-                                    ? colors.onPrimary
-                                    : colors.foreground,
+                                activeColor: colors.primary,
                               ),
+                            ),
+                          ),
+                        AnimatedContainer(
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : theme.motion.fast,
+                          width: context.sz(32),
+                          height: context.sz(32),
+                          decoration: BoxDecoration(
+                            color: _isPlaying
+                                ? colors.primary
+                                : colors.surfaceMuted,
+                            shape: BoxShape.circle,
+                            border: showProgress
+                                ? null
+                                : Border.all(
+                                    color: colors.border.withValues(
+                                      alpha: 0.8,
+                                    ),
+                                    width: theme.borders.hairline,
+                                  ),
+                          ),
+                          child: Center(
+                            child: _isLoading
+                                ? SizedBox(
+                                    width: context.sz(14),
+                                    height: context.sz(14),
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: _isPlaying
+                                          ? colors.onPrimary
+                                          : colors.foreground,
+                                    ),
+                                  )
+                                : Padding(
+                                    padding: EdgeInsets.only(
+                                      left: _isPlaying ? 0 : 1.5,
+                                    ),
+                                    child: Icon(
+                                      _isPlaying
+                                          ? Icons.pause_rounded
+                                          : Icons.play_arrow_rounded,
+                                      size: context.sz(18),
+                                      color: _isPlaying
+                                          ? colors.onPrimary
+                                          : colors.foreground,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (hasNote) ...<Widget>[
+                    SizedBox(width: context.sp(theme.spacing.xxs)),
+                    UiIconButton(
+                      icon: _showLyricsCard
+                          ? Icons.expand_less_rounded
+                          : Icons.notes_rounded,
+                      size: UiSize.xs,
+                      tooltip: _showLyricsCard
+                          ? 'Hide highlighted notes'
+                          : 'Show highlighted notes',
+                      onPressed: () => setState(
+                        () => _showLyricsCard = !_showLyricsCard,
                       ),
                     ),
-                    if (hasNote) ...<Widget>[
-                      SizedBox(width: context.sp(theme.spacing.xxs)),
-                      UiIconButton(
-                        icon: _showLyricsCard
-                            ? Icons.expand_less_rounded
-                            : Icons.notes_rounded,
-                        size: UiSize.xs,
-                        tooltip: _showLyricsCard
-                            ? 'Hide highlighted notes'
-                            : 'Show highlighted notes',
-                        onPressed: () => setState(
-                          () => _showLyricsCard = !_showLyricsCard,
-                        ),
-                      ),
-                    ],
                   ],
-                ),
+                ],
               ),
             ),
           ),
         ),
         if (hasNote && _showLyricsCard) ...<Widget>[
           SizedBox(height: context.sp(theme.spacing.xs)),
-          _buildHighlightLinesBlock(context, theme),
+          SizedBox(
+            width: double.infinity,
+            child: _buildHighlightLinesBlock(context, theme),
+          ),
         ],
       ],
     );
@@ -491,6 +535,8 @@ class _CommunityAudioAttachmentCardState
                 highlightColor: Colors.transparent,
                 child: CommunityVinylAlbumArt(
                   isPlaying: _isPlaying,
+                  progress: _progress,
+                  showProgress: _isPlaying || _progress > 0,
                   coverUrl: widget.audio.coverUrl,
                   coverBytes: widget.localCoverBytes,
                   size: context.sz(showRichCard ? 52 : 64),
@@ -667,6 +713,8 @@ class CommunityVinylAlbumArt extends StatefulWidget {
     super.key,
     required this.isPlaying,
     required this.size,
+    this.progress = 0.0,
+    this.showProgress = false,
     this.coverUrl,
     this.coverBytes,
     this.semanticLabel,
@@ -674,6 +722,13 @@ class CommunityVinylAlbumArt extends StatefulWidget {
 
   final bool isPlaying;
   final double size;
+
+  /// Normalized playback progress (`0.0` to `1.0`) rendered along the exposed
+  /// outer rim of the vinyl disc when playing or paused mid-track.
+  final double progress;
+
+  /// Whether the playback progress arc should be painted on the vinyl disc.
+  final bool showProgress;
   final String? coverUrl;
   final Uint8List? coverBytes;
   final String? semanticLabel;
@@ -682,7 +737,7 @@ class CommunityVinylAlbumArt extends StatefulWidget {
   static const double closedPeekFraction = 0.20;
 
   /// Exposed fraction of the vinyl disc slid out to the right when playing.
-  static const double openPeekFraction = 0.56;
+  static const double openPeekFraction = 0.42;
 
   @override
   State<CommunityVinylAlbumArt> createState() => _CommunityVinylAlbumArtState();
@@ -1074,6 +1129,22 @@ class _CommunityVinylAlbumArtState extends State<CommunityVinylAlbumArt>
                 ),
               ),
             ),
+            // Stationary playback progress gauge along the exposed outer vinyl rim
+            if (widget.showProgress || widget.isPlaying || widget.progress > 0)
+              IgnorePointer(
+                child: CustomPaint(
+                  key: const ValueKey<String>('audio-vinyl-progress'),
+                  size: Size.square(discSize),
+                  painter: _VinylProgressArcPainter(
+                    progress: widget.progress.clamp(0.0, 1.0),
+                    isPlaying: widget.isPlaying,
+                    trackColor: Colors.white.withValues(alpha: 0.28),
+                    activeColor: isDark
+                        ? colors.primary
+                        : const Color(0xFFFFFFFF),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -1186,6 +1257,111 @@ class _VinylDiscPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _VinylDiscPainter oldDelegate) =>
       oldDelegate.isDark != isDark;
+}
+
+/// Paints a crisp playback progress arc along the visible right outer rim of
+/// the peeking vinyl disc so 0%–100% progress remains unobstructed by the
+/// opaque album-art sleeve.
+class _VinylProgressArcPainter extends CustomPainter {
+  const _VinylProgressArcPainter({
+    required this.progress,
+    required this.isPlaying,
+    required this.trackColor,
+    required this.activeColor,
+  });
+
+  final double progress;
+  final bool isPlaying;
+  final Color trackColor;
+  final Color activeColor;
+
+  static const double _startAngle = -math.pi * 0.44;
+  static const double _totalSweep = math.pi * 0.88;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Offset center = Offset(size.width / 2, size.height / 2);
+    final double strokeWidth = (size.width * 0.055).clamp(2.0, 3.0);
+    final double radius = (size.width / 2) - strokeWidth * 0.65;
+    final Rect arcRect = Rect.fromCircle(center: center, radius: radius);
+
+    // Subtle dark backing channel for crisp edge contrast
+    final Paint channelPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth + 1.2
+      ..strokeCap = StrokeCap.round
+      ..color = Colors.black.withValues(alpha: 0.52);
+    canvas.drawArc(arcRect, _startAngle, _totalSweep, false, channelPaint);
+
+    // Exposed track rail
+    final Paint trackPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..color = trackColor;
+    canvas.drawArc(arcRect, _startAngle, _totalSweep, false, trackPaint);
+
+    final double clamped = progress.clamp(0.0, 1.0);
+    final double effectiveSweep = clamped > 0
+        ? math.max(_totalSweep * clamped, _totalSweep * 0.05)
+        : (isPlaying ? _totalSweep * 0.05 : 0.0);
+    if (effectiveSweep <= 0) return;
+
+    final Paint activePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..color = activeColor;
+    canvas.drawArc(arcRect, _startAngle, effectiveSweep, false, activePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _VinylProgressArcPainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.isPlaying != isPlaying ||
+      oldDelegate.trackColor != trackColor ||
+      oldDelegate.activeColor != activeColor;
+}
+
+class _AudioButtonProgressRingPainter extends CustomPainter {
+  const _AudioButtonProgressRingPainter({
+    required this.progress,
+    required this.trackColor,
+    required this.activeColor,
+  });
+
+  final double progress;
+  final Color trackColor;
+  final Color activeColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Offset center = Offset(size.width / 2, size.height / 2);
+    const double strokeWidth = 2.0;
+    final double radius = (math.min(size.width, size.height) - strokeWidth) / 2;
+    final Rect rect = Rect.fromCircle(center: center, radius: radius);
+
+    final Paint trackPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..color = trackColor;
+    canvas.drawCircle(center, radius, trackPaint);
+
+    final double clamped = progress.clamp(0.0, 1.0);
+    if (clamped <= 0) return;
+    final Paint activePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round
+      ..color = activeColor;
+    canvas.drawArc(rect, -math.pi / 2, math.pi * 2 * clamped, false, activePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _AudioButtonProgressRingPainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.trackColor != trackColor ||
+      oldDelegate.activeColor != activeColor;
 }
 
 /// Dialog allowing traders to attach an audio file (MP3, M4A, WAV, AAC, OGG, WebM

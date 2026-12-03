@@ -38,6 +38,7 @@ class AppShell extends StatefulWidget {
     this.searchHint,
     this.onSearchChanged,
     this.searchTargetKey,
+    this.hideDesktopSearch = false,
     this.headerActions = const <Widget>[],
     this.onNotifications,
     this.onSettings,
@@ -50,6 +51,7 @@ class AppShell extends StatefulWidget {
     this.statusBadgeText = '',
     this.showStatusBadge = false,
     this.sidebarFooter,
+    this.sidebarQuickLinks,
     this.mobilePrimaryItems,
     this.mobileMoreItems = const <AppNavItem>[],
     this.userMenuItems = const <AppNavItem>[],
@@ -90,6 +92,7 @@ class AppShell extends StatefulWidget {
   final String? searchHint;
   final ValueChanged<String>? onSearchChanged;
   final GlobalKey? searchTargetKey;
+  final bool hideDesktopSearch;
   final List<Widget> headerActions;
   final VoidCallback? onNotifications;
   final VoidCallback? onSettings;
@@ -102,6 +105,7 @@ class AppShell extends StatefulWidget {
   final String statusBadgeText;
   final bool showStatusBadge;
   final Widget? sidebarFooter;
+  final Widget? sidebarQuickLinks;
   final List<AppNavItem>? mobilePrimaryItems;
   final List<AppNavItem> mobileMoreItems;
   final List<AppNavItem> userMenuItems;
@@ -288,6 +292,23 @@ class _AppShellState extends State<AppShell> {
     super.dispose();
   }
 
+  bool get _selectedHasSublist {
+    for (final AppNavSection section in widget.sections) {
+      for (final AppNavItem item in section.items) {
+        if (item.id == widget.selectedId) {
+          return item.subItems?.isNotEmpty ?? false;
+        }
+        if (item.subItems?.any(
+              (AppNavItem sub) => sub.id == widget.selectedId,
+            ) ??
+            false) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   void _toggleDesktopSidebar() {
     setState(() => _collapsed = !_collapsed);
   }
@@ -411,6 +432,7 @@ class _AppShellState extends State<AppShell> {
           searchHint: widget.searchHint,
           onSearchChanged: widget.onSearchChanged,
           searchTargetKey: widget.searchTargetKey,
+          hideDesktopSearch: widget.hideDesktopSearch || _isCommunityRoute,
           headerActions: widget.headerActions,
           primaryAction: widget.primaryAction,
           primaryActionLabel: widget.primaryActionLabel,
@@ -432,12 +454,12 @@ class _AppShellState extends State<AppShell> {
           mobileMoreItems: widget.mobileMoreItems,
           pageIcon: widget.pageIcon,
           onBack: widget.onBack,
-          leading: useDock
+          leading: (useDock || !_selectedHasSublist)
               ? null
               : UiIconButton(
                   icon: _collapsed
-                      ? Icons.menu_open_rounded
-                      : Icons.notes_rounded,
+                      ? Icons.view_sidebar_outlined
+                      : Icons.view_sidebar_rounded,
                   size: UiSize.sm,
                   tooltip: 'Toggle sidebar',
                   onPressed: _toggleDesktopSidebar,
@@ -664,34 +686,26 @@ class _AppShellState extends State<AppShell> {
       );
     }
 
-    final Widget expandedSidebar = AppSidebar(
-      sections: widget.sections,
-      selectedId: widget.selectedId,
-      onSelect: widget.onSelect,
-      collapsed: false,
-      trader: widget.trader,
-      workspaceName: widget.workspaceName,
-      tierLabel: widget.tierLabel,
-      footer: widget.sidebarFooter,
-      onNavigate: widget.onSelect,
-      onUserLogout: widget.onLogout,
-      userMenuItems: widget.userMenuItems,
-    );
-
-    final Widget adaptiveSidebar = ClipRect(
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 320),
-        curve: Curves.easeInOutCubic,
-        width: _collapsed ? 0 : context.sz(244),
-        child: OverflowBox(
-          alignment: Alignment.centerRight,
-          minWidth: context.sz(244),
-          maxWidth: context.sz(244),
-          child: IgnorePointer(
-            ignoring: _collapsed,
-            child: RepaintBoundary(child: expandedSidebar),
-          ),
-        ),
+    final Widget adaptiveSidebar = RepaintBoundary(
+      child: AppSidebar(
+        sections: widget.sections,
+        selectedId: widget.selectedId,
+        onSelect: widget.onSelect,
+        collapsed: _collapsed,
+        onToggleCollapse: _toggleDesktopSidebar,
+        onRequestExpandSubPanel: () {
+          if (_collapsed) {
+            setState(() => _collapsed = false);
+          }
+        },
+        trader: widget.trader,
+        workspaceName: widget.workspaceName,
+        tierLabel: widget.tierLabel,
+        quickLinks: widget.sidebarQuickLinks,
+        footer: widget.sidebarFooter,
+        onNavigate: widget.onSelect,
+        onUserLogout: widget.onLogout,
+        userMenuItems: widget.userMenuItems,
       ),
     );
 
@@ -1000,7 +1014,14 @@ class AppWorkspaceTile extends StatelessWidget {
   }
 }
 
-/// Desktop sidebar with grouped sections and collapse support.
+/// Two-tier desktop navigation sidebar:
+/// - **Tier 1 (Primary Icon Rail)**: Minimal 54px icon-only rail matching the
+///   outer canvas background (no extra surface fill or straight divider lines),
+///   holding the workspace mark, top-level navigation icons with active
+///   indicators, and user menu avatar.
+/// - **Tier 2 (Animated Sublist Sidebar)**: Smoothly slides open beside the
+///   rail on the same seamless canvas background, displaying the active
+///   module title, sub-views, and optional quick links (notes & public notes).
 class AppSidebar extends StatelessWidget {
   const AppSidebar({
     super.key,
@@ -1008,9 +1029,12 @@ class AppSidebar extends StatelessWidget {
     required this.selectedId,
     required this.onSelect,
     this.collapsed = false,
+    this.onToggleCollapse,
+    this.onRequestExpandSubPanel,
     this.trader,
     this.workspaceName,
     this.tierLabel,
+    this.quickLinks,
     this.footer,
     this.onUserLogout,
     this.onUserUpgrade,
@@ -1022,128 +1046,663 @@ class AppSidebar extends StatelessWidget {
   final String selectedId;
   final ValueChanged<String> onSelect;
   final bool collapsed;
+  final VoidCallback? onToggleCollapse;
+  final VoidCallback? onRequestExpandSubPanel;
   final AppTrader? trader;
   final String? workspaceName;
   final String? tierLabel;
+  final Widget? quickLinks;
   final Widget? footer;
   final VoidCallback? onUserLogout;
   final VoidCallback? onUserUpgrade;
   final ValueChanged<String>? onNavigate;
   final List<AppNavItem> userMenuItems;
 
+  ({AppNavSection section, AppNavItem item})? _resolveActiveParent() {
+    for (final AppNavSection section in sections) {
+      for (final AppNavItem item in section.items) {
+        if (item.id == selectedId) {
+          return (section: section, item: item);
+        }
+        if (item.subItems != null) {
+          for (final AppNavItem sub in item.subItems!) {
+            if (sub.id == selectedId) {
+              return (section: section, item: item);
+            }
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  bool _isPrimaryItemActive(AppNavItem item) {
+    if (item.id == selectedId) return true;
+    final List<AppNavItem>? subs = item.subItems;
+    if (subs == null) return false;
+    return subs.any((AppNavItem s) => s.id == selectedId);
+  }
+
   @override
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
-    final double collapsedWidth = context.uiRes.isTablet ? 76 : 64;
-    return AnimatedContainer(
-      duration: theme.motion.normal,
-      curve: theme.motion.curve,
-      width: context.sz(collapsed ? collapsedWidth : 244),
-      decoration: BoxDecoration(color: theme.colors.background),
-      padding: EdgeInsets.symmetric(
-        horizontal: context.sp(
-          collapsed ? theme.spacing.xxs : theme.spacing.xs + 1,
+    final UiColors colors = theme.colors;
+    final bool isDark = theme.brightness == Brightness.dark;
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final double railWidth = 46.0;
+    final double subPanelWidth = context.sz(222);
+
+    final String effectiveWorkspaceName =
+        workspaceName ??
+        (trader?.tier == AppTier.enterprise
+            ? 'Institutional Desk'
+            : (trader?.tier == AppTier.premium
+                  ? 'AlphaJournal Pro Terminal'
+                  : 'AlphaJournal Desk'));
+    final String effectiveTierLabel =
+        tierLabel ??
+        (trader?.tier == AppTier.enterprise
+            ? 'Enterprise Admin'
+            : (trader?.tier == AppTier.premium
+                  ? 'Active Trader'
+                  : 'Standard'));
+    final List<AppNavItem> switchItems = userMenuItems
+        .where(
+          (AppNavItem i) =>
+              i.id.startsWith('switch_role_') || i.id == 'toggle_profile_mode',
+        )
+        .toList(growable: false);
+
+    final activeMatch = _resolveActiveParent();
+    final AppNavItem? activeParent = activeMatch?.item;
+    final List<AppNavItem> activeSubItems =
+        activeParent?.subItems ?? const <AppNavItem>[];
+
+    // Resolve the active sub-page so landing on a parent destination id (e.g.
+    // `community` -> `community_feed`, `settings` -> `settings_profile`) still
+    // highlights its active default sub-page in the secondary sidebar.
+    String? effectiveActiveSubId;
+    for (final AppNavItem sub in activeSubItems) {
+      if (sub.id == selectedId) {
+        effectiveActiveSubId = sub.id;
+        break;
+      }
+    }
+    if (effectiveActiveSubId == null &&
+        activeParent != null &&
+        activeParent.id == selectedId &&
+        activeSubItems.isNotEmpty) {
+      effectiveActiveSubId = activeSubItems.first.id;
+    }
+
+    // Auto-collapse the secondary sidebar whenever the active primary item has
+    // no sublist (do not keep it open solely for quick notes/posts).
+    final bool hasSublist = activeSubItems.isNotEmpty;
+    final bool showSubPanel = !collapsed && hasSublist;
+
+    // -------------------------------------------------------------------------
+    // Tier 1: Slim ChatGPT-style Primary Icon Rail with single straight right
+    // separation hairline when expanded (no border when collapsed)
+    // -------------------------------------------------------------------------
+    final Widget primaryRail = SafeArea(
+      right: false,
+      child: AnimatedContainer(
+        key: const ValueKey<String>('app-sidebar-icon-rail'),
+        duration: reduceMotion ? Duration.zero : theme.motion.fast,
+        curve: Curves.easeOutCubic,
+        width: railWidth,
+        decoration: BoxDecoration(
+          color: Colors.transparent,
+          border: showSubPanel
+              ? Border(
+                  right: BorderSide(
+                    color: colors.border.withValues(
+                      alpha: isDark ? 0.65 : 0.78,
+                    ),
+                    width: theme.borders.hairline,
+                  ),
+                )
+              : null,
         ),
-        vertical: context.sp(theme.spacing.xs),
-      ),
-      child: SafeArea(
-        right: false,
+        padding: EdgeInsets.symmetric(
+          vertical: context.sp(theme.spacing.sm),
+        ),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: <Widget>[
-            AppWorkspaceTile(
-              collapsed: collapsed,
-              workspaceName:
-                  workspaceName ??
-                  (trader?.tier == AppTier.enterprise
-                      ? 'Institutional Desk'
-                      : (trader?.tier == AppTier.premium
-                            ? 'AlphaJournal Pro Terminal'
-                            : 'AlphaJournal Desk')),
-              tierLabel:
-                  tierLabel ??
-                  (trader?.tier == AppTier.enterprise
-                      ? 'Enterprise Admin'
-                      : (trader?.tier == AppTier.premium
-                            ? 'Active Trader'
-                            : 'Standard')),
-              switchItems: userMenuItems
-                  .where(
-                    (AppNavItem i) =>
-                        i.id.startsWith('switch_role_') ||
-                        i.id == 'toggle_profile_mode',
-                  )
-                  .toList(),
+            // Workspace / Brand Mark Switcher
+            _RailBrandMarkButton(
+              workspaceName: effectiveWorkspaceName,
+              tierLabel: effectiveTierLabel,
+              switchItems: switchItems,
+              defaultDestinationId:
+                  sections.isNotEmpty && sections.first.items.isNotEmpty
+                  ? sections.first.items.first.id
+                  : selectedId,
               onSelectSwitch: onNavigate ?? onSelect,
             ),
-            SizedBox(height: context.sp(theme.spacing.xs)),
+            SizedBox(height: context.sp(theme.spacing.sm)),
+            // Grouped primary icon-only items (compact, spacing only)
             Expanded(
               child: SingleChildScrollView(
-                padding: EdgeInsets.symmetric(
-                  horizontal: context.sp(theme.spacing.xxs),
-                ),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: <Widget>[
-                    for (final AppNavSection s in sections) ...<Widget>[
-                      if (collapsed && s != sections.first)
-                        SizedBox(height: context.sp(theme.spacing.md)),
-                      if (s.title != null && !collapsed)
-                        Padding(
-                          padding: EdgeInsets.fromLTRB(
-                            context.sp(theme.spacing.sm),
-                            context.sp(theme.spacing.md),
-                            context.sp(theme.spacing.sm),
-                            context.sp(theme.spacing.xxs),
-                          ),
-                          child: Text(
-                            s.title!.toUpperCase(),
-                            style: context.uiText.caption.copyWith(
-                              color: theme.colors.foregroundSubtle,
-                              letterSpacing: 0.8,
-                              fontWeight: FontWeight.w700,
-                              fontSize: context.fs(11.0),
-                            ),
-                          ),
+                    for (int sIdx = 0; sIdx < sections.length; sIdx++) ...<Widget>[
+                      if (sIdx > 0 && sections[sIdx].items.isNotEmpty)
+                        SizedBox(height: context.sp(theme.spacing.xs) + 2),
+                      for (final AppNavItem item in sections[sIdx].items)
+                        _RailNavIconButton(
+                          key: ValueKey<String>('rail-nav-${item.id}'),
+                          item: item,
+                          active: _isPrimaryItemActive(item),
+                          onTap: () {
+                            final bool wasActive = _isPrimaryItemActive(item);
+                            final bool itemHasSubs =
+                                item.subItems?.isNotEmpty ?? false;
+                            if (wasActive && itemHasSubs && collapsed) {
+                              onRequestExpandSubPanel?.call();
+                              return;
+                            }
+                            if (!wasActive && itemHasSubs && collapsed) {
+                              onRequestExpandSubPanel?.call();
+                            }
+                            onSelect(item.id);
+                          },
                         ),
-                      for (final AppNavItem i in s.items)
-                        AppNavTile(
-                          item: i,
-                          selectedId: selectedId,
-                          collapsed: collapsed,
-                          onSelect: onSelect,
-                        ),
-                      SizedBox(
-                        height: context.sp(
-                          collapsed ? theme.spacing.sm : theme.spacing.xs,
-                        ),
-                      ),
                     ],
                   ],
                 ),
               ),
             ),
-            if (footer != null)
-              Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: context.sp(theme.spacing.xs),
-                  vertical: context.sp(theme.spacing.xxs),
-                ),
-                child: footer!,
-              ),
             SizedBox(height: context.sp(theme.spacing.xs)),
-            // No stand-in identity: a sidebar rendered before anyone is signed in
-            // shows no user tile rather than a fictional account.
+            // Compact User Avatar Menu anchored at bottom of rail
             if (trader case final AppTrader person)
               AppNavUserTile(
                 trader: person,
-                collapsed: collapsed,
+                collapsed: true,
                 onLogout: onUserLogout,
                 onUpgrade: onUserUpgrade,
                 onNavigate: onNavigate,
                 menuItems: userMenuItems,
               ),
           ],
+        ),
+      ),
+    );
+
+    // -------------------------------------------------------------------------
+    // Tier 2: Animated Secondary Sublist Sidebar (auto-collapses when the
+    // selected primary item has no sublist)
+    // -------------------------------------------------------------------------
+    final Widget secondarySubPanel = ClipRect(
+      child: AnimatedContainer(
+        key: const ValueKey<String>('app-sidebar-sublist-panel'),
+        duration: reduceMotion
+            ? Duration.zero
+            : const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+        width: showSubPanel ? subPanelWidth : 0,
+        child: OverflowBox(
+          alignment: Alignment.centerLeft,
+          minWidth: subPanelWidth,
+          maxWidth: subPanelWidth,
+          child: IgnorePointer(
+            ignoring: !showSubPanel,
+            child: SizedBox(
+              width: subPanelWidth,
+              child: SafeArea(
+                left: false,
+                right: false,
+                child: AnimatedSwitcher(
+                  duration: reduceMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder:
+                      (Widget child, Animation<double> animation) {
+                        if (reduceMotion) return child;
+                        return FadeTransition(
+                          opacity: animation,
+                          child: SlideTransition(
+                            position: Tween<Offset>(
+                              begin: const Offset(0.04, 0),
+                              end: Offset.zero,
+                            ).animate(animation),
+                            child: child,
+                          ),
+                        );
+                      },
+                  child: KeyedSubtree(
+                    key: ValueKey<String>(
+                      'sublist-${activeParent?.id ?? 'workspace'}',
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        // Secondary Sidebar Module Header (title + tier only)
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(
+                            context.sp(theme.spacing.sm) + 2,
+                            context.sp(theme.spacing.sm) + 2,
+                            context.sp(theme.spacing.sm),
+                            context.sp(theme.spacing.xs),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(
+                                activeParent?.label ?? effectiveWorkspaceName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.uiText.subheading.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.foreground,
+                                  letterSpacing: -0.2,
+                                ),
+                              ),
+                              Text(
+                                effectiveTierLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: context.uiText.caption.copyWith(
+                                  fontSize: context.fs(11.0),
+                                  color: colors.foregroundSubtle,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        // Sub-items + Quick links / Popular posts (only when sublist exists)
+                        Expanded(
+                          child: SingleChildScrollView(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: context.sp(theme.spacing.xs) + 2,
+                              vertical: context.sp(theme.spacing.xs),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                if (activeMatch?.section.title != null)
+                                  Padding(
+                                    padding: EdgeInsets.fromLTRB(
+                                      context.sp(theme.spacing.xs),
+                                      0,
+                                      context.sp(theme.spacing.xs),
+                                      context.sp(theme.spacing.xs),
+                                    ),
+                                    child: Text(
+                                      activeMatch!.section.title!.toUpperCase(),
+                                      style: context.uiText.caption.copyWith(
+                                        fontSize: context.fs(10.5),
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 0.9,
+                                        color: colors.foregroundSubtle,
+                                      ),
+                                    ),
+                                  ),
+                                for (final AppNavItem sub in activeSubItems)
+                                  _SublistNavRow(
+                                    key: ValueKey<String>(
+                                      'sublist-item-${sub.id}',
+                                    ),
+                                    item: sub,
+                                    selected: sub.id == effectiveActiveSubId,
+                                    onTap: () => onSelect(sub.id),
+                                  ),
+                                if (hasSublist && quickLinks != null) ...<Widget>[
+                                  SizedBox(
+                                    height: context.sp(theme.spacing.md),
+                                  ),
+                                  quickLinks!,
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (hasSublist && footer != null)
+                          Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              context.sp(theme.spacing.xs) + 2,
+                              0,
+                              context.sp(theme.spacing.xs) + 2,
+                              context.sp(theme.spacing.sm),
+                            ),
+                            child: footer!,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[primaryRail, secondarySubPanel],
+    );
+  }
+}
+
+class _RailBrandMarkButton extends StatelessWidget {
+  const _RailBrandMarkButton({
+    required this.workspaceName,
+    required this.tierLabel,
+    required this.switchItems,
+    required this.defaultDestinationId,
+    required this.onSelectSwitch,
+  });
+
+  final String workspaceName;
+  final String tierLabel;
+  final List<AppNavItem> switchItems;
+  final String defaultDestinationId;
+  final ValueChanged<String> onSelectSwitch;
+
+  @override
+  Widget build(BuildContext context) {
+    final UiTheme theme = context.ui;
+    final UiColors colors = theme.colors;
+
+    Widget trigger = UiInteractive(
+      onTap: switchItems.isEmpty
+          ? () => onSelectSwitch(defaultDestinationId)
+          : null,
+      builder: (BuildContext ctx, UiInteractiveState state) => AnimatedContainer(
+        duration: theme.motion.fast,
+        width: 32,
+        height: 32,
+        decoration: BoxDecoration(
+          color: state.hovered
+              ? colors.surfaceHover
+              : Colors.transparent,
+          borderRadius: ctx.radius(theme.radii.md),
+        ),
+        child: const Center(child: AppLogoMark(size: 18, rounded: false)),
+      ),
+    );
+
+    if (switchItems.isNotEmpty) {
+      trigger = UiDropdownMenu(
+        actions: switchItems
+            .map(
+              (AppNavItem item) => UiMenuItem(
+                label: item.label,
+                icon: item.selectedIcon ?? item.icon,
+                intent: item.label.contains('(Active)')
+                    ? UiIntent.primary
+                    : UiIntent.neutral,
+                onTap: () => onSelectSwitch(item.id),
+              ),
+            )
+            .toList(),
+        child: trigger,
+      );
+    }
+
+    return UiTooltip(
+      message: switchItems.isNotEmpty
+          ? '$workspaceName ($tierLabel) · Switch workspace'
+          : '$workspaceName · $tierLabel',
+      child: trigger,
+    );
+  }
+}
+
+class _RailNavIconButton extends StatelessWidget {
+  const _RailNavIconButton({
+    super.key,
+    required this.item,
+    required this.active,
+    required this.onTap,
+  });
+
+  final AppNavItem item;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final UiTheme theme = context.ui;
+    final UiColors colors = theme.colors;
+    final bool isDark = theme.brightness == Brightness.dark;
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final int subCount = item.subItems?.length ?? 0;
+    final String tooltip = item.tierLocked
+        ? '${item.label} (Upgrade required)'
+        : (subCount > 0 ? '${item.label} · $subCount views' : item.label);
+
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: context.sp(2)),
+      child: UiTooltip(
+        message: tooltip,
+        child: Semantics(
+          button: true,
+          selected: active,
+          label: item.label,
+          child: SizedBox(
+            width: 40,
+            height: 36,
+            child: Center(
+              child: UiInteractive(
+                onTap: onTap,
+                builder: (BuildContext ctx, UiInteractiveState state) {
+                  final Color fill = active
+                      ? Colors.transparent
+                      : (state.hovered
+                            ? colors.surfaceHover
+                            : Colors.transparent);
+                  final Color borderColor = active
+                      ? colors.primary.withValues(alpha: isDark ? 0.82 : 0.68)
+                      : Colors.transparent;
+                  final Color iconColor = active
+                      ? colors.primary
+                      : (state.hovered
+                            ? colors.foreground
+                            : colors.foregroundMuted);
+
+                  return AnimatedContainer(
+                    key: ValueKey<String>('rail-nav-pill-${item.id}'),
+                    duration: reduceMotion ? Duration.zero : theme.motion.fast,
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: fill,
+                      borderRadius: ctx.radius(theme.radii.md),
+                      border: Border.all(
+                        color: borderColor,
+                        width: active ? 1.2 : theme.borders.hairline,
+                      ),
+                    ),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      alignment: Alignment.center,
+                      children: <Widget>[
+                        Icon(
+                          active
+                              ? (item.selectedIcon ?? item.icon)
+                              : item.icon,
+                          size: ctx.sz(18),
+                          color: iconColor,
+                        ),
+                        if (item.badgeCount != null &&
+                            item.badgeCount! > 0)
+                          Positioned(
+                            top: 4,
+                            right: 4,
+                            child: Container(
+                              constraints: const BoxConstraints(
+                                minWidth: 14,
+                                minHeight: 14,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: colors.destructive,
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                item.badgeCount! > 9
+                                    ? '9+'
+                                    : '${item.badgeCount}',
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w700,
+                                  color: colors.onDestructive,
+                                  height: 1.0,
+                                ),
+                              ),
+                            ),
+                          )
+                        else if (item.tierLocked)
+                          Positioned(
+                            bottom: 4,
+                            right: 4,
+                            child: Container(
+                              width: 13,
+                              height: 13,
+                              decoration: BoxDecoration(
+                                color: colors.surface,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: colors.border,
+                                  width: theme.borders.hairline,
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.lock_rounded,
+                                size: 8,
+                                color: colors.foregroundSubtle,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SublistNavRow extends StatelessWidget {
+  const _SublistNavRow({
+    super.key,
+    required this.item,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final AppNavItem item;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final UiTheme theme = context.ui;
+    final UiColors colors = theme.colors;
+    final bool isDark = theme.brightness == Brightness.dark;
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: context.sp(3)),
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: item.label,
+        child: UiInteractive(
+          onTap: onTap,
+          builder: (BuildContext ctx, UiInteractiveState state) {
+            final Color fill = selected
+                ? Colors.transparent
+                : (state.hovered
+                      ? colors.surfaceHover.withValues(alpha: 0.72)
+                      : Colors.transparent);
+            final Color border = selected
+                ? colors.primary.withValues(alpha: isDark ? 0.72 : 0.62)
+                : Colors.transparent;
+            final Color fg = selected
+                ? colors.foreground
+                : (state.hovered ? colors.foreground : colors.foregroundMuted);
+
+            return AnimatedContainer(
+              key: ValueKey<String>('sublist-row-box-${item.id}'),
+              duration: reduceMotion ? Duration.zero : theme.motion.fast,
+              constraints: const BoxConstraints(minHeight: 38),
+              padding: EdgeInsets.symmetric(
+                horizontal: ctx.sp(theme.spacing.sm),
+                vertical: ctx.sp(theme.spacing.xs),
+              ),
+              decoration: BoxDecoration(
+                color: fill,
+                borderRadius: ctx.radius(theme.radii.md),
+                border: Border.all(
+                  color: border,
+                  width: selected ? 1.15 : theme.borders.hairline,
+                ),
+              ),
+              child: Row(
+                children: <Widget>[
+                  Icon(
+                    selected ? (item.selectedIcon ?? item.icon) : item.icon,
+                    size: ctx.sz(16.5),
+                    color: selected ? colors.primary : fg,
+                  ),
+                  SizedBox(width: ctx.sp(theme.spacing.sm)),
+                  Expanded(
+                    child: Text(
+                      item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: ctx.uiText.body.copyWith(
+                        fontSize: ctx.fs(13.0),
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: fg,
+                      ),
+                    ),
+                  ),
+                  if (item.badgeCount != null && item.badgeCount! > 0)
+                    UiBadge(
+                      label: '${item.badgeCount}',
+                      intent: UiIntent.primary,
+                      variant: UiBadgeVariant.soft,
+                      size: UiSize.xs,
+                    )
+                  else if (item.tierLocked)
+                    Icon(
+                      Icons.lock_outline_rounded,
+                      size: ctx.sz(13),
+                      color: colors.foregroundSubtle,
+                    )
+                  else if (selected)
+                    Container(
+                      key: ValueKey<String>('sublist-active-dot-${item.id}'),
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: colors.primary,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
         ),
       ),
     );
@@ -1194,10 +1753,8 @@ class AppNavUserTile extends StatelessWidget {
       builder: (BuildContext ctx, UiInteractiveState s) => AnimatedContainer(
         duration: theme.motion.fast,
         padding: EdgeInsets.symmetric(
-          horizontal: collapsed
-              ? ctx.sp(theme.spacing.xxs)
-              : ctx.sp(theme.spacing.sm),
-          vertical: ctx.sp(theme.spacing.xs),
+          horizontal: collapsed ? 0 : ctx.sp(theme.spacing.sm),
+          vertical: collapsed ? ctx.sp(2) : ctx.sp(theme.spacing.xs),
         ),
         decoration: collapsed
             ? null
@@ -1216,7 +1773,12 @@ class AppNavUserTile extends StatelessWidget {
               ? MainAxisAlignment.center
               : MainAxisAlignment.start,
           children: <Widget>[
-            UiAvatar(imageUrl: trader.avatarUrl, name: name, size: UiSize.md),
+            UiAvatar(
+              imageUrl: trader.avatarUrl,
+              name: name,
+              size: collapsed ? UiSize.sm : UiSize.md,
+              diameter: collapsed ? ctx.sz(28) : null,
+            ),
             if (!collapsed) ...<Widget>[
               SizedBox(width: ctx.sp(theme.spacing.sm)),
               Expanded(
@@ -1628,6 +2190,7 @@ class AppTopBar extends StatelessWidget {
     this.searchHint,
     this.onSearchChanged,
     this.searchTargetKey,
+    this.hideDesktopSearch = false,
     this.headerActions = const <Widget>[],
     this.primaryAction,
     this.primaryActionLabel,
@@ -1663,6 +2226,7 @@ class AppTopBar extends StatelessWidget {
   final String? searchHint;
   final ValueChanged<String>? onSearchChanged;
   final GlobalKey? searchTargetKey;
+  final bool hideDesktopSearch;
   final List<Widget> headerActions;
   final Widget? primaryAction;
   final String? primaryActionLabel;
@@ -1707,21 +2271,17 @@ class AppTopBar extends StatelessWidget {
     String sectionTitle = this.sectionTitle ?? 'Terminal';
     String pageTitle = title ?? 'Dashboard';
 
-    IconData? activeIcon = pageIcon;
-
     if (title == null && sections != null && selectedId != null) {
       for (final s in sections!) {
         for (final item in s.items) {
           if (item.id == selectedId) {
             sectionTitle = s.title ?? 'Terminal';
             pageTitle = item.label;
-            activeIcon ??= item.icon;
           } else if (item.subItems != null) {
             for (final sub in item.subItems!) {
               if (sub.id == selectedId) {
                 sectionTitle = item.label;
                 pageTitle = sub.label;
-                activeIcon ??= sub.icon;
               }
             }
           }
@@ -1729,67 +2289,77 @@ class AppTopBar extends StatelessWidget {
       }
     }
 
-    if (activeIcon == null &&
-        mobilePrimaryItems != null &&
-        selectedId != null) {
-      for (final item in mobilePrimaryItems!) {
-        if (item.id == selectedId) {
-          activeIcon = item.icon;
-          break;
-        }
-      }
-    }
-    if (activeIcon == null && mobileMoreItems != null && selectedId != null) {
-      for (final item in mobileMoreItems!) {
-        if (item.id == selectedId) {
-          activeIcon = item.icon;
-          break;
-        }
-      }
-    }
-    if (activeIcon == null && selectedId != null) {
-      activeIcon = switch (selectedId) {
-        'overview' => Icons.dashboard_outlined,
-        'search' => Icons.search_rounded,
-        'notifications' => Icons.notifications_none_rounded,
-        'ai_copilot' => Icons.auto_awesome_outlined,
-        'settings' || 'settings_profile' => Icons.person_outline_rounded,
-        'settings_security' => Icons.lock_outline_rounded,
-        'settings_affiliate_perks' => Icons.handshake_outlined,
-        'settings_billing' => Icons.credit_card_outlined,
-        'settings_appearance' => Icons.palette_outlined,
-        'settings_trading' => Icons.candlestick_chart_outlined,
-        'settings_ai' => Icons.auto_awesome_outlined,
-        'settings_privacy' => Icons.security_rounded,
-        'settings_help' => Icons.help_outline_rounded,
-        'settings_organization' => Icons.corporate_fare_rounded,
-        'settings_desk_risk' => Icons.shield_outlined,
-        'settings_affiliate' => Icons.handshake_outlined,
-        _ => null,
-      };
-    }
-
-    final bool showSearchInput = !isCompactHeader && onSearchChanged != null;
+    final bool showSearchInput =
+        !isCompactHeader && !hideDesktopSearch && onSearchChanged != null;
     final bool isDark = theme.brightness == Brightness.dark;
+    final UiColors colors = theme.colors;
     final AppThemeController? themeController = AppThemeController.maybeOf(
       context,
     );
-    final Widget titleWidget = Text(
-      useDock || sectionTitle.isEmpty
-          ? pageTitle
-          : '$sectionTitle / $pageTitle',
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: context.uiText.bodyStrong.copyWith(
-        inherit: false,
-        color: theme.colors.foreground,
-        decoration: TextDecoration.none,
-      ),
-    );
+
+    final Widget titleWidget = useDock
+        ? Text(
+            pageTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.uiText.bodyStrong.copyWith(
+              inherit: false,
+              color: colors.foreground,
+              decoration: TextDecoration.none,
+            ),
+          )
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (sectionTitle.isNotEmpty &&
+                  availableWidth >= context.sz(720)) ...<Widget>[
+                Flexible(
+                  flex: 2,
+                  child: Text(
+                    sectionTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.uiText.body.copyWith(
+                      inherit: false,
+                      fontSize: context.fs(13.0),
+                      color: colors.foregroundMuted,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: context.sp(theme.spacing.xxs),
+                  ),
+                  child: Icon(
+                    Icons.chevron_right_rounded,
+                    size: context.sz(15),
+                    color: colors.foregroundSubtle,
+                  ),
+                ),
+              ],
+              Flexible(
+                flex: 3,
+                child: Text(
+                  pageTitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.uiText.bodyStrong.copyWith(
+                    inherit: false,
+                    fontSize: context.fs(14.0),
+                    fontWeight: FontWeight.w700,
+                    color: colors.foreground,
+                    decoration: TextDecoration.none,
+                  ),
+                ),
+              ),
+            ],
+          );
+
     final Widget headerRow = Row(
       children: <Widget>[
-        if (leading != null) ...[leading!, UiGap.h(theme.spacing.xs)],
-        if (onBack != null) ...[
+        if (leading != null) ...<Widget>[leading!, UiGap.h(theme.spacing.xs)],
+        if (onBack != null) ...<Widget>[
           UiIconButton(
             icon: Icons.arrow_back_rounded,
             tooltip: 'Back',
@@ -1799,32 +2369,88 @@ class AppTopBar extends StatelessWidget {
           UiGap.h(theme.spacing.xs),
         ],
         Expanded(flex: 2, child: titleWidget),
-        if (showStatusBadge && statusBadgeText.isNotEmpty)
+        if (showStatusBadge && statusBadgeText.isNotEmpty) ...<Widget>[
+          SizedBox(width: context.sp(theme.spacing.xs)),
           UiBadge(label: statusBadgeText, size: UiSize.xs),
-        if (showSearchInput) ...[
+        ],
+        if (showSearchInput) ...<Widget>[
           UiGap.h(theme.spacing.md),
           Expanded(
             flex: 3,
-            child: UiInput.search(
-              key: searchTargetKey,
-              value: searchQuery ?? '',
-              hintText: searchHint ?? 'Search...',
-              size: UiSize.sm,
-              onChanged: onSearchChanged,
-              onClear: () => onSearchChanged?.call(''),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: context.sz(420)),
+                child: UiInput.search(
+                  key: searchTargetKey,
+                  value: searchQuery ?? '',
+                  hintText: searchHint ?? 'Search...',
+                  size: UiSize.sm,
+                  onChanged: onSearchChanged,
+                  onClear: () => onSearchChanged?.call(''),
+                ),
+              ),
             ),
           ),
           UiGap.h(theme.spacing.sm),
-        ] else if (onSearch != null && !useDock)
-          UiIconButton(
-            icon: Icons.search_rounded,
-            tooltip: 'Search',
-            size: UiSize.sm,
-            onPressed: onSearch,
-          ),
+        ] else if (onSearch != null && !useDock && !hideDesktopSearch)
+          availableWidth >= context.sz(960)
+              ? Padding(
+                  padding: EdgeInsets.only(right: context.sp(theme.spacing.xs)),
+                  child: UiInteractive(
+                    onTap: onSearch,
+                    builder: (BuildContext ctx, UiInteractiveState state) =>
+                        AnimatedContainer(
+                          duration: theme.motion.fast,
+                          height: ctx.sz(34),
+                          padding: EdgeInsets.symmetric(
+                            horizontal: ctx.sp(theme.spacing.sm) + 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: state.hovered
+                                ? colors.surfaceHover
+                                : colors.surfaceMuted.withValues(
+                                    alpha: isDark ? 0.72 : 0.85,
+                                  ),
+                            borderRadius: ctx.radius(theme.radii.md),
+                            border: Border.all(
+                              color: state.hovered
+                                  ? colors.borderStrong
+                                  : colors.border.withValues(alpha: 0.8),
+                              width: theme.borders.hairline,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Icon(
+                                Icons.search_rounded,
+                                size: ctx.sz(15),
+                                color: colors.foregroundMuted,
+                              ),
+                              SizedBox(width: ctx.sp(theme.spacing.xs)),
+                              Text(
+                                'Search',
+                                style: ctx.uiText.caption.copyWith(
+                                  inherit: false,
+                                  color: colors.foregroundMuted,
+                                  decoration: TextDecoration.none,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                  ),
+                )
+              : UiIconButton(
+                  icon: Icons.search_rounded,
+                  tooltip: 'Search',
+                  size: UiSize.sm,
+                  onPressed: onSearch,
+                ),
         if (onResearch != null)
           UiIconButton(
             icon: Icons.travel_explore_rounded,
+            variant: researchVisible ? UiVariant.soft : UiVariant.ghost,
             tooltip: 'Research desk',
             size: UiSize.sm,
             onPressed: onResearch,
@@ -1832,6 +2458,7 @@ class AppTopBar extends StatelessWidget {
         if (onCalculator != null)
           UiIconButton(
             icon: Icons.calculate_outlined,
+            variant: calculatorVisible ? UiVariant.soft : UiVariant.ghost,
             tooltip: 'Calculators',
             size: UiSize.sm,
             onPressed: onCalculator,
@@ -1876,12 +2503,12 @@ class AppTopBar extends StatelessWidget {
     final EdgeInsets headerPadding = useDock
         ? const EdgeInsets.symmetric(horizontal: 14)
         : EdgeInsets.symmetric(
-            horizontal: context.sp(theme.spacing.sm),
+            horizontal: context.sp(theme.spacing.md),
             vertical: context.sp(theme.spacing.xs),
           );
     final BorderRadius headerRadius = useDock
         ? BorderRadius.circular(22)
-        : context.radius(theme.radii.lg);
+        : BorderRadius.zero;
 
     return SafeArea(
       bottom: false,
@@ -1893,12 +2520,7 @@ class AppTopBar extends StatelessWidget {
                 isMobile ? 12 : 20,
                 0,
               )
-            : EdgeInsets.fromLTRB(
-                context.sp(theme.spacing.sm),
-                context.sp(theme.spacing.xs),
-                context.sp(theme.spacing.sm),
-                context.sp(theme.spacing.xs),
-              ),
+            : EdgeInsets.zero,
         child: useDock
             ? RepaintBoundary(
                 child: Container(
@@ -1922,12 +2544,12 @@ class AppTopBar extends StatelessWidget {
                       filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          color: theme.colors.surface.withValues(
+                          color: colors.surface.withValues(
                             alpha: isDark ? 0.62 : 0.74,
                           ),
                           borderRadius: headerRadius,
                           border: Border.all(
-                            color: theme.colors.borderStrong.withValues(
+                            color: colors.borderStrong.withValues(
                               alpha: isDark ? 0.65 : 0.75,
                             ),
                             width: 1.2,
@@ -1942,10 +2564,11 @@ class AppTopBar extends StatelessWidget {
                   ),
                 ),
               )
-            : UiCard(
+            : Container(
                 key: const ValueKey<String>('app-header-surface'),
+                constraints: BoxConstraints(minHeight: context.sz(50)),
+                color: Colors.transparent,
                 padding: headerPadding,
-                borderRadius: headerRadius,
                 child: headerRow,
               ),
       ),

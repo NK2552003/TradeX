@@ -1,6 +1,9 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsPreflightResponse, withCorsHeaders } from '../_shared/cors.ts';
 import { createEdgeRequestLogger, describeError } from '../_shared/logger.ts';
+import { BodyTooLargeError, readBoundedJson } from '../_shared/security.ts';
+
+const MAX_CHECKOUT_BODY_BYTES = 64_000;
 
 const headers = {
   'Content-Type': 'application/json',
@@ -23,6 +26,15 @@ export function isTestRazorpayKey(keyId: string | null | undefined): boolean {
 export function isProductionWebHostname(hostname: string | null | undefined): boolean {
   const normalized = String(hostname ?? '').trim().toLowerCase();
   return normalized === 'alphajournal.in' || normalized.endsWith('.alphajournal.in');
+}
+
+export function isTestCheckoutAllowedByServerEnv(): boolean {
+  const allowTest = (Deno.env.get('ALLOW_TEST_RAZORPAY_CHECKOUT') ?? '').trim().toLowerCase();
+  const appEnv = (Deno.env.get('APP_ENVIRONMENT') ?? Deno.env.get('ENVIRONMENT') ?? '').trim().toLowerCase();
+  if (appEnv === 'production' || appEnv === 'prod') {
+    return false;
+  }
+  return allowTest === 'true' || allowTest === '1';
 }
 
 export function isProductionWebRequest(request: Request): boolean {
@@ -186,8 +198,11 @@ export async function handleCheckoutRequest(
 
   let body: Record<string, unknown>;
   try {
-    body = (await request.json()) as Record<string, unknown>;
-  } catch {
+    body = await readBoundedJson(request, MAX_CHECKOUT_BODY_BYTES);
+  } catch (err) {
+    if (err instanceof BodyTooLargeError) {
+      return reply(413, { error: 'Checkout request payload is too large.' });
+    }
     return reply(400, { error: 'Invalid request.' });
   }
 
@@ -208,17 +223,21 @@ export async function handleCheckoutRequest(
     return await handleCancelSubscription(user.id, service, razorpayHeaders, logger);
   }
 
-  // Block test-mode Razorpay checkout and verification when invoked from
-  // production alphajournal.in web origins so test keys cannot activate live
-  // web subscriptions. Automatically re-enables once rzp_live_* keys are set.
-  if (isTestRazorpayKey(keyId) && isProductionWebRequest(request)) {
+  // Block test-mode Razorpay checkout and verification unconditionally unless
+  // non-production server env explicitly opts in AND the request does not
+  // originate from production alphajournal.in web hosts (client headers alone
+  // can never bypass this gate).
+  if (
+    isTestRazorpayKey(keyId) &&
+    (isProductionWebRequest(request) || !isTestCheckoutAllowedByServerEnv())
+  ) {
     logger.log('warn', 'test_keys_disabled_on_production', {
       action: body.action ?? 'create_checkout',
       origin: request.headers.get('origin') ?? request.headers.get('referer') ?? '',
     });
     return reply(503, {
       error:
-        'Paid plan checkout is temporarily disabled on alphajournal.in while billing is in test mode.',
+        'Paid plan checkout is temporarily disabled while billing is in test mode.',
       error_code: 'test_keys_disabled_on_production',
     });
   }

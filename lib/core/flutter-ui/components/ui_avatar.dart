@@ -14,6 +14,7 @@ class UiAvatar extends StatelessWidget {
     this.name = '',
     this.child,
     this.size = UiSize.md,
+    this.diameter,
     this.online = false,
     this.verified = false,
     this.verifiedColor,
@@ -31,6 +32,7 @@ class UiAvatar extends StatelessWidget {
   /// Optional content in place of initials, such as a reaction glyph.
   final Widget? child;
   final UiSize size;
+  final double? diameter;
   final bool online;
   final bool verified;
   final Color? verifiedColor;
@@ -40,7 +42,7 @@ class UiAvatar extends StatelessWidget {
   final Color? textColor;
   final VoidCallback? onTap;
 
-  double _dim(BuildContext context) => size.avatar(context);
+  double _dim(BuildContext context) => diameter ?? size.avatar(context);
 
   String get _initials {
     final List<String> parts = name
@@ -62,6 +64,64 @@ class UiAvatar extends StatelessWidget {
       context,
       logicalWidth: dim,
     );
+    final String cleanUrl = imageUrl?.trim() ?? '';
+    final bool hasImage = imageProvider != null || cleanUrl.isNotEmpty;
+    final Widget fallbackChild =
+        child ??
+        Text(
+          _initials,
+          style: (textStyle ?? context.uiText.label).copyWith(
+            color:
+                textColor ??
+                (gradient != null
+                    ? Colors.white
+                    : theme.colors.foregroundMuted),
+            fontWeight: gradient != null ? FontWeight.w700 : null,
+          ),
+        );
+
+    Widget? resolvedImage;
+    if (imageProvider != null) {
+      resolvedImage = Image(
+        image: imageProvider!,
+        width: dim,
+        height: dim,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      );
+    } else if (cleanUrl.isNotEmpty) {
+      if (cleanUrl.startsWith('data:image')) {
+        final Uint8List? bytes = UiRemoteImage.decodeDataUriBytes(cleanUrl);
+        if (bytes != null) {
+          resolvedImage = Image.memory(
+            bytes,
+            width: dim,
+            height: dim,
+            cacheWidth: targetWidthPx,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+          );
+        }
+      } else {
+        final String resizedUrl = UiRemoteImage.resizeImageUrl(
+          cleanUrl,
+          targetWidthPx: targetWidthPx,
+        );
+        resolvedImage = Image.network(
+          resizedUrl,
+          width: dim,
+          height: dim,
+          cacheWidth: targetWidthPx,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
+          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+        );
+      }
+    }
+
     Widget avatar = Container(
       width: dim,
       height: dim,
@@ -75,38 +135,17 @@ class UiAvatar extends StatelessWidget {
           color: theme.colors.border,
           width: theme.borders.hairline,
         ),
-        image: imageProvider != null
-            ? DecorationImage(
-                image: imageProvider!,
-                fit: BoxFit.cover,
-                onError: (Object error, StackTrace? stackTrace) {},
-              )
-            : (imageUrl == null || imageUrl!.isEmpty)
-            ? null
-            : DecorationImage(
-                image: _resolveImageProvider(
-                  imageUrl!,
-                  targetWidthPx: targetWidthPx,
-                ),
-                fit: BoxFit.cover,
-                onError: (Object error, StackTrace? stackTrace) {},
-              ),
       ),
       alignment: Alignment.center,
-      child: (imageUrl == null && imageProvider == null)
-          ? child ??
-                Text(
-                  _initials,
-                  style: (textStyle ?? context.uiText.label).copyWith(
-                    color:
-                        textColor ??
-                        (gradient != null
-                            ? Colors.white
-                            : theme.colors.foregroundMuted),
-                    fontWeight: gradient != null ? FontWeight.w700 : null,
-                  ),
-                )
-          : null,
+      child: Stack(
+        fit: StackFit.expand,
+        alignment: Alignment.center,
+        children: <Widget>[
+          Center(child: fallbackChild),
+          if (hasImage && resolvedImage != null)
+            ClipOval(child: resolvedImage),
+        ],
+      ),
     );
 
     if (online) {
@@ -217,23 +256,4 @@ class UiAvatarGroup extends StatelessWidget {
       ),
     );
   }
-}
-
-ImageProvider _resolveImageProvider(String url, {int? targetWidthPx}) {
-  if (url.startsWith('data:image')) {
-    final Uint8List? bytes = UiRemoteImage.decodeDataUriBytes(url);
-    if (bytes != null) {
-      final provider = MemoryImage(bytes);
-      return ResizeImage.resizeIfNeeded(targetWidthPx, null, provider);
-    }
-  }
-  final resizedUrl = UiRemoteImage.resizeImageUrl(
-    url,
-    targetWidthPx: targetWidthPx,
-  );
-  return ResizeImage.resizeIfNeeded(
-    targetWidthPx,
-    null,
-    NetworkImage(resizedUrl),
-  );
 }

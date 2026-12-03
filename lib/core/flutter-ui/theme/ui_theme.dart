@@ -48,7 +48,7 @@ class UiTheme extends ThemeExtension<UiTheme> {
     UiScaleConfig scaleConfig = const UiScaleConfig(),
   }) => UiTheme(
     colors: colors ?? UiColors.light(),
-    typography: typography ?? UiTypography.standard(),
+    typography: typography ?? UiTypography.standard(brightness: Brightness.light),
     spacing: spacing,
     radii: radii,
     borders: borders,
@@ -115,7 +115,19 @@ class UiTheme extends ThemeExtension<UiTheme> {
       hoverColor: colors.surfaceHover,
       focusColor: colors.surfaceHover,
       textTheme: TextTheme(
+        displayLarge: effectiveTypography.display.copyWith(
+          color: colors.foreground,
+        ),
+        displayMedium: effectiveTypography.display.copyWith(
+          color: colors.foreground,
+        ),
         displaySmall: effectiveTypography.display.copyWith(
+          color: colors.foreground,
+        ),
+        headlineLarge: effectiveTypography.title.copyWith(
+          color: colors.foreground,
+        ),
+        headlineMedium: effectiveTypography.title.copyWith(
           color: colors.foreground,
         ),
         headlineSmall: effectiveTypography.title.copyWith(
@@ -127,11 +139,21 @@ class UiTheme extends ThemeExtension<UiTheme> {
         titleMedium: effectiveTypography.subheading.copyWith(
           color: colors.foreground,
         ),
+        titleSmall: effectiveTypography.bodyStrong.copyWith(
+          color: colors.foreground,
+        ),
+        bodyLarge: effectiveTypography.body.copyWith(color: colors.foreground),
         bodyMedium: effectiveTypography.body.copyWith(color: colors.foreground),
+        bodySmall: effectiveTypography.caption.copyWith(
+          color: colors.foregroundMuted,
+        ),
         labelLarge: effectiveTypography.label.copyWith(
           color: colors.foreground,
         ),
-        bodySmall: effectiveTypography.caption.copyWith(
+        labelMedium: effectiveTypography.label.copyWith(
+          color: colors.foregroundMuted,
+        ),
+        labelSmall: effectiveTypography.caption.copyWith(
           color: colors.foregroundMuted,
         ),
       ),

@@ -23,6 +23,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ "${CI:-}" == "true" && "$OBFUSCATE" -ne 1 ]]; then
+  echo "ERROR: --no-obfuscate is forbidden in CI release builds." >&2
+  exit 1
+fi
+
 META_JSON="$(python3 scripts/release/version_manager.py show)"
 VERSION="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["version"])' "$META_JSON")"
 BUILD_NUMBER="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["build_number"])' "$META_JSON")"
@@ -58,6 +63,7 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
 
   BUILD_ARGS=(
     build linux --release
+    --tree-shake-icons
     "--build-name=${VERSION}"
     "--build-number=${BUILD_NUMBER}"
     "--dart-define=APP_SEMVER_VERSION=${VERSION}"
@@ -88,6 +94,33 @@ METAINFO_SRC="$ROOT_DIR/packaging/linux/com.nk2552003.alphajournal.metainfo.xml"
 
 WORK_TMP="$(mktemp -d "${TMPDIR:-/tmp}/alphajournal-linux.XXXXXX")"
 trap 'rm -rf "$WORK_TMP"' EXIT
+
+# Stage a clean release bundle stripped of debug artifacts and ELF debug sections
+# (leaving Flutter's AOT libapp.so and engine libflutter_linux_gtk.so untouched).
+CLEAN_BUNDLE="$WORK_TMP/clean-bundle"
+mkdir -p "$CLEAN_BUNDLE"
+cp -a "$BUNDLE_DIR/." "$CLEAN_BUNDLE/"
+find "$CLEAN_BUNDLE" -type f \( \
+  -name '*.debug' -o \
+  -name '*.symbols' -o \
+  -name '*.map' -o \
+  -name '*.dwo' -o \
+  -name '*.dwp' -o \
+  -name '.DS_Store' \
+\) -delete
+if command -v strip >/dev/null 2>&1; then
+  strip --strip-debug "$CLEAN_BUNDLE/AlphaJournal" 2>/dev/null || true
+  if [[ -d "$CLEAN_BUNDLE/lib" ]]; then
+    while IFS= read -r -d '' so_file; do
+      so_name="$(basename "$so_file")"
+      case "$so_name" in
+        libapp.so|libflutter_linux_gtk.so) continue ;;
+      esac
+      strip --strip-debug "$so_file" 2>/dev/null || true
+    done < <(find "$CLEAN_BUNDLE/lib" -maxdepth 1 -type f -name '*.so*' -print0)
+  fi
+fi
+BUNDLE_DIR="$CLEAN_BUNDLE"
 
 # 1. Portable Tarball (.tar.gz)
 echo "==> Building Linux portable tarball (.tar.gz)"
@@ -269,6 +302,12 @@ fi
 if [[ -d "$SYMBOLS_WORK" ]] && [[ -n "$(ls -A "$SYMBOLS_WORK" 2>/dev/null)" ]]; then
   tar -czf "$SYMBOLS_OUT_DIR/AlphaJournal-${VERSION}-linux-${ARCH_SLUG}-symbols.tar.gz" -C "$SYMBOLS_WORK" .
 fi
+
+HYGIENE_ARGS=("$DIST_DIR")
+if [[ "${ENVIRONMENT:-}" == "production" || "${CI:-}" == "true" ]]; then
+  HYGIENE_ARGS=(--require-production "${HYGIENE_ARGS[@]}")
+fi
+python3 scripts/release/verify_release_hygiene.py "${HYGIENE_ARGS[@]}"
 
 ls -lh "$DIST_DIR"/AlphaJournal-"${VERSION}"-linux*
 echo "==> Linux packaging complete."

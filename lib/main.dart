@@ -1,6 +1,7 @@
 import 'package:alphajournal/core/notifications/push_service.dart';
 import 'dart:async';
-import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show debugPrint, kDebugMode, kIsWeb, kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -31,10 +32,18 @@ Future<void> main() async {
     () async {
       WidgetsFlutterBinding.ensureInitialized();
 
+      // Suppress framework/app debugPrint output in release builds so
+      // diagnostic logs and internal state never leak to device/browser logs.
+      if (kReleaseMode) {
+        debugPrint = (String? message, {int? wrapWidth}) {};
+      }
+
       // Keep development inspector paint overlays from leaking into product
       // previews after hot reloads (yellow baselines / layout boundary markers).
       debugPaintBaselinesEnabled = false;
       debugPaintSizeEnabled = false;
+      debugPaintPointersEnabled = false;
+      debugRepaintRainbowEnabled = false;
 
       try {
         await LegacyBrandStorageMigration.run();
@@ -101,10 +110,13 @@ Future<void> main() async {
       }
 
       // 4. Guard FlutterError.onError & PlatformDispatcher.onError against raw
-      // JS objects (LegacyJavaScriptObject) on Flutter Web so DiagnosticsNode
-      // serialization never prints secondary TypeError noise.
+      // JS objects (LegacyJavaScriptObject) on Flutter Web and suppress raw
+      // console diagnostic stack dumps in release builds.
       final previousOnError = FlutterError.onError;
       FlutterError.onError = (FlutterErrorDetails details) {
+        if (kReleaseMode) {
+          return;
+        }
         final String exType = details.exception.runtimeType.toString();
         final String exText = details.exceptionAsString();
         if (exType.contains('JavaScriptObject') ||
@@ -124,6 +136,9 @@ Future<void> main() async {
       };
       WidgetsBinding.instance.platformDispatcher.onError =
           (Object error, StackTrace stack) {
+            if (kReleaseMode) {
+              return true;
+            }
             final String typeName = error.runtimeType.toString();
             if (typeName.contains('JavaScriptObject')) {
               _debugLog('[PlatformDispatcher/Web] $error');

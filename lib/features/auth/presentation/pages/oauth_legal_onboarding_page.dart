@@ -391,6 +391,7 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
                           intent: UiIntent.neutral,
                           size: UiSize.md,
                           expand: true,
+                          alignment: Alignment.center,
                           onPressed: _submitting ? null : widget.onSignOut,
                         ),
                       ],

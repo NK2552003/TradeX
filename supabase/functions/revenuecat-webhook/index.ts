@@ -1,5 +1,8 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { createEdgeRequestLogger, describeError } from '../_shared/logger.ts';
+import { BodyTooLargeError, readBoundedJson, timingSafeEqualString } from '../_shared/security.ts';
+
+const MAX_WEBHOOK_BYTES = 256_000;
 
 type ReconcileRpcParams = {
   p_user_id: string;
@@ -75,14 +78,17 @@ async function executeRevenueCatWebhook(
   if (!webhookToken || !rcSecret || !rcProject || !supabaseUrl || !serviceKey) {
     return new Response('Server configuration incomplete', { status: 503 });
   }
-  if (request.headers.get('authorization') !== `Bearer ${webhookToken}`) {
+  if (!(await timingSafeEqualString(request.headers.get('authorization'), `Bearer ${webhookToken}`))) {
     return new Response('Unauthorized', { status: 401 });
   }
 
   let payload: Record<string, unknown>;
   try {
-    payload = await request.json();
-  } catch {
+    payload = await readBoundedJson(request, MAX_WEBHOOK_BYTES);
+  } catch (err) {
+    if (err instanceof BodyTooLargeError) {
+      return new Response('Payload too large', { status: 413 });
+    }
     return new Response('Invalid JSON', { status: 400 });
   }
   const event = payload.event as Record<string, unknown> | undefined;

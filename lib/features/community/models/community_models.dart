@@ -87,6 +87,11 @@ class CommunityAuthor {
       userRole != UserRole.customer || effectiveTier != AppTier.free;
 
   CommunityAuthor copyWith({
+    String? handle,
+    String? displayName,
+    String? avatarUrl,
+    bool clearAvatarUrl = false,
+    String? bio,
     bool? isFollowing,
     int? followers,
     int? following,
@@ -97,11 +102,11 @@ class CommunityAuthor {
     double? winRate,
   }) => CommunityAuthor(
     id: id,
-    handle: handle,
-    displayName: displayName,
+    handle: handle ?? this.handle,
+    displayName: displayName ?? this.displayName,
     userRole: userRole,
-    avatarUrl: avatarUrl,
-    bio: bio,
+    avatarUrl: clearAvatarUrl ? null : (avatarUrl ?? this.avatarUrl),
+    bio: bio ?? this.bio,
     tier: tier ?? this.tier,
     subscriptionTier: subscriptionTier ?? this.subscriptionTier,
     verified: verified ?? rawVerified,
@@ -1009,6 +1014,7 @@ class CommunityComment {
   static const Object _sentinel = Object();
 
   CommunityComment copyWith({
+    CommunityAuthor? author,
     int? likes,
     bool? liked,
     List<CommunityComment>? replies,
@@ -1019,7 +1025,7 @@ class CommunityComment {
   }) => CommunityComment(
     id: id,
     postId: postId,
-    author: author,
+    author: author ?? this.author,
     body: body,
     createdAt: createdAt,
     likes: likes ?? this.likes,

@@ -3,6 +3,20 @@ import { openTraderSkill, uploadTraderToolkit } from './trader-toolkit.ts';
 
 type Message = { role: 'user' | 'assistant' | 'system'; content: string };
 type ToolSource = { url: string; title: string; domain: string };
+export class OpenAiKeyInvalidError extends Error {
+  constructor() {
+    super('The OpenAI key configured in Supabase Edge Function secrets is invalid.');
+    this.name = 'OpenAiKeyInvalidError';
+  }
+}
+
+export class OpenAiQuotaError extends Error {
+  constructor() {
+    super('The OpenAI API project has no available quota. Check its billing and usage limits.');
+    this.name = 'OpenAiQuotaError';
+  }
+}
+
 export type ProviderResult = {
   text: string;
   provider: string;
@@ -143,8 +157,8 @@ export async function generateResponses(
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
       const code = error.error?.code;
-      if (response.status === 401) throw new Error('The OpenAI key configured in Supabase Edge Function secrets is invalid.');
-      if (code === 'insufficient_quota') throw new Error('The OpenAI API project has no available quota. Check its billing and usage limits.');
+      if (response.status === 401) throw new OpenAiKeyInvalidError();
+      if (code === 'insufficient_quota') throw new OpenAiQuotaError();
       if (response.status === 429) throw new Error('OpenAI is rate limiting requests. Please retry shortly.');
       if (response.status === 403 || code === 'model_not_found') throw new Error('The OpenAI API project cannot access the configured model. Check its model permissions.');
       throw new Error('OpenAI could not complete this request. Check the gateway model and provider configuration.');

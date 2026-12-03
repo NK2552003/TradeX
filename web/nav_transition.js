@@ -846,9 +846,12 @@
     var style = doc.createElement('style');
     style.id = STYLE_ID;
     style.textContent = [
-      '@font-face{font-family:"NotoSans";src:url("/assets/assets/fonts/NotoSans-Regular.ttf") format("truetype");font-weight:400 500;font-style:normal;font-display:swap;}',
-      '@font-face{font-family:"NotoSans";src:url("/assets/assets/fonts/NotoSans-Bold.ttf") format("truetype");font-weight:600 800;font-style:normal;font-display:swap;}',
+      '@font-face{font-family:"NotoSans";src:url("/assets/assets/fonts/NotoSans-Regular.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap;}',
+      '@font-face{font-family:"NotoSans";src:url("/assets/assets/fonts/NotoSans-Medium.ttf") format("truetype");font-weight:500;font-style:normal;font-display:swap;}',
+      '@font-face{font-family:"NotoSans";src:url("/assets/assets/fonts/NotoSans-SemiBold.ttf") format("truetype");font-weight:600;font-style:normal;font-display:swap;}',
+      '@font-face{font-family:"NotoSans";src:url("/assets/assets/fonts/NotoSans-Bold.ttf") format("truetype");font-weight:700 800;font-style:normal;font-display:swap;}',
       '.aj-trans-host{--aj-text-scale:1;--aj-unit:clamp(0.85px,0.0625rem,1.4px);position:fixed;inset:0;display:flex;background:var(--aj-bg);color:var(--aj-fg);font-family:"Noto Sans","NotoSans",system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;font-size:calc(14 * var(--aj-text-scale) * var(--aj-unit));pointer-events:auto;overflow:hidden;-webkit-font-smoothing:antialiased;}',
+      '.aj-trans-host.aj-light{-webkit-font-smoothing:auto;}',
       '@media(min-width:600px){.aj-trans-host{--aj-text-scale:1.05;}}',
       '@media(min-width:905px){.aj-trans-host{--aj-text-scale:1.1;}}',
       '@media(min-width:1440px){.aj-trans-host{--aj-text-scale:1.15;}}',

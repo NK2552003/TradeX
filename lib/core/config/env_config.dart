@@ -60,12 +60,16 @@ class EnvConfig {
     try {
       await dotenv.load(fileName: 'assets/config/client.env');
       _isLoaded = true;
-      debugPrint('[EnvConfig] Public application configuration loaded.');
+      if (kDebugMode) {
+        debugPrint('[EnvConfig] Public application configuration loaded.');
+      }
     } catch (e) {
       _isLoaded = false;
-      debugPrint(
-        '[EnvConfig] Could not load public configuration: $e. Using compile-time settings.',
-      );
+      if (kDebugMode) {
+        debugPrint(
+          '[EnvConfig] Could not load public configuration: $e. Using compile-time settings.',
+        );
+      }
     }
   }
 
@@ -145,14 +149,21 @@ class EnvConfig {
 
   // Publishable client identifiers only. Never put a Razorpay secret or a
   // RevenueCat secret API key in an application asset or dart-define.
-  static String get revenueCatTestApiKey => _get('REVENUECAT_TEST_API_KEY');
+  static String get revenueCatTestApiKey =>
+      kReleaseMode ? '' : _get('REVENUECAT_TEST_API_KEY');
   static String get revenueCatAndroidApiKey =>
       _get('REVENUECAT_ANDROID_API_KEY');
   static String get revenueCatIosApiKey => _get('REVENUECAT_IOS_API_KEY');
-  static String get razorpayTestKeyId => _get('RAZORPAY_TEST_KEY_ID');
+  static String get razorpayTestKeyId =>
+      kReleaseMode ? '' : _get('RAZORPAY_TEST_KEY_ID');
   static String get razorpayKeyId {
     final liveOrConfigured = _get('RAZORPAY_KEY_ID');
-    if (liveOrConfigured.isNotEmpty) return liveOrConfigured;
+    if (liveOrConfigured.isNotEmpty) {
+      if (kReleaseMode && liveOrConfigured.startsWith('rzp_test_')) {
+        return '';
+      }
+      return liveOrConfigured;
+    }
     return razorpayTestKeyId;
   }
 

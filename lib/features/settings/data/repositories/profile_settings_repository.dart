@@ -384,8 +384,8 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
         _profileSyncedUserId = targetUserId;
         final future = () async {
           const profileCols =
-              'id, handle, email, display_name, role, status, admin_key, '
-              'referral_code, referred_by_code, bio, avatar_url, experience_level, '
+              'id, handle, display_name, role, status, '
+              'referral_code, bio, avatar_url, experience_level, '
               'trading_style, location, website, avg_hold_duration, primary_market, '
               'top_strategy, risk_mantra, public_stats, public_journals, '
               'notification_settings, subscription_tier, followers_count, '
@@ -398,7 +398,10 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
               .maybeSingle();
 
           if (res != null) {
-            final parsed = UserProfileModel.fromJson(res);
+            final parsed = UserProfileModel.fromJson(<String, dynamic>{
+              ...res,
+              'email': client.auth.currentUser?.email ?? '',
+            });
             final notif = res['notification_settings'] is Map
                 ? Map<String, dynamic>.from(
                     res['notification_settings'] as Map,
@@ -570,8 +573,8 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
             .update(updateData)
             .eq('id', targetUserId)
             .select(
-              'id, handle, email, display_name, role, status, admin_key, '
-              'referral_code, referred_by_code, bio, avatar_url, '
+              'id, handle, display_name, role, status, '
+              'referral_code, bio, avatar_url, '
               'experience_level, trading_style, location, website, '
               'avg_hold_duration, primary_market, top_strategy, risk_mantra, '
               'public_stats, public_journals, notification_settings, '
@@ -580,7 +583,10 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
             )
             .single();
 
-        final fetchedProfile = UserProfileModel.fromJson(res);
+        final fetchedProfile = UserProfileModel.fromJson(<String, dynamic>{
+          ...res,
+          'email': client.auth.currentUser?.email ?? '',
+        });
         final rawUpdatedAvatar = fetchedProfile.avatarUrl?.isNotEmpty == true
             ? fetchedProfile.avatarUrl
             : effectiveAvatarUrl;

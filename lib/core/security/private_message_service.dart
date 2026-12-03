@@ -180,37 +180,23 @@ class PrivateMessageService {
     _cachedUserId = user;
     _cachedSeed = List<int>.unmodifiable(seed);
     _verifiedForCurrentUser = true;
-    await storage.write(key: _key(user), value: base64Encode(seed));
     if (kIsWeb) {
-      try {
-        final rawKey = await (await AesGcm.with256bits().newSecretKey())
-            .extractBytes();
-        final envelope = await sealHandoffSeed(
-          seed: seed,
-          wrappingKey: rawKey,
-          userId: user,
-        );
-        CrossSubdomainState.setFlag(
-          _handoffKeyCookie,
-          base64Encode(rawKey),
-          maxAgeDays: 30,
-        );
-        CrossSubdomainState.setFlag(
-          _handoffDataCookie,
-          envelope,
-          maxAgeDays: 30,
-        );
-      } catch (e) {
-        debugPrint(
-          '[PrivateMessageService] Cross-subdomain handoff write skipped: $e',
-        );
-      }
+      // Never persist E2EE private key seeds or wrapping keys in JS-readable
+      // cookies or localStorage on web: keep the unlocked seed strictly in
+      // memory and proactively scrub any legacy handoff cookies.
+      CrossSubdomainState.removeFlag(_handoffDataCookie);
+      CrossSubdomainState.removeFlag(_handoffKeyCookie);
+    } else {
+      await storage.write(key: _key(user), value: base64Encode(seed));
     }
     unlockRevision.value++;
   }
 
-  /// Attempts to populate candidate seed bytes in memory from either local
-  /// [FlutterSecureStorage] or the shared `.alphajournal.in` handoff cookies.
+  /// Attempts to populate candidate seed bytes in memory from platform
+  /// [FlutterSecureStorage] (native Keychain/Keystore). On web, E2EE private
+  /// seeds remain strictly in-memory and any legacy `.alphajournal.in` handoff
+  /// cookies are immediately scrubbed so private keys never travel in HTTP
+  /// headers or remain exposed to `document.cookie`.
   ///
   /// Does NOT mark the session as unlocked or increment [unlockRevision] until
   /// [checkStatus] verifies the seed against `message_identities.public_key`.
@@ -223,6 +209,10 @@ class PrivateMessageService {
       _verifiedForCurrentUser = false;
       return false;
     }
+    if (kIsWeb) {
+      CrossSubdomainState.removeFlag(_handoffDataCookie);
+      CrossSubdomainState.removeFlag(_handoffKeyCookie);
+    }
     if (_cachedUserId == user &&
         _cachedSeed != null &&
         _cachedSeed!.length == 32) {
@@ -231,6 +221,14 @@ class PrivateMessageService {
     _cachedUserId = null;
     _cachedSeed = null;
     _verifiedForCurrentUser = false;
+    if (kIsWeb) {
+      // Scrub any legacy browser-persisted seed so web E2EE stays memory-only.
+      try {
+        await storage.delete(key: _key(user));
+        await storage.delete(key: _legacyKey(user));
+      } catch (_) {}
+      return false;
+    }
     try {
       final stored = await _readStoredSeed(user);
       if (stored != null && stored.isNotEmpty) {
@@ -244,29 +242,6 @@ class PrivateMessageService {
     } catch (_) {
       await storage.delete(key: _key(user));
       await storage.delete(key: _legacyKey(user));
-    }
-
-    if (kIsWeb) {
-      final keyRaw = CrossSubdomainState.getFlag(_handoffKeyCookie);
-      final dataRaw = CrossSubdomainState.getFlag(_handoffDataCookie);
-      if (keyRaw != null &&
-          keyRaw.isNotEmpty &&
-          dataRaw != null &&
-          dataRaw.isNotEmpty) {
-        try {
-          final seed = await openHandoffSeed(
-            encodedEnvelope: dataRaw,
-            wrappingKey: base64Decode(keyRaw),
-            userId: user,
-          );
-          if (seed != null && seed.length == 32) {
-            _cachedUserId = user;
-            _cachedSeed = List<int>.unmodifiable(seed);
-            await storage.write(key: _key(user), value: base64Encode(seed));
-            return true;
-          }
-        } catch (_) {}
-      }
     }
     return false;
   }
@@ -988,10 +963,11 @@ class PrivateMessageService {
 
   bool _bytesEqual(List<int> a, List<int> b) {
     if (a.length != b.length) return false;
+    int diff = 0;
     for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
+      diff |= a[i] ^ b[i];
     }
-    return true;
+    return diff == 0;
   }
 
   Future<List<String>> participants(

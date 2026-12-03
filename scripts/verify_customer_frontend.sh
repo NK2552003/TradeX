@@ -7,5 +7,6 @@ report_dir="$repo_root/customer_side/frontend_issues/validation"
 mkdir -p "$report_dir"
 flutter analyze 2>&1 | tee "$report_dir/analyze.log"
 flutter test 2>&1 | tee "$report_dir/flutter-test.log"
-flutter build web --release 2>&1 | tee "$report_dir/web-release-build.log"
+flutter build web --release --no-source-maps --tree-shake-icons 2>&1 | tee "$report_dir/web-release-build.log"
+python3 scripts/release/verify_release_hygiene.py --scrub-web "$repo_root/build/web"
 git diff --check

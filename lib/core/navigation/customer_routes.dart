@@ -244,7 +244,18 @@ class CustomerRoute {
     }
 
     if (destination == null || destination.isEmpty) return true;
-    if (destination == 'admin_console' || destination.startsWith('admin_')) {
+    const Set<String> adminOnlyDestinations = <String>{
+      'admin_console',
+      'affiliate_reviews',
+      'org_team',
+      'org_publishing',
+      'org_audit',
+      'org_analytics',
+      'settings_platform',
+    };
+    if (adminOnlyDestinations.contains(destination) ||
+        destination.startsWith('admin_') ||
+        destination.startsWith('org_')) {
       return effectiveAdmin;
     }
     if (destination == 'affiliate_application') {

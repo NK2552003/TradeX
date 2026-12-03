@@ -123,7 +123,7 @@ jobs:
 
       - name: Run release validation gates
         run: |
-          dart analyze lib/core/update lib/core/config/env_config.dart lib/features/settings/presentation/pages/shared/help_about_page.dart
+          dart analyze lib/main.dart lib/app.dart lib/core/update lib/core/config/env_config.dart lib/features/settings/presentation/pages/shared/help_about_page.dart
           flutter test test/core/update
           python3 -m unittest discover -s test/scripts -p 'test_*.py' -v
           node --test test/security/platform_security_test.cjs test/web/app_install_test.cjs test/web/app_update_test.cjs
@@ -640,6 +640,9 @@ jobs:
             exit 1
           fi
 
+      - name: Verify release artifact hygiene (no debug info, source maps, or secrets)
+        run: python3 scripts/release/verify_release_hygiene.py --require-production dist
+
       - name: Compute SHA-256 checksums and release-artifacts.json
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -778,6 +781,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           cp dist/app-update.json build/web/app-update.json
+          python3 scripts/release/verify_release_hygiene.py --require-production build/web
           npx --yes wrangler pages deploy build/web --project-name=alphajournal --branch=main
 
       - name: Write workflow summary

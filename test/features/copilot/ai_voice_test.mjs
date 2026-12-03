@@ -143,3 +143,31 @@ test('ai-voice rejects callers with exhausted AI quota (429) without calling Ope
   const body = await res.json();
   assert.match(body.error, /Monthly AI quota exhausted/);
 });
+
+test('ai-voice prioritizes OPEN_AI_KEY and retries with OPENAI_API_KEY fallback when the first secret returns 401', async () => {
+  const seenAuthHeaders = [];
+  const fakeMp3 = new Uint8Array([0x49, 0x44, 0x33, 0x04]);
+  const res = await handleVoiceRequest(
+    new Request('https://example.com/functions/v1/ai-voice', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer jwt' },
+      body: JSON.stringify({ action: 'speech', text: 'Fallback check.' }),
+    }),
+    {
+      env: (name) => ({
+        OPEN_AI_KEY: 'sk-revoked-first',
+        OPENAI_API_KEY: 'sk-valid-second',
+      }[name]),
+      authenticate: authOk,
+      fetch: async (_url, init) => {
+        seenAuthHeaders.push(init.headers.Authorization);
+        if (init.headers.Authorization === 'Bearer sk-revoked-first') {
+          return Response.json({ error: { code: 'invalid_api_key' } }, { status: 401 });
+        }
+        return new Response(fakeMp3, { status: 200, headers: { 'Content-Type': 'audio/mpeg' } });
+      },
+    },
+  );
+  assert.equal(res.status, 200);
+  assert.deepEqual(seenAuthHeaders, ['Bearer sk-revoked-first', 'Bearer sk-valid-second']);
+});

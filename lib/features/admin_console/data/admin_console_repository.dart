@@ -352,13 +352,11 @@ class AdminConsoleRepository {
     if (SupabaseConfig.isConfigured && SupabaseConfig.client != null) {
       try {
         final client = SupabaseConfig.client!;
-        final rows = await client
-            .from('profiles')
-            .select(
-              'id,handle,display_name,email,subscription_tier,status,role,created_at',
-            )
-            .order('created_at', ascending: false)
-            .limit(200);
+        final dynamic rpcRows = await client.rpc(
+          'admin_list_consumer_profiles',
+          params: <String, dynamic>{'p_limit': 200},
+        );
+        final List<dynamic> rows = rpcRows is List ? rpcRows : <dynamic>[];
 
         if (rows.isNotEmpty) {
           final List<String> profileIds = rows

@@ -333,15 +333,26 @@ class _CommunityExploreViewState extends State<CommunityExploreView> {
             _built.add(i);
           }),
         );
+        final bool isMobile = context.uiRes.isMobile;
         final Widget tabBody = IndexedStack(
           index: _tab,
           children: [
             for (var i = 0; i < kExploreTabs.length; i++)
               _built.contains(i)
-                  ? _tabBody(context, i, wide)
+                  ? _tabBody(
+                      context,
+                      i,
+                      wide,
+                      mobileTopBar: isMobile ? pillBar : null,
+                    )
                   : const SizedBox.shrink(),
           ],
         );
+        if (isMobile) {
+          // Full-bleed non-sticky mobile scroll: tabs, trends, and posts flow
+          // smoothly together behind the floating translucent header.
+          return tabBody;
+        }
         if (!wide) {
           return CommunityFloatingTabShell(
             tabBar: pillBar,
@@ -394,7 +405,12 @@ class _CommunityExploreViewState extends State<CommunityExploreView> {
     );
   }
 
-  Widget _tabBody(BuildContext context, int index, bool wide) {
+  Widget _tabBody(
+    BuildContext context,
+    int index,
+    bool wide, {
+    Widget? mobileTopBar,
+  }) {
     final theme = context.ui;
     final spec = kExploreTabs[index];
     final repo = widget.repository;
@@ -413,17 +429,34 @@ class _CommunityExploreViewState extends State<CommunityExploreView> {
     final hasError = repo.refreshError != null && repo.forYouPosts.isEmpty;
 
     Widget header(BuildContext _) {
-      if (loading) return _skeletons(context, theme);
-      if (hasError) {
-        return UiEmptyState(
-          icon: Icons.error_outline_rounded,
-          title: 'Something went wrong',
-          message: repo.refreshError,
-          actionLabel: 'Retry',
-          onActionPressed: _refresh,
+      final children = <Widget>[];
+      if (mobileTopBar != null) {
+        children
+          ..add(mobileTopBar)
+          ..add(UiGap.v(theme.spacing.sm));
+      }
+      if (loading) {
+        children.add(_skeletons(context, theme));
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
         );
       }
-      final children = <Widget>[];
+      if (hasError) {
+        children.add(
+          UiEmptyState(
+            icon: Icons.error_outline_rounded,
+            title: 'Something went wrong',
+            message: repo.refreshError,
+            actionLabel: 'Retry',
+            onActionPressed: _refresh,
+          ),
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        );
+      }
       if (isForYou && !wide) {
         children
           ..add(_trendsCard(context, theme, trends, limit: 5))
@@ -525,51 +558,114 @@ class _CommunityExploreViewState extends State<CommunityExploreView> {
         !loading && !hasError && posts.length > visibleCount;
     final int remainingCount = posts.length - visibleCount;
 
+    final bool isMobile = context.uiRes.isMobile;
+    final MediaQueryData mq = MediaQuery.of(context);
+    final double mobileTop = mq.padding.top + context.sp(theme.spacing.xs);
+    final double mobileBottom = mq.padding.bottom + context.sp(theme.spacing.xl);
+
+    Widget buildFeedPost(CommunityPost post) => CommunityPostCard(
+      key: ValueKey('explore-${spec.id}-${post.id}'),
+      post: post,
+      variant: CommunityPostCardVariant.feed,
+      repository: repo,
+      currentUser: repo.currentAuthor,
+      onTap: () => widget.onPostTap?.call(post),
+      onLike: () => repo.toggleLike(post.id),
+      onRepost: () => repo.toggleRepost(post.id),
+      onBookmark: () => repo.toggleBookmark(post.id),
+      onAuthorTap: widget.onAuthorTap,
+      onOpenRef: widget.onOpenRef,
+      onTagTap: widget.onTagTap,
+    );
+
+    Widget buildShowMoreButton({required bool inFrame}) => Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: context.sp(theme.spacing.md),
+        vertical: context.sp(inFrame ? theme.spacing.sm : theme.spacing.md),
+      ),
+      child: UiButton(
+        label: 'Show more ($remainingCount more)',
+        leadingIcon: Icons.expand_more_rounded,
+        variant: UiVariant.outline,
+        size: UiSize.md,
+        expand: true,
+        onPressed: () {
+          setState(() {
+            _visiblePostLimitByTab[spec.id] = visibleCount + 5;
+          });
+        },
+      ),
+    );
+
+    // Desktop renders Explore posts inside the exact same unified rounded
+    // hairline Feed container + flat `CommunityPostCardVariant.feed` timeline
+    // as the primary Feed (never standalone boxed cards).
+    if (!isMobile) {
+      final BorderRadius frameRadius = BorderRadius.circular(context.sz(20));
+      return RefreshIndicator(
+        onRefresh: _refresh,
+        child: UiLazyList(
+          key: PageStorageKey<String>('explore-list-${spec.id}-$_query'),
+          controller: _controller(index),
+          padding: EdgeInsets.all(context.sp(theme.spacing.md)),
+          itemCount: visibleCount > 0 ? 1 : 0,
+          headerBuilder: (BuildContext ctx) => header(ctx),
+          itemBuilder: (_, _) => Container(
+            key: ValueKey<String>('explore-posts-feed-frame-${spec.id}'),
+            decoration: BoxDecoration(
+              color: theme.colors.surface,
+              borderRadius: frameRadius,
+              border: Border.all(
+                color: theme.colors.border,
+                width: theme.borders.hairline,
+              ),
+            ),
+            child: ClipRRect(
+              borderRadius: frameRadius,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  for (int i = 0; i < visibleCount; i++) ...<Widget>[
+                    if (i > 0) const UiDivider(spacing: 0),
+                    buildFeedPost(posts[i]),
+                  ],
+                  if (hasMorePosts) ...<Widget>[
+                    const UiDivider(spacing: 0),
+                    buildShowMoreButton(inFrame: true),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return RefreshIndicator(
+      edgeOffset: mobileTop,
       onRefresh: _refresh,
       child: UiLazyList(
         key: PageStorageKey<String>('explore-list-${spec.id}-$_query'),
         controller: _controller(index),
-        padding: EdgeInsets.all(context.sp(theme.spacing.md)),
+        padding: EdgeInsets.only(top: mobileTop, bottom: mobileBottom),
         itemCount: visibleCount + (hasMorePosts ? 1 : 0),
-        headerBuilder: header,
+        headerBuilder: (BuildContext ctx) => Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: ctx.sp(theme.spacing.md),
+          ),
+          child: header(ctx),
+        ),
         itemBuilder: (_, i) {
           if (hasMorePosts && i == visibleCount) {
-            return Padding(
-              padding: EdgeInsets.only(
-                top: context.sp(theme.spacing.xs),
-                bottom: context.sp(theme.spacing.md),
-              ),
-              child: UiButton(
-                label: 'Show more ($remainingCount more)',
-                leadingIcon: Icons.expand_more_rounded,
-                variant: UiVariant.outline,
-                size: UiSize.md,
-                expand: true,
-                onPressed: () {
-                  setState(() {
-                    _visiblePostLimitByTab[spec.id] = visibleCount + 5;
-                  });
-                },
-              ),
-            );
+            return buildShowMoreButton(inFrame: false);
           }
-          final post = posts[i];
-          return Padding(
-            padding: EdgeInsets.only(bottom: context.sp(theme.spacing.sm)),
-            child: CommunityPostCard(
-              key: ValueKey('explore-${spec.id}-${post.id}'),
-              post: post,
-              variant: CommunityPostCardVariant.boxed,
-              repository: repo,
-              onTap: () => widget.onPostTap?.call(post),
-              onLike: () => repo.toggleLike(post.id),
-              onRepost: () => repo.toggleRepost(post.id),
-              onBookmark: () => repo.toggleBookmark(post.id),
-              onAuthorTap: widget.onAuthorTap,
-              onOpenRef: widget.onOpenRef,
-              onTagTap: widget.onTagTap,
-            ),
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              const UiDivider(spacing: 0),
+              buildFeedPost(posts[i]),
+            ],
           );
         },
       ),
@@ -1021,7 +1117,43 @@ class _CommunityExploreViewState extends State<CommunityExploreView> {
       );
       return;
     }
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (BuildContext routeContext) {
+          final UiTheme routeTheme = routeContext.ui;
+          return Scaffold(
+            backgroundColor: routeTheme.colors.background,
+            appBar: AppBar(
+              backgroundColor: routeTheme.colors.surface,
+              surfaceTintColor: Colors.transparent,
+              elevation: 0,
+              leading: UiIconButton(
+                icon: Icons.arrow_back_rounded,
+                size: UiSize.sm,
+                tooltip: 'Back',
+                onPressed: () => Navigator.of(routeContext).pop(),
+              ),
+              title: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: routeContext.uiText.heading.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              bottom: PreferredSize(
+                preferredSize: const Size.fromHeight(1),
+                child: Container(
+                  color: routeTheme.colors.border.withValues(alpha: 0.6),
+                  height: routeTheme.borders.hairline,
+                ),
+              ),
+            ),
+            body: page,
+          );
+        },
+      ),
+    );
   }
 
   void _openTopic(String topic) => _openExplorePanel(

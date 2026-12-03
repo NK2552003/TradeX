@@ -56,6 +56,9 @@ fi
 # Web (cross-platform)
 bash scripts/release/package_web.sh --dist-dir "$DIST_DIR"
 
+echo "==> Verifying release hygiene (no debug info, source maps, or secret leaks)"
+python3 scripts/release/verify_release_hygiene.py "$DIST_DIR"
+
 # Generate checksums, update manifest, and GitHub Release notes
 echo "==> Generating SHA256SUMS.txt and release-artifacts.json"
 python3 scripts/release/generate_checksums.py \

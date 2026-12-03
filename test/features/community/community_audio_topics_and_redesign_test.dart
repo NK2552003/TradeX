@@ -1022,10 +1022,12 @@ void main() {
         img.fill(coverImg, color: img.ColorRgb8(230, 80, 50));
         final pngBytes = Uint8List.fromList(img.encodePng(coverImg));
 
-        Widget buildSubject(bool playing) => _wrap(
+        Widget buildSubject(bool playing, {double progress = 0.0}) => _wrap(
           Center(
             child: CommunityVinylAlbumArt(
               isPlaying: playing,
+              progress: progress,
+              showProgress: playing || progress > 0,
               size: 64,
               coverBytes: pngBytes,
               semanticLabel: 'Track artwork',
@@ -1077,15 +1079,26 @@ void main() {
         await tester.pump(const Duration(milliseconds: 400));
         expect(rotPaused.turns.value, 0.0);
 
-        // Transition to playing -> vinyl smoothly slides out and rotates continuously
-        await tester.pumpWidget(buildSubject(true));
+        // Transition to playing -> vinyl smoothly slides out (compact 42% reveal),
+        // shows playback progress arc on the disc, and rotates continuously.
+        await tester.pumpWidget(buildSubject(true, progress: 0.45));
         await tester.pump(const Duration(milliseconds: 500));
+
+        expect(
+          find.byKey(const ValueKey<String>('audio-vinyl-progress')),
+          findsOneWidget,
+        );
 
         final Rect playingSleeve = tester.getRect(sleeveFinder);
         final Rect playingDisc = tester.getRect(discFinder);
         final double playingPeekFraction =
             (playingDisc.right - playingSleeve.right) / playingDisc.width;
-        expect(playingPeekFraction, greaterThan(0.50));
+        expect(
+          playingPeekFraction,
+          closeTo(CommunityVinylAlbumArt.openPeekFraction, 0.03),
+        );
+        expect(playingPeekFraction, greaterThan(0.35));
+        expect(playingPeekFraction, lessThan(0.48));
 
         final double angle1 = tester
             .widget<RotationTransition>(rotFinder)
@@ -1488,11 +1501,15 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final frameFinder = find.byType(CommunityScrollFramedContainer);
-        final frameWidget = tester.widget<CommunityScrollFramedContainer>(
-          frameFinder,
-        );
-        expect(frameWidget.bottomInsetWhenClosed, greaterThanOrEqualTo(42.0));
+        // On mobile viewports, CommunityFeedList renders a non-sticky full-scroll
+        // ListView edge-to-edge without a framed container outline while still
+        // reserving safe-area bottom clearance.
+        expect(find.byType(CommunityScrollFramedContainer), findsNothing);
+        final scrollFinder = find.byType(CustomScrollView).first;
+        final lazyList = tester.widget<UiLazyList>(find.byType(UiLazyList));
+        final EdgeInsets resolvedPadding =
+            lazyList.padding.resolve(TextDirection.ltr);
+        expect(resolvedPadding.bottom, greaterThanOrEqualTo(42.0));
 
         for (int i = 0; i < 6; i++) {
           controller.jumpTo(controller.position.maxScrollExtent);
@@ -1505,17 +1522,9 @@ void main() {
         final double maxExtentAtEnd = controller.position.maxScrollExtent;
         await tester.pumpAndSettle();
 
-        final frameRect = tester.getRect(frameFinder);
-        final bottomClip = tester.widget<ClipRRect>(
-          find
-              .descendant(of: frameFinder, matching: find.byType(ClipRRect))
-              .first,
-        );
-        final RRect bottomRRect = bottomClip.clipper!.getClip(frameRect.size);
-        expect(
-          frameRect.height - bottomRRect.bottom,
-          closeTo(frameWidget.bottomInsetWhenClosed, 0.5),
-        );
+        final listRect = tester.getRect(scrollFinder);
+        expect(listRect.left, closeTo(0.0, 0.5));
+        expect(listRect.width, closeTo(390.0, 0.5));
         expect(
           controller.position.maxScrollExtent,
           closeTo(maxExtentAtEnd, 0.5),

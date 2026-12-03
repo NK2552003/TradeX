@@ -170,13 +170,15 @@ class _GetStartedPageState extends State<GetStartedPage> {
   Future<void> _scrollToKey(GlobalKey key) async {
     final BuildContext? ctx = key.currentContext;
     if (ctx != null) {
+      final bool reduced =
+          MediaQuery.disableAnimationsOf(context) || context.uiRes.isMobile;
       await Scrollable.ensureVisible(
         ctx,
-        duration: const Duration(milliseconds: 650),
+        duration: reduced ? Duration.zero : const Duration(milliseconds: 650),
         curve: Curves.easeInOutCubic,
         alignment: 0.06,
       );
-      if (mounted && ctx.mounted) {
+      if (!reduced && mounted && ctx.mounted) {
         await Scrollable.ensureVisible(
           ctx,
           duration: const Duration(milliseconds: 150),
@@ -225,11 +227,15 @@ class _GetStartedPageState extends State<GetStartedPage> {
         break;
       default:
         _pinActiveSection('home');
-        _scrollController.animateTo(
-          0.0,
-          duration: const Duration(milliseconds: 500),
-          curve: Curves.easeInOutCubic,
-        );
+        if (MediaQuery.disableAnimationsOf(context) || context.uiRes.isMobile) {
+          _scrollController.jumpTo(0.0);
+        } else {
+          _scrollController.animateTo(
+            0.0,
+            duration: const Duration(milliseconds: 500),
+            curve: Curves.easeInOutCubic,
+          );
+        }
     }
   }
 
@@ -242,46 +248,67 @@ class _GetStartedPageState extends State<GetStartedPage> {
         final responsive = themedContext.uiRes;
 
         final bool isWebPlatform = widget.isWeb ?? kIsWeb;
-        if (!isWebPlatform &&
-            (responsive.isMobile ||
-                (responsive.isLandscape && responsive.height < 500))) {
-          return Scaffold(
-            backgroundColor: colors.background,
-            body: AlphaThreadBackdrop(
-              animate: true,
-              phase: 47.229,
-              thickness: 76,
-              mobileHeight: 220,
-              child: SafeArea(
-                child: Stack(
-                  children: <Widget>[
-                    Positioned.fill(
-                      child: _buildMobileView(
-                        themedContext,
-                        theme,
-                        colors,
-                        responsive,
-                      ),
-                    ),
-                    Positioned(
-                      top: 8,
-                      right: 12,
-                      child: RepaintBoundary(
-                        child: _HeaderThemeToggleButton(
-                          isDark: theme.brightness == Brightness.dark,
-                          frostedPill: true,
-                          onTap: () => _toggleTheme(themedContext),
+        final bool disableMobileMotion =
+            responsive.isMobile ||
+            (responsive.isLandscape && responsive.height < 500);
+
+        Widget buildContent(BuildContext innerContext) {
+          if (!isWebPlatform && disableMobileMotion) {
+            return Scaffold(
+              backgroundColor: colors.background,
+              body: AlphaThreadBackdrop(
+                animate: false,
+                phase: 47.229,
+                thickness: 76,
+                mobileHeight: 220,
+                child: SafeArea(
+                  child: Stack(
+                    children: <Widget>[
+                      Positioned.fill(
+                        child: _buildMobileView(
+                          innerContext,
+                          theme,
+                          colors,
+                          responsive,
                         ),
                       ),
-                    ),
-                  ],
+                      Positioned(
+                        top: 8,
+                        right: 12,
+                        child: RepaintBoundary(
+                          child: _HeaderThemeToggleButton(
+                            isDark: theme.brightness == Brightness.dark,
+                            frostedPill: true,
+                            onTap: () => _toggleTheme(innerContext),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
+            );
+          }
+
+          return _buildDesktopScaffold(
+            innerContext,
+            theme,
+            colors,
+            responsive,
           );
         }
 
-        return _buildDesktopScaffold(themedContext, theme, colors, responsive);
+        // Disable all landing page scroll/hero/ambient animations on mobile
+        // viewports so scrolling and first paint stay crisp and distraction-free.
+        if (disableMobileMotion) {
+          final MediaQueryData mq = MediaQuery.of(themedContext);
+          return MediaQuery(
+            data: mq.copyWith(disableAnimations: true),
+            child: Builder(builder: buildContent),
+          );
+        }
+
+        return buildContent(themedContext);
       },
     );
 
@@ -605,8 +632,13 @@ class _GetStartedPageState extends State<GetStartedPage> {
                                 theme.brightness == Brightness.dark;
                             final BorderRadius pillRadius =
                                 BorderRadius.circular(999);
+                            final bool noAnim = MediaQuery.disableAnimationsOf(
+                              context,
+                            );
                             return AnimatedContainer(
-                              duration: const Duration(milliseconds: 220),
+                              duration: noAnim
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 220),
                               curve: Curves.easeOutCubic,
                               decoration: BoxDecoration(
                                 borderRadius: pillRadius,
@@ -638,7 +670,9 @@ class _GetStartedPageState extends State<GetStartedPage> {
                                     sigmaY: 12,
                                   ),
                                   child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 220),
+                                    duration: noAnim
+                                        ? Duration.zero
+                                        : const Duration(milliseconds: 220),
                                     curve: Curves.easeOutCubic,
                                     decoration: BoxDecoration(
                                       color: colors.surface.withValues(
@@ -880,7 +914,9 @@ class _GetStartedPageState extends State<GetStartedPage> {
         );
 
         return AnimatedPadding(
-          duration: const Duration(milliseconds: 300),
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 300),
           curve: Curves.easeOutCubic,
           padding: EdgeInsets.fromLTRB(
             isCompactNav ? 12 : 16,
@@ -1107,7 +1143,9 @@ class _GetStartedPageState extends State<GetStartedPage> {
                             'Your',
                             style: context.uiText.display.copyWith(
                               fontSize: heroFontSize,
-                              fontWeight: FontWeight.w300,
+                              fontWeight: theme.brightness == Brightness.light
+                                  ? FontWeight.w500
+                                  : FontWeight.w400,
                               letterSpacing: -1.8,
                               height: 1.08,
                               color: colors.foreground,
@@ -1139,7 +1177,9 @@ class _GetStartedPageState extends State<GetStartedPage> {
                         textAlign: TextAlign.center,
                         style: context.uiText.display.copyWith(
                           fontSize: heroFontSize,
-                          fontWeight: FontWeight.w300,
+                          fontWeight: theme.brightness == Brightness.light
+                              ? FontWeight.w500
+                              : FontWeight.w400,
                           letterSpacing: -1.8,
                           height: 1.1,
                           color: colors.foreground,

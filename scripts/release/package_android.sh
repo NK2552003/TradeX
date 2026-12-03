@@ -20,6 +20,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ "${CI:-}" == "true" && "$OBFUSCATE" -ne 1 ]]; then
+  echo "ERROR: --no-obfuscate is forbidden in CI release builds." >&2
+  exit 1
+fi
+
 VERSION="$(python3 scripts/release/version_manager.py show --format semver)"
 BUILD_NUMBER="$(python3 -c 'import json, subprocess; print(json.loads(subprocess.check_output(["python3", "scripts/release/version_manager.py", "show"]))["build_number"])')"
 
@@ -37,6 +42,7 @@ flutter pub get
 
 COMMON_FLAGS=(
   "--release"
+  "--tree-shake-icons"
   "--build-name=${VERSION}"
   "--build-number=${BUILD_NUMBER}"
   "--dart-define=APP_SEMVER_VERSION=${VERSION}"
@@ -79,10 +85,22 @@ flutter build appbundle "${AAB_FLAGS[@]}"
 cp "$ROOT_DIR/build/app/outputs/bundle/release/app-release.aab" \
    "$DIST_DIR/AlphaJournal-${VERSION}-android.aab"
 
+# Preserve R8/ProGuard de-obfuscation mapping strictly in private symbols archive
+R8_MAPPING="$ROOT_DIR/build/app/outputs/mapping/release/mapping.txt"
+if [[ -f "$R8_MAPPING" ]]; then
+  cp "$R8_MAPPING" "$SYMBOLS_WORK/mapping.txt"
+fi
+
 # Archive split debug symbols separately from public dist/
 if [[ -d "$SYMBOLS_WORK" ]]; then
   tar -czf "$SYMBOLS_OUT_DIR/AlphaJournal-${VERSION}-android-symbols.tar.gz" -C "$SYMBOLS_WORK" .
 fi
+
+HYGIENE_ARGS=("$DIST_DIR")
+if [[ "${ENVIRONMENT:-}" == "production" || "${CI:-}" == "true" ]]; then
+  HYGIENE_ARGS=(--require-production "${HYGIENE_ARGS[@]}")
+fi
+python3 scripts/release/verify_release_hygiene.py "${HYGIENE_ARGS[@]}"
 
 ls -lh "$DIST_DIR"/AlphaJournal-"${VERSION}"-android*
 echo "==> Android packaging complete."

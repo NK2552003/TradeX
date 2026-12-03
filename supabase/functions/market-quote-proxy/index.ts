@@ -40,6 +40,91 @@ export const MAX_BODY_BYTES = 32_000;
 export const MAX_SYMBOLS = 30;
 export const SYMBOL_REGEX = /^[A-Za-z0-9^.=\-_]{1,20}$/;
 
+// Limited Community sidebar preview tickers permitted for Free-tier accounts.
+const FREE_PREVIEW_SYMBOLS = new Set([
+  '^NSEI',
+  '^BSESN',
+  '^GSPC',
+  '^IXIC',
+  '^DJI',
+  'GC=F',
+  'CL=F',
+  'BTC-USD',
+  'ETH-USD',
+  'INR=X',
+  'USDINR=X',
+]);
+
+// Per-user sliding-window rate limiter (60 requests / 60s).
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQUESTS = 60;
+const rateLimitBuckets = new Map<string, { count: number; resetAt: number }>();
+
+function checkRateLimit(userId: string): boolean {
+  const now = Date.now();
+  if (rateLimitBuckets.size > 4000) {
+    for (const [key, bucket] of rateLimitBuckets.entries()) {
+      if (now >= bucket.resetAt) rateLimitBuckets.delete(key);
+    }
+  }
+  const existing = rateLimitBuckets.get(userId);
+  if (!existing || now >= existing.resetAt) {
+    rateLimitBuckets.set(userId, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    return true;
+  }
+  if (existing.count >= RATE_LIMIT_MAX_REQUESTS) {
+    return false;
+  }
+  existing.count += 1;
+  return true;
+}
+
+type MarketAuthResult =
+  | { ok: true; userId: string; hasPaidMarketAccess: boolean }
+  | { ok: false; status: number; error: string };
+
+async function authenticateMarketCaller(request: Request): Promise<MarketAuthResult> {
+  const authorization = request.headers.get('authorization')?.trim() ?? '';
+  if (!authorization.toLowerCase().startsWith('bearer ')) {
+    return { ok: false, status: 401, error: 'Authentication required.' };
+  }
+  const token = authorization.slice(7).trim();
+  if (!token) {
+    return { ok: false, status: 401, error: 'Authentication required.' };
+  }
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
+  if (!supabaseUrl || !anonKey) {
+    return { ok: false, status: 503, error: 'Market service authentication is not configured.' };
+  }
+  const account = createClient(supabaseUrl, anonKey, {
+    global: { headers: { Authorization: `Bearer ${token}` } },
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+  const { data: userData, error: userError } = await account.auth.getUser(token);
+  if (userError || !userData.user?.id) {
+    return { ok: false, status: 401, error: 'Valid signed-in session required.' };
+  }
+  const { data: access, error: accessError } = await account.rpc('get_my_admin_access');
+  if (accessError || !access || access.status !== 'active') {
+    return { ok: false, status: 403, error: 'Active account required for market data.' };
+  }
+  const role = String(access.role ?? 'customer').toLowerCase();
+  const tier = String(
+    access.effective_tier ?? access.subscription_tier ?? access.tier ?? 'free',
+  ).toLowerCase();
+  const hasPaidMarketAccess =
+    role === 'user_admin' ||
+    role === 'affiliate' ||
+    tier === 'premium' ||
+    tier === 'basic' ||
+    tier === 'pro' ||
+    tier === 'enterprise' ||
+    access.has_paid_tier === true ||
+    access.features?.market_intelligence === true;
+  return { ok: true, userId: userData.user.id, hasPaidMarketAccess };
+}
+
 export class PayloadTooLargeError extends Error {
   constructor(message = 'Request payload exceeds limit.') {
     super(message);
@@ -258,6 +343,20 @@ async function executeMarketQuoteRequest(
     });
   }
 
+  const auth = await authenticateMarketCaller(request);
+  if (!auth.ok) {
+    return new Response(JSON.stringify({ error: auth.error }), {
+      status: auth.status,
+      headers,
+    });
+  }
+  if (!checkRateLimit(auth.userId)) {
+    return new Response(JSON.stringify({ error: 'Rate limit exceeded. Try again shortly.' }), {
+      status: 429,
+      headers,
+    });
+  }
+
   let bodyText: string;
   try {
     bodyText = await readBodyWithLimit(request, MAX_BODY_BYTES);
@@ -325,6 +424,15 @@ async function executeMarketQuoteRequest(
           { status: 400, headers }
         );
       }
+      if (!auth.hasPaidMarketAccess && !FREE_PREVIEW_SYMBOLS.has(trimmed.toUpperCase())) {
+        return new Response(
+          JSON.stringify({
+            error: 'Full Market Intelligence requires an AlphaJournal Basic or Pro plan.',
+            error_code: 'plan_upgrade_required',
+          }),
+          { status: 403, headers },
+        );
+      }
       sanitizedSymbols.push(trimmed);
     }
 
@@ -350,12 +458,21 @@ async function executeMarketQuoteRequest(
         freshness: missing.length === 0 ? 'live' : 'partial',
         deliveredAt: new Date().toISOString(),
       }),
-      { status: 200, headers: buildCorsHeaders(request, 'public, max-age=30') }
+      { status: 200, headers: buildCorsHeaders(request, 'private, max-age=30') }
     );
   }
 
-  // 2. Sectors Action
+  // 2. Sectors Action (Basic / Pro entitlement required)
   if (action === 'sectors') {
+    if (!auth.hasPaidMarketAccess) {
+      return new Response(
+        JSON.stringify({
+          error: 'Sector intelligence requires an AlphaJournal Basic or Pro plan.',
+          error_code: 'plan_upgrade_required',
+        }),
+        { status: 403, headers },
+      );
+    }
     const cacheKey = 'sectors:all';
     const cached = getCached<unknown>(cacheKey);
     if (cached) {
@@ -365,7 +482,7 @@ async function executeMarketQuoteRequest(
           freshness: 'cached',
           deliveredAt: new Date().toISOString(),
         }),
-        { status: 200, headers: buildCorsHeaders(request, 'public, max-age=60') }
+        { status: 200, headers: buildCorsHeaders(request, 'private, max-age=60') }
       );
     }
 
@@ -394,12 +511,21 @@ async function executeMarketQuoteRequest(
         freshness: 'live',
         deliveredAt: new Date().toISOString(),
       }),
-      { status: 200, headers: buildCorsHeaders(request, 'public, max-age=60') }
+      { status: 200, headers: buildCorsHeaders(request, 'private, max-age=60') }
     );
   }
 
-  // 3. News Action
+  // 3. News Action (Basic / Pro entitlement required for arbitrary queries)
   if (action === 'news') {
+    if (!auth.hasPaidMarketAccess) {
+      return new Response(
+        JSON.stringify({
+          error: 'Full Market News search requires an AlphaJournal Basic or Pro plan.',
+          error_code: 'plan_upgrade_required',
+        }),
+        { status: 403, headers },
+      );
+    }
     const rawQuery = typeof body.query === 'string' ? body.query.trim().slice(0, 50) : 'stock';
     const rawCount = typeof body.count === 'number' && Number.isInteger(body.count) ? Math.min(Math.max(body.count, 1), 30) : 20;
 
@@ -412,7 +538,7 @@ async function executeMarketQuoteRequest(
           freshness: 'cached',
           deliveredAt: new Date().toISOString(),
         }),
-        { status: 200, headers: buildCorsHeaders(request, 'public, max-age=60') }
+        { status: 200, headers: buildCorsHeaders(request, 'private, max-age=60') }
       );
     }
 
@@ -475,7 +601,7 @@ async function executeMarketQuoteRequest(
             freshness: 'live',
             deliveredAt: new Date().toISOString(),
           }),
-          { status: 200, headers: buildCorsHeaders(request, 'public, max-age=60') }
+          { status: 200, headers: buildCorsHeaders(request, 'private, max-age=60') }
         );
       }
     } catch (_e) {

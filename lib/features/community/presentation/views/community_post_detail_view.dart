@@ -619,34 +619,48 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
-                            CommunityPostCard(
-                              inlineComments: false,
-                              key: ValueKey<String>(
-                                'detail_${_currentPost.id}',
+                            Container(
+                              decoration: BoxDecoration(
+                                color: theme.colors.surface,
+                                borderRadius: BorderRadius.circular(
+                                  context.sz(20),
+                                ),
+                                border: Border.all(
+                                  color: theme.colors.border,
+                                  width: theme.borders.hairline,
+                                ),
                               ),
-                              post: _currentPost,
-                              variant: CommunityPostCardVariant.boxed,
-                              showTradeSetup: false,
-                              repository: widget.repository,
-                              currentUser: widget.currentUser,
-                              onLike: _handleLike,
-                              onRepost: () => widget.repository.toggleRepost(
-                                widget.post.id,
-                              ),
-                              onQuote: _quotePost,
-                              onBookmark: _handleBookmark,
-                              onShare: _handleShare,
-                              onCopySetup: _currentPost.tradeSetup == null
-                                  ? null
-                                  : () => _copySetupToJournal(
-                                      _currentPost.tradeSetup!,
-                                    ),
-                              onAuthorTap: widget.onAuthorTap,
-                              onOpenRef: widget.onOpenRef,
-                              onTagTap: widget.onTagTap,
-                              onVotePoll: (idx) => widget.repository.votePoll(
-                                widget.post.id,
-                                idx,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(
+                                  context.sz(20),
+                                ),
+                                child: CommunityPostCard(
+                                  inlineComments: false,
+                                  key: ValueKey<String>(
+                                    'detail_${_currentPost.id}',
+                                  ),
+                                  post: _currentPost,
+                                  variant: CommunityPostCardVariant.feed,
+                                  showTradeSetup: false,
+                                  repository: widget.repository,
+                                  currentUser: widget.currentUser,
+                                  onLike: _handleLike,
+                                  onRepost: () => widget.repository
+                                      .toggleRepost(widget.post.id),
+                                  onQuote: _quotePost,
+                                  onBookmark: _handleBookmark,
+                                  onShare: _handleShare,
+                                  onCopySetup: _currentPost.tradeSetup == null
+                                      ? null
+                                      : () => _copySetupToJournal(
+                                          _currentPost.tradeSetup!,
+                                        ),
+                                  onAuthorTap: widget.onAuthorTap,
+                                  onOpenRef: widget.onOpenRef,
+                                  onTagTap: widget.onTagTap,
+                                  onVotePoll: (idx) => widget.repository
+                                      .votePoll(widget.post.id, idx),
+                                ),
                               ),
                             ),
                             SizedBox(height: context.sp(theme.spacing.lg)),
@@ -831,33 +845,69 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  CommunityPostCard(
-                    inlineComments: false,
-                    key: ValueKey<String>('detail_${_currentPost.id}'),
-                    post: _currentPost,
-                    variant: CommunityPostCardVariant.boxed,
-                    repository: widget.repository,
-                    currentUser: widget.currentUser,
-                    onReply: () {
-                      if (isMobile) {
-                        _mobileReplyFocusNode.requestFocus();
-                      }
-                    },
-                    onLike: _handleLike,
-                    onRepost: () =>
-                        widget.repository.toggleRepost(widget.post.id),
-                    onQuote: _quotePost,
-                    onBookmark: _handleBookmark,
-                    onShare: _handleShare,
-                    onCopySetup: _currentPost.tradeSetup == null
-                        ? null
-                        : () => _copySetupToJournal(_currentPost.tradeSetup!),
-                    onAuthorTap: widget.onAuthorTap,
-                    onOpenRef: widget.onOpenRef,
-                    onTagTap: widget.onTagTap,
-                    onVotePoll: (idx) =>
-                        widget.repository.votePoll(widget.post.id, idx),
-                  ),
+                  if (isMobile) ...<Widget>[
+                    CommunityPostCard(
+                      inlineComments: false,
+                      key: ValueKey<String>('detail_${_currentPost.id}'),
+                      post: _currentPost,
+                      variant: CommunityPostCardVariant.feed,
+                      repository: widget.repository,
+                      currentUser: widget.currentUser,
+                      onReply: () => _mobileReplyFocusNode.requestFocus(),
+                      onLike: _handleLike,
+                      onRepost: () =>
+                          widget.repository.toggleRepost(widget.post.id),
+                      onQuote: _quotePost,
+                      onBookmark: _handleBookmark,
+                      onShare: _handleShare,
+                      onCopySetup: _currentPost.tradeSetup == null
+                          ? null
+                          : () => _copySetupToJournal(_currentPost.tradeSetup!),
+                      onAuthorTap: widget.onAuthorTap,
+                      onOpenRef: widget.onOpenRef,
+                      onTagTap: widget.onTagTap,
+                      onVotePoll: (idx) =>
+                          widget.repository.votePoll(widget.post.id, idx),
+                    ),
+                    const UiDivider(spacing: 0),
+                  ] else
+                    Container(
+                      decoration: BoxDecoration(
+                        color: theme.colors.surface,
+                        borderRadius: BorderRadius.circular(context.sz(20)),
+                        border: Border.all(
+                          color: theme.colors.border,
+                          width: theme.borders.hairline,
+                        ),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(context.sz(20)),
+                        child: CommunityPostCard(
+                          inlineComments: false,
+                          key: ValueKey<String>('detail_${_currentPost.id}'),
+                          post: _currentPost,
+                          variant: CommunityPostCardVariant.feed,
+                          repository: widget.repository,
+                          currentUser: widget.currentUser,
+                          onLike: _handleLike,
+                          onRepost: () =>
+                              widget.repository.toggleRepost(widget.post.id),
+                          onQuote: _quotePost,
+                          onBookmark: _handleBookmark,
+                          onShare: _handleShare,
+                          onCopySetup: _currentPost.tradeSetup == null
+                              ? null
+                              : () => _copySetupToJournal(
+                                  _currentPost.tradeSetup!,
+                                ),
+                          onAuthorTap: widget.onAuthorTap,
+                          onOpenRef: widget.onOpenRef,
+                          onTagTap: widget.onTagTap,
+                          onVotePoll: (idx) =>
+                              widget.repository.votePoll(widget.post.id, idx),
+                        ),
+                      ),
+                    ),
                   if (!_isAuthor) ...[
                     SizedBox(height: context.sp(theme.spacing.md)),
                     _buildAuthorProfileCard(theme, author),

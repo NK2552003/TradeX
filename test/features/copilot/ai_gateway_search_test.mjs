@@ -7,6 +7,7 @@ import {
 } from '../../../supabase/functions/ai-gateway/attachments.ts';
 import { freshnessInstructions, needsFreshResearch } from '../../../supabase/functions/ai-gateway/research-policy.ts';
 import { generateResponses } from '../../../supabase/functions/ai-gateway/responses.ts';
+import { cleanEnvSecret, resolveOpenAiKeys } from '../../../supabase/functions/_shared/openai_keys.ts';
 
 const messages = [{ role: 'user', content: 'Find current market news.' }];
 const answer = { output: [{ content: [{ type: 'output_text', text: 'Market news.' }] }], model: 'gpt-4o' };
@@ -164,10 +165,11 @@ test('latest requests cannot override disabled search', async () => {
   }, false);
 });
 
-test('validAttachment accepts data images (png/jpeg/webp/gif), https image URLs, PDFs, and bounded text', () => {
+test('validAttachment accepts data images (png/jpeg/webp/gif), allowlisted https image URLs, PDFs, and bounded text while rejecting SSRF URLs', () => {
   assert.equal(validAttachment({ type: 'input_image', image_url: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=' }), true);
   assert.equal(validAttachment({ type: 'input_image', image_url: 'data:image/webp;base64,AAAA' }), true);
-  assert.equal(validAttachment({ type: 'input_image', image_url: 'https://charts.example.com/nvda.png' }), true);
+  assert.equal(validAttachment({ type: 'input_image', image_url: 'https://cdn.alphajournal.in/charts/nvda.png' }), true);
+  assert.equal(validAttachment({ type: 'input_image', image_url: 'https://charts.example.com/nvda.png' }), false);
   assert.equal(validAttachment({ type: 'input_image', image_url: 'http://insecure.example.com/a.png' }), false);
   assert.equal(
     validAttachment({ type: 'input_file', filename: '10k.pdf', file_data: 'data:application/pdf;base64,JVBERi0x' }),
@@ -175,6 +177,24 @@ test('validAttachment accepts data images (png/jpeg/webp/gif), https image URLs,
   );
   assert.equal(validAttachment({ type: 'input_text', text: 'AAPL,185.2' }), true);
   assert.deepEqual(parseDataUrl('data:image/png;base64,QUJD'), { mimeType: 'image/png', data: 'QUJD' });
+});
+
+test('resolveOpenAiKeys prioritizes OPEN_AI_KEY, strips whitespace/quotes, skips blanks, and retains OPENAI_API_KEY as fallback', () => {
+  assert.equal(cleanEnvSecret('  "sk-quoted-live"  '), 'sk-quoted-live');
+  assert.equal(cleanEnvSecret("  'sk-single' \n"), 'sk-single');
+  assert.equal(cleanEnvSecret('   '), undefined);
+
+  const keys = resolveOpenAiKeys((name) => ({
+    OPEN_AI_KEY: ' "sk-primary-live" ',
+    OPENAI_API_KEY: 'sk-secondary-alias',
+  }[name]));
+  assert.deepEqual(keys, ['sk-primary-live', 'sk-secondary-alias']);
+
+  const blankAlias = resolveOpenAiKeys((name) => ({
+    OPENAI_API_KEY: '   ',
+    OPEN_AI_KEY: 'sk-open-ai-key',
+  }[name]));
+  assert.deepEqual(blankAlias, ['sk-open-ai-key']);
 });
 
 test('buildProviderMessages formats multimodal attachments for Gemini, Anthropic, and OpenAI/OpenRouter', () => {

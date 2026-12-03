@@ -2,12 +2,17 @@ import { sendFcm } from './fcm.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.49.8';
 import webpush from 'npm:web-push@3.6.7';
 import { createEdgeRequestLogger, describeError } from '../_shared/logger.ts';
+import { timingSafeEqualString } from '../_shared/security.ts';
 import { allowedEndpoint, shouldSend } from './policy.ts';
 
 Deno.serve(async (request) => {
   const logger = createEdgeRequestLogger('push-dispatch', request);
   const secret = Deno.env.get('PUSH_DISPATCH_SECRET');
-  if (request.method !== 'POST' || !secret || request.headers.get('x-push-secret') !== secret) {
+  if (
+    request.method !== 'POST' ||
+    !secret ||
+    !(await timingSafeEqualString(request.headers.get('x-push-secret'), secret))
+  ) {
     return logger.finish(new Response('Unauthorized', {status: 401}));
   }
   const publicKey = Deno.env.get('WEB_PUSH_PUBLIC_KEY');

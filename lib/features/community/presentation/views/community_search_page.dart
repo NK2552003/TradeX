@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/app-ui/app_ui.dart' hide CommunityPostCard;
 // Both unified libraries are required by the project UI contract.
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
@@ -8,6 +8,7 @@ import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/presentation/views/community_post_detail_view.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_feed_list.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_design.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_post_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_trader_card.dart';
 
 /// Full-page search experience for posts, traders, and cashtags.
@@ -246,11 +247,14 @@ class _CommunitySearchPageState extends State<CommunitySearchPage> {
     if (_selectedCategory == 1) {
       return CommunityFeedList(
         posts: posts,
+        framed: true,
+        showAdvertisements: false,
         onPostTap: _openPost,
         repository: widget.repository,
         currentUser: widget.currentUser ?? widget.repository.currentAuthor,
         onAuthorTap: widget.onAuthorTap,
         onOpenRef: widget.onOpenRef,
+        onTagTap: widget.onHashtagTap,
       );
     }
 
@@ -328,66 +332,76 @@ class _CommunitySearchPageState extends State<CommunitySearchPage> {
               ),
             ),
           ),
-          ...posts.map(
-            (post) => InkWell(
-              onTap: () => _openPost(post),
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: context.sp(16),
-                  vertical: context.sp(8),
+          if (context.uiRes.isMobile)
+            for (final post in posts) ...<Widget>[
+              const UiDivider(spacing: 0),
+              CommunityPostCard(
+                key: ValueKey<String>('search-post-${post.id}'),
+                post: post,
+                variant: CommunityPostCardVariant.feed,
+                repository: widget.repository,
+                currentUser:
+                    widget.currentUser ?? widget.repository.currentAuthor,
+                onTap: () => _openPost(post),
+                onLike: () => widget.repository.toggleLike(post.id),
+                onRepost: () => widget.repository.toggleRepost(post.id),
+                onBookmark: () => widget.repository.toggleBookmark(post.id),
+                onAuthorTap: widget.onAuthorTap,
+                onOpenRef: widget.onOpenRef,
+                onTagTap: widget.onHashtagTap,
+              ),
+            ]
+          else
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                context.sp(16),
+                0,
+                context.sp(16),
+                context.sp(20),
+              ),
+              child: Container(
+                key: const ValueKey<String>('search-posts-feed-frame'),
+                decoration: BoxDecoration(
+                  color: colors.surface,
+                  borderRadius: BorderRadius.circular(context.sz(20)),
+                  border: Border.all(
+                    color: colors.border,
+                    width: context.ui.borders.hairline,
+                  ),
                 ),
-                child: UiCard(
-                  child: Padding(
-                    padding: EdgeInsets.all(context.sp(12)),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            UiAvatar(
-                              name: post.author.displayName,
-                              size: UiSize.xs,
-                            ),
-                            SizedBox(width: context.sp(8)),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    post.author.displayName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: context.uiText.label,
-                                  ),
-                                  Text(
-                                    post.author.displayHandle,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: context.uiText.caption.copyWith(
-                                      color: colors.foregroundMuted,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        SizedBox(height: context.sp(6)),
-                        Text(
-                          post.body,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: context.uiText.body.copyWith(
-                            color: colors.foreground,
-                          ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(context.sz(20)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      for (int i = 0; i < posts.length; i++) ...<Widget>[
+                        if (i > 0) const UiDivider(spacing: 0),
+                        CommunityPostCard(
+                          key: ValueKey<String>('search-post-${posts[i].id}'),
+                          post: posts[i],
+                          variant: CommunityPostCardVariant.feed,
+                          repository: widget.repository,
+                          currentUser:
+                              widget.currentUser ??
+                              widget.repository.currentAuthor,
+                          onTap: () => _openPost(posts[i]),
+                          onLike: () =>
+                              widget.repository.toggleLike(posts[i].id),
+                          onRepost: () =>
+                              widget.repository.toggleRepost(posts[i].id),
+                          onBookmark: () =>
+                              widget.repository.toggleBookmark(posts[i].id),
+                          onAuthorTap: widget.onAuthorTap,
+                          onOpenRef: widget.onOpenRef,
+                          onTagTap: widget.onHashtagTap,
                         ),
                       ],
-                    ),
+                    ],
                   ),
                 ),
               ),
             ),
-          ),
         ],
       ],
     );

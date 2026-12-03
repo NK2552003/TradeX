@@ -464,9 +464,7 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
     }
 
     final colors = theme.colors;
-    final double hPad = context.sp(
-      isMobile ? theme.spacing.xs : theme.spacing.md,
-    );
+    final double hPad = isMobile ? 0.0 : context.sp(theme.spacing.md);
     final EdgeInsets mediaPad = MediaQuery.paddingOf(context);
     final double bottomInset =
         mediaPad.bottom +

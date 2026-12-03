@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/config/customer_data_policy.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 
 /// Multi-role profile bundle owned by the signed-in user.
@@ -99,7 +100,11 @@ class AppSession {
   static const AppTier seedTier = AppTier.premium;
 
   /// Current plan. Listen to it to rebuild a gate the moment billing changes.
-  final ValueNotifier<AppTier> tier = ValueNotifier<AppTier>(seedTier);
+  /// Fails closed to [AppTier.free] in production builds until server authority
+  /// resolves the live subscription tier.
+  final ValueNotifier<AppTier> tier = ValueNotifier<AppTier>(
+    CustomerDataPolicy.allowDemo ? seedTier : AppTier.free,
+  );
 
   /// `true` once a live server authority (`AccountAccessGate` /
   /// `CustomerQuotaUsage` / verified checkout) has established [tier].
@@ -108,8 +113,13 @@ class AppSession {
 
   /// Multi-role profile bundle owned by the user (`Trader Only`,
   /// `Trader + Affiliate`, `Trader + Admin`, or `Trader + Affiliate + Admin`).
+  /// Fails closed to [UserProfileMode.traderOnly] in production builds.
   final ValueNotifier<UserProfileMode> profileMode =
-      ValueNotifier<UserProfileMode>(UserProfileMode.traderAffiliateAdmin);
+      ValueNotifier<UserProfileMode>(
+        CustomerDataPolicy.allowDemo
+            ? UserProfileMode.traderAffiliateAdmin
+            : UserProfileMode.traderOnly,
+      );
 
   /// Whether [setProfileMode] was explicitly invoked by a test or dev preview.
   bool hasCustomProfileModeOverride = false;

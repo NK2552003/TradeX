@@ -589,13 +589,15 @@ class CommunityRepository extends ChangeNotifier {
       if (hydrated && _forYouPosts.isNotEmpty) {
         // Stale-while-revalidate: keep showing the cached feed immediately,
         // surface any newly published posts via the "X new posts" pill instead
-        // of re-downloading the entire feed, and only refresh live counters +
-        // delta notifications when the cache age exceeds the freshness window.
+        // of re-downloading the entire feed, refresh visible author avatars /
+        // profiles when stale or missing, and refresh live counters + delta
+        // notifications when the cache age exceeds the freshness window.
         unawaited(checkForNewPostsNow());
         final bool isFresh =
             _lastFeedSyncedAt != null &&
             DateTime.now().toUtc().difference(_lastFeedSyncedAt!) <=
                 _feedFreshTtl;
+        unawaited(syncVisibleAuthorProfiles(force: !isFresh));
         if (!isFresh) {
           unawaited(syncVisiblePostCounters());
           unawaited(fetchNewNotificationsFromSupabase());
@@ -1103,6 +1105,7 @@ class CommunityRepository extends ChangeNotifier {
         loaded = await loadPendingNewPosts();
       }
       final bool countersUpdated = await syncVisiblePostCounters();
+      unawaited(syncVisibleAuthorProfiles(force: true));
       unawaited(fetchNewNotificationsFromSupabase());
       _lastFeedSyncedAt = DateTime.now().toUtc();
       _schedulePersistCache();
@@ -2819,6 +2822,11 @@ class CommunityRepository extends ChangeNotifier {
     }
   }
 
+  final Map<String, String?> _authorAvatarOverrides = <String, String?>{};
+  DateTime? _lastAuthorProfilesSyncedAt;
+  bool _isSyncingAuthorProfiles = false;
+  static const Duration _authorProfileSyncTtl = Duration(minutes: 2);
+
   CommunityAuthor _transformAuthor(
     CommunityAuthor author, {
     String? targetAuthorId,
@@ -2826,6 +2834,14 @@ class CommunityRepository extends ChangeNotifier {
     int? followersOverride,
     int? followingOverride,
     int? postsCountOverride,
+    String? avatarUrlOverride,
+    bool clearAvatarUrl = false,
+    String? displayNameOverride,
+    String? handleOverride,
+    String? bioOverride,
+    bool? verifiedOverride,
+    String? subscriptionTierOverride,
+    AppTier? tierOverride,
   }) {
     final id = author.id;
     if (targetAuthorId != null && id != targetAuthorId) return author;
@@ -2841,20 +2857,64 @@ class CommunityRepository extends ChangeNotifier {
         currentOverride != null &&
         currentOverride.id.isNotEmpty &&
         id == currentOverride.id;
-    final AppTier? nextTier = isCurrentOwner ? currentOverride.tier : null;
-    final String? nextSubTier = isCurrentOwner
-        ? currentOverride.subscriptionTier
+    final AppTier? nextTier =
+        tierOverride ?? (isCurrentOwner ? currentOverride.tier : null);
+    final String? nextSubTier =
+        subscriptionTierOverride ??
+        (isCurrentOwner ? currentOverride.subscriptionTier : null);
+
+    final bool hasStoredAvatarOverride = _authorAvatarOverrides.containsKey(id);
+    final String? resolvedOwnerAvatar = isCurrentOwner
+        ? currentOverride.avatarUrl
         : null;
+    final bool shouldClearAvatar =
+        clearAvatarUrl ||
+        (avatarUrlOverride == null &&
+            hasStoredAvatarOverride &&
+            _authorAvatarOverrides[id] == null);
+    final String? nextAvatar = shouldClearAvatar
+        ? null
+        : (avatarUrlOverride ??
+              (hasStoredAvatarOverride ? _authorAvatarOverrides[id] : null) ??
+              (resolvedOwnerAvatar != null && resolvedOwnerAvatar.isNotEmpty
+                  ? resolvedOwnerAvatar
+                  : null));
+    final bool avatarChanged = shouldClearAvatar
+        ? author.avatarUrl != null
+        : (nextAvatar != null && nextAvatar != author.avatarUrl);
+
+    final String? nextDisplayName =
+        displayNameOverride ??
+        (isCurrentOwner && currentOverride.displayName.isNotEmpty
+            ? currentOverride.displayName
+            : null);
+    final String? nextHandle =
+        handleOverride ??
+        (isCurrentOwner && currentOverride.handle.isNotEmpty
+            ? currentOverride.handle
+            : null);
+
     if ((nextFollowers == null || nextFollowers == author.followers) &&
         (nextFollowing == null || nextFollowing == author.following) &&
         (postsCountOverride == null ||
             postsCountOverride == author.postsCount) &&
         nextFollowState == author.isFollowing &&
         (nextTier == null || nextTier == author.tier) &&
-        (nextSubTier == null || nextSubTier == author.subscriptionTier)) {
+        (nextSubTier == null || nextSubTier == author.subscriptionTier) &&
+        !avatarChanged &&
+        (nextDisplayName == null || nextDisplayName == author.displayName) &&
+        (nextHandle == null || nextHandle == author.handle) &&
+        (bioOverride == null || bioOverride == author.bio) &&
+        (verifiedOverride == null || verifiedOverride == author.rawVerified)) {
       return author;
     }
     return author.copyWith(
+      displayName: nextDisplayName,
+      handle: nextHandle,
+      avatarUrl: shouldClearAvatar ? null : nextAvatar,
+      clearAvatarUrl: shouldClearAvatar,
+      bio: bioOverride,
+      verified: verifiedOverride,
       followers: nextFollowers,
       following: nextFollowing,
       postsCount: postsCountOverride,
@@ -2864,12 +2924,57 @@ class CommunityRepository extends ChangeNotifier {
     );
   }
 
+  CommunityPost _applyAuthorUpdateToPost(
+    CommunityPost post,
+    CommunityAuthor Function(CommunityAuthor) updateFn,
+  ) {
+    final CommunityAuthor updatedAuthor = updateFn(post.author);
+    final CommunityPost? updatedQuoted = post.quoted != null
+        ? _applyAuthorUpdateToPost(post.quoted!, updateFn)
+        : null;
+    if (identical(updatedAuthor, post.author) &&
+        identical(updatedQuoted, post.quoted)) {
+      return post;
+    }
+    return post.copyWith(author: updatedAuthor, quoted: updatedQuoted);
+  }
+
+  CommunityComment _applyAuthorUpdateToComment(
+    CommunityComment comment,
+    CommunityAuthor Function(CommunityAuthor) updateFn,
+  ) {
+    final CommunityAuthor updatedAuthor = updateFn(comment.author);
+    bool repliesChanged = false;
+    final List<CommunityComment> updatedReplies = comment.replies.isEmpty
+        ? comment.replies
+        : comment.replies.map((CommunityComment reply) {
+            final CommunityComment next = _applyAuthorUpdateToComment(
+              reply,
+              updateFn,
+            );
+            if (!identical(next, reply)) repliesChanged = true;
+            return next;
+          }).toList();
+    if (identical(updatedAuthor, comment.author) && !repliesChanged) {
+      return comment;
+    }
+    return comment.copyWith(author: updatedAuthor, replies: updatedReplies);
+  }
+
   void _applyAuthorCountsToCollections({
     String? targetAuthorId,
     bool? isFollowingOverride,
     int? followersOverride,
     int? followingOverride,
     int? postsCountOverride,
+    String? avatarUrlOverride,
+    bool clearAvatarUrl = false,
+    String? displayNameOverride,
+    String? handleOverride,
+    String? bioOverride,
+    bool? verifiedOverride,
+    String? subscriptionTierOverride,
+    AppTier? tierOverride,
   }) {
     CommunityAuthor updateFn(CommunityAuthor a) => _transformAuthor(
       a,
@@ -2878,20 +2983,28 @@ class CommunityRepository extends ChangeNotifier {
       followersOverride: followersOverride,
       followingOverride: followingOverride,
       postsCountOverride: postsCountOverride,
+      avatarUrlOverride: avatarUrlOverride,
+      clearAvatarUrl: clearAvatarUrl,
+      displayNameOverride: displayNameOverride,
+      handleOverride: handleOverride,
+      bioOverride: bioOverride,
+      verifiedOverride: verifiedOverride,
+      subscriptionTierOverride: subscriptionTierOverride,
+      tierOverride: tierOverride,
     );
 
     _suggestedTraders = _suggestedTraders.map(updateFn).toList();
     _forYouPosts = _forYouPosts
-        .map((p) => p.copyWith(author: updateFn(p.author)))
+        .map((p) => _applyAuthorUpdateToPost(p, updateFn))
         .toList();
     _followingPosts = _followingPosts
-        .map((p) => p.copyWith(author: updateFn(p.author)))
+        .map((p) => _applyAuthorUpdateToPost(p, updateFn))
         .toList();
     _signalPosts = _signalPosts
-        .map((p) => p.copyWith(author: updateFn(p.author)))
+        .map((p) => _applyAuthorUpdateToPost(p, updateFn))
         .toList();
     _bookmarkedPosts = _bookmarkedPosts
-        .map((p) => p.copyWith(author: updateFn(p.author)))
+        .map((p) => _applyAuthorUpdateToPost(p, updateFn))
         .toList();
     _leaderboard = _leaderboard
         .map((e) => MapEntry(updateFn(e.key), e.value))
@@ -2900,6 +3013,266 @@ class CommunityRepository extends ChangeNotifier {
       _leaderboardByPeriod[key] = _leaderboardByPeriod[key]!
           .map((e) => MapEntry(updateFn(e.key), e.value))
           .toList();
+    }
+    for (final postId in _commentsByPost.keys.toList()) {
+      final List<CommunityComment> comments = _commentsByPost[postId]!;
+      _commentsByPost[postId] = comments
+          .map((c) => _applyAuthorUpdateToComment(c, updateFn))
+          .toList();
+    }
+    if (_notifications.isNotEmpty) {
+      _notifications = _notifications.map((CommunityNotificationItem item) {
+        if (item.actor == null) return item;
+        final CommunityAuthor nextActor = updateFn(item.actor!);
+        return identical(nextActor, item.actor)
+            ? item
+            : item.copyWith(actor: nextActor);
+      }).toList();
+    }
+  }
+
+  /// Syncs authoritative author profile fields (especially [avatarUrl],
+  /// [displayName], [handle], [bio], and tier) across every cached feed list,
+  /// comment tree, suggestion list, leaderboard, and notification entry.
+  void syncAuthorProfile(
+    String authorId, {
+    String? avatarUrl,
+    bool clearAvatarUrl = false,
+    String? displayName,
+    String? handle,
+    String? bio,
+    bool? verified,
+    String? subscriptionTier,
+    AppTier? tier,
+  }) {
+    final String cleanId = authorId.trim();
+    if (cleanId.isEmpty) return;
+
+    final String? normalizedAvatar = clearAvatarUrl
+        ? null
+        : (avatarUrl != null && avatarUrl.trim().isNotEmpty
+              ? _resolveAvatarUrl(avatarUrl.trim())
+              : null);
+    if (clearAvatarUrl) {
+      _authorAvatarOverrides[cleanId] = null;
+    } else if (normalizedAvatar != null) {
+      _authorAvatarOverrides[cleanId] = normalizedAvatar;
+    }
+
+    final String? cleanHandle = handle != null && handle.trim().isNotEmpty
+        ? (handle.trim().startsWith('@')
+              ? handle.trim().substring(1)
+              : handle.trim())
+        : null;
+    final String? cleanName =
+        displayName != null && displayName.trim().isNotEmpty
+        ? displayName.trim()
+        : null;
+    final AppTier? effectiveTier =
+        tier ??
+        (subscriptionTier != null && subscriptionTier.trim().isNotEmpty
+            ? AppTokens.parseTier(subscriptionTier)
+            : null);
+
+    if (_currentAuthorOverride != null &&
+        _currentAuthorOverride!.id == cleanId) {
+      _currentAuthorOverride = _currentAuthorOverride!.copyWith(
+        avatarUrl: clearAvatarUrl ? null : normalizedAvatar,
+        clearAvatarUrl: clearAvatarUrl,
+        displayName: cleanName,
+        handle: cleanHandle,
+        bio: bio,
+        verified: verified,
+        subscriptionTier: subscriptionTier,
+        tier: effectiveTier,
+      );
+    }
+
+    _applyAuthorCountsToCollections(
+      targetAuthorId: cleanId,
+      avatarUrlOverride: normalizedAvatar,
+      clearAvatarUrl: clearAvatarUrl,
+      displayNameOverride: cleanName,
+      handleOverride: cleanHandle,
+      bioOverride: bio,
+      verifiedOverride: verified,
+      subscriptionTierOverride: subscriptionTier,
+      tierOverride: effectiveTier,
+    );
+    _schedulePersistCache();
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Batch-refreshes profile avatars and display metadata for authors visible
+  /// across cached feeds, suggested traders, comments, and notifications so
+  /// avatars appear immediately without requiring the user to open a profile.
+  Future<bool> syncVisibleAuthorProfiles({bool force = false}) async {
+    if (_disposed || !SupabaseConfig.isConfigured || _isSyncingAuthorProfiles) {
+      return false;
+    }
+    final client = SupabaseConfig.client;
+    if (client == null) return false;
+
+    final Set<String> candidateIds = <String>{};
+    bool hasMissingAvatar = false;
+
+    void inspectAuthor(CommunityAuthor a) {
+      if (!_isUuid(a.id)) return;
+      candidateIds.add(a.id);
+      if (a.avatarUrl == null || a.avatarUrl!.trim().isEmpty) {
+        hasMissingAvatar = true;
+      }
+    }
+
+    for (final CommunityPost p in _forYouPosts) {
+      inspectAuthor(p.author);
+      if (p.quoted != null) inspectAuthor(p.quoted!.author);
+    }
+    for (final CommunityAuthor a in _suggestedTraders) {
+      inspectAuthor(a);
+    }
+    for (final MapEntry<CommunityAuthor, double> entry in _leaderboard) {
+      inspectAuthor(entry.key);
+    }
+    for (final List<CommunityComment> comments in _commentsByPost.values) {
+      for (final CommunityComment c in comments) {
+        inspectAuthor(c.author);
+        for (final CommunityComment r in c.replies) {
+          inspectAuthor(r.author);
+        }
+      }
+    }
+    for (final CommunityNotificationItem n in _notifications) {
+      if (n.actor != null) inspectAuthor(n.actor!);
+    }
+
+    if (candidateIds.isEmpty) return false;
+
+    final bool withinTtl =
+        _lastAuthorProfilesSyncedAt != null &&
+        DateTime.now().toUtc().difference(_lastAuthorProfilesSyncedAt!) <
+            _authorProfileSyncTtl;
+    if (!force && withinTtl && !hasMissingAvatar) {
+      return false;
+    }
+
+    _isSyncingAuthorProfiles = true;
+    try {
+      final List<String> batchIds = candidateIds.take(60).toList(growable: false);
+      final dynamic rawRows = await client
+          .from('profiles')
+          .select(
+            'id, handle, display_name, avatar_url, verified, subscription_tier, role',
+          )
+          .inFilter('id', batchIds);
+      if (_disposed || rawRows is! List) return false;
+
+      final Map<String, Map<String, dynamic>> byId =
+          <String, Map<String, dynamic>>{};
+      for (final dynamic item in rawRows) {
+        if (item is! Map) continue;
+        final Map<String, dynamic> map = Map<String, dynamic>.from(item);
+        final String id = map['id']?.toString().trim() ?? '';
+        if (id.isEmpty) continue;
+        byId[id] = map;
+        final String? rawAvatar = map['avatar_url']?.toString().trim();
+        _authorAvatarOverrides[id] =
+            (rawAvatar != null && rawAvatar.isNotEmpty)
+            ? _resolveAvatarUrl(rawAvatar)
+            : null;
+      }
+
+      if (byId.isEmpty) {
+        _lastAuthorProfilesSyncedAt = DateTime.now().toUtc();
+        return false;
+      }
+
+      bool changed = false;
+      CommunityAuthor applyBatch(CommunityAuthor a) {
+        final Map<String, dynamic>? row = byId[a.id];
+        if (row == null) return a;
+        final String? rawAvatar = row['avatar_url']?.toString().trim();
+        final String? nextAvatar = (rawAvatar != null && rawAvatar.isNotEmpty)
+            ? _resolveAvatarUrl(rawAvatar)
+            : null;
+        final String? rawName = row['display_name']?.toString().trim();
+        final String? rawHandle = row['handle']?.toString().trim();
+        final String? cleanHandle = (rawHandle != null && rawHandle.isNotEmpty)
+            ? (rawHandle.startsWith('@') ? rawHandle.substring(1) : rawHandle)
+            : null;
+        final String? subTier =
+            (row['subscription_tier'] as String?)?.toLowerCase().trim();
+        final bool? verified = row['verified'] as bool?;
+
+        final CommunityAuthor updated = _transformAuthor(
+          a,
+          avatarUrlOverride: nextAvatar,
+          clearAvatarUrl: nextAvatar == null,
+          displayNameOverride: (rawName != null && rawName.isNotEmpty)
+              ? rawName
+              : null,
+          handleOverride: cleanHandle,
+          verifiedOverride: verified,
+          subscriptionTierOverride: (subTier != null && subTier.isNotEmpty)
+              ? subTier
+              : null,
+          tierOverride: (subTier != null && subTier.isNotEmpty)
+              ? AppTokens.parseTier(subTier)
+              : null,
+        );
+        if (!identical(updated, a)) changed = true;
+        return updated;
+      }
+
+      _suggestedTraders = _suggestedTraders.map(applyBatch).toList();
+      _forYouPosts = _forYouPosts
+          .map((p) => _applyAuthorUpdateToPost(p, applyBatch))
+          .toList();
+      _followingPosts = _followingPosts
+          .map((p) => _applyAuthorUpdateToPost(p, applyBatch))
+          .toList();
+      _signalPosts = _signalPosts
+          .map((p) => _applyAuthorUpdateToPost(p, applyBatch))
+          .toList();
+      _bookmarkedPosts = _bookmarkedPosts
+          .map((p) => _applyAuthorUpdateToPost(p, applyBatch))
+          .toList();
+      _leaderboard = _leaderboard
+          .map((e) => MapEntry(applyBatch(e.key), e.value))
+          .toList();
+      for (final key in _leaderboardByPeriod.keys.toList()) {
+        _leaderboardByPeriod[key] = _leaderboardByPeriod[key]!
+            .map((e) => MapEntry(applyBatch(e.key), e.value))
+            .toList();
+      }
+      for (final postId in _commentsByPost.keys.toList()) {
+        _commentsByPost[postId] = _commentsByPost[postId]!
+            .map((c) => _applyAuthorUpdateToComment(c, applyBatch))
+            .toList();
+      }
+      if (_notifications.isNotEmpty) {
+        _notifications = _notifications.map((CommunityNotificationItem item) {
+          if (item.actor == null) return item;
+          final CommunityAuthor nextActor = applyBatch(item.actor!);
+          return identical(nextActor, item.actor)
+              ? item
+              : item.copyWith(actor: nextActor);
+        }).toList();
+      }
+
+      _lastAuthorProfilesSyncedAt = DateTime.now().toUtc();
+      if (changed) {
+        _schedulePersistCache();
+        if (!_disposed) notifyListeners();
+      }
+      return changed;
+    } catch (e) {
+      if (kDebugMode) {
+        debugPrint('[CommunityRepository] syncVisibleAuthorProfiles error: $e');
+      }
+      return false;
+    } finally {
+      _isSyncingAuthorProfiles = false;
     }
   }
 
@@ -3704,6 +4077,28 @@ class CommunityRepository extends ChangeNotifier {
       ..._commentsByPost,
       ...loadedComments,
     };
+    if (loadedPosts.isNotEmpty) {
+      final CommunityAuthor freshAuthor = loadedPosts.first.author;
+      final String? freshAvatar = freshAuthor.avatarUrl?.trim();
+      if (freshAvatar != null && freshAvatar.isNotEmpty) {
+        _authorAvatarOverrides[authorId] = freshAvatar;
+      }
+      _applyAuthorCountsToCollections(
+        targetAuthorId: authorId,
+        avatarUrlOverride: (freshAvatar != null && freshAvatar.isNotEmpty)
+            ? freshAvatar
+            : null,
+        displayNameOverride: freshAuthor.displayName.isNotEmpty
+            ? freshAuthor.displayName
+            : null,
+        handleOverride: freshAuthor.handle.isNotEmpty
+            ? freshAuthor.handle
+            : null,
+        verifiedOverride: freshAuthor.rawVerified,
+        subscriptionTierOverride: freshAuthor.subscriptionTier,
+        tierOverride: freshAuthor.tier,
+      );
+    }
     _followingPosts = _forYouPosts
         .where(
           (post) =>
@@ -3717,6 +4112,7 @@ class CommunityRepository extends ChangeNotifier {
         .toList();
     _loadedAuthorPostIds.add(authorId);
     _rebuildBookmarks();
+    _schedulePersistCache();
     if (!_disposed) notifyListeners();
   }
 
@@ -3811,6 +4207,7 @@ class CommunityRepository extends ChangeNotifier {
       <AppWritingPostAttachment>[];
 
   final Set<String> _mutedUsers = <String>{};
+  final Set<String> _dismissedSuggestedTraderIds = <String>{};
   Set<String> _outgoingBlockedUserIds = <String>{};
   Set<String> _incomingBlockedUserIds = <String>{};
   Set<String> _blockedUsers = <String>{};
@@ -3877,6 +4274,33 @@ class CommunityRepository extends ChangeNotifier {
       .toList();
   List<CommunityAuthor> get suggestedTraders =>
       _suggestedTraders.where((a) => !_blockedUsers.contains(a.id)).toList();
+
+  /// Suggested traders eligible for the inline feed discovery carousel
+  /// (excludes current user, muted/blocked accounts, and dismissed cards).
+  List<CommunityAuthor> get feedSuggestedTraders {
+    final String selfId = currentAuthor.id;
+    return _suggestedTraders
+        .where(
+          (CommunityAuthor a) =>
+              a.id.isNotEmpty &&
+              a.id != selfId &&
+              !_blockedUsers.contains(a.id) &&
+              !_mutedUsers.contains(a.id) &&
+              !_dismissedSuggestedTraderIds.contains(a.id),
+        )
+        .toList(growable: false);
+  }
+
+  bool isSuggestedTraderDismissed(String traderId) =>
+      _dismissedSuggestedTraderIds.contains(traderId);
+
+  void dismissSuggestedTrader(String traderId) {
+    final String cleanId = traderId.trim();
+    if (cleanId.isEmpty) return;
+    if (_dismissedSuggestedTraderIds.add(cleanId)) {
+      notifyListeners();
+    }
+  }
   List<MapEntry<CommunityAuthor, double>> get leaderboard =>
       leaderboardForPeriod('1M');
 
@@ -4352,12 +4776,35 @@ class CommunityRepository extends ChangeNotifier {
     final bool tierChanged =
         _currentAuthorOverride?.tier != author.tier ||
         _currentAuthorOverride?.subscriptionTier != author.subscriptionTier;
+    final String? normalizedAvatar =
+        author.avatarUrl != null && author.avatarUrl!.trim().isNotEmpty
+        ? _resolveAvatarUrl(author.avatarUrl!.trim())
+        : null;
+    final CommunityAuthor normalizedAuthor =
+        normalizedAvatar != author.avatarUrl
+        ? author.copyWith(
+            avatarUrl: normalizedAvatar,
+            clearAvatarUrl: normalizedAvatar == null,
+          )
+        : author;
+    final bool avatarChanged =
+        _currentAuthorOverride?.avatarUrl != normalizedAuthor.avatarUrl;
+    final bool identityChanged =
+        _currentAuthorOverride?.handle != normalizedAuthor.handle ||
+        _currentAuthorOverride?.displayName != normalizedAuthor.displayName;
     if (idChanged ||
         tierChanged ||
-        _currentAuthorOverride == null ||
-        _currentAuthorOverride?.handle != author.handle ||
-        _currentAuthorOverride?.displayName != author.displayName) {
-      _currentAuthorOverride = author;
+        avatarChanged ||
+        identityChanged ||
+        _currentAuthorOverride == null) {
+      _currentAuthorOverride = normalizedAuthor;
+      if (normalizedAuthor.id.isNotEmpty) {
+        if (normalizedAvatar != null && normalizedAvatar.isNotEmpty) {
+          _authorAvatarOverrides[normalizedAuthor.id] = normalizedAvatar;
+        } else if (avatarChanged && !idChanged) {
+          _authorAvatarOverrides[normalizedAuthor.id] = null;
+        }
+      }
       if (idChanged && SupabaseConfig.isConfigured) {
         _loadedAuthorPostIds.clear();
         _authorPostLoads.clear();
@@ -4367,7 +4814,7 @@ class CommunityRepository extends ChangeNotifier {
         _applyAuthorCountsToCollections(isFollowingOverride: false);
         if (_isLoading) {
           _pendingFollowRefresh = true;
-        } else if (_isUuid(author.id)) {
+        } else if (_isUuid(normalizedAuthor.id)) {
           // Defer fetch to microtask so calling updateCurrentAuthor() during a
           // widget build never triggers synchronous notifyListeners() -> setState().
           Future<void>.microtask(() {
@@ -4376,8 +4823,10 @@ class CommunityRepository extends ChangeNotifier {
             }
           });
         }
-      } else if (tierChanged && author.id.isNotEmpty) {
-        _applyAuthorCountsToCollections(targetAuthorId: author.id);
+      } else if ((tierChanged || avatarChanged || identityChanged) &&
+          normalizedAuthor.id.isNotEmpty) {
+        _applyAuthorCountsToCollections(targetAuthorId: normalizedAuthor.id);
+        _schedulePersistCache();
       }
       Future<void>.microtask(() {
         if (!_disposed) notifyListeners();
@@ -7445,7 +7894,7 @@ class CommunityRepository extends ChangeNotifier {
             id: id,
             handle: handle,
             displayName: p['display_name']?.toString() ?? handle,
-            avatarUrl: p['avatar_url']?.toString(),
+            avatarUrl: _resolveAvatarUrl(p['avatar_url']?.toString()),
             userRole: _parseUserRole(p['role']?.toString()),
             verified: p['verified'] as bool? ?? false,
             subscriptionTier: subTier,
@@ -7583,7 +8032,7 @@ class CommunityRepository extends ChangeNotifier {
                       id: p['id']?.toString() ?? '',
                       handle: p['handle']?.toString() ?? 'trader',
                       displayName: p['display_name']?.toString() ?? 'Trader',
-                      avatarUrl: p['avatar_url']?.toString(),
+                      avatarUrl: _resolveAvatarUrl(p['avatar_url']?.toString()),
                       userRole: _parseUserRole(p['role']?.toString()),
                       verified: p['verified'] as bool? ?? false,
                       subscriptionTier: subTier,

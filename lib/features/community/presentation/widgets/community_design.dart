@@ -695,9 +695,27 @@ class _CommunityScrollFramedContainerState
   @override
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
-    final double r = context.sz(widget.borderRadius);
+    final bool isMobile = context.uiRes.isMobile;
     final Color borderColor = theme.colors.border.withValues(alpha: 0.72);
     final double strokeWidth = theme.borders.hairline;
+
+    // On mobile screens, omit the rounded outer card outline completely so
+    // feeds, profiles, and lists span edge-to-edge full width with clean
+    // left-to-right horizontal hairline separators.
+    if (isMobile) {
+      return DecoratedBox(
+        key: widget.frameKey,
+        decoration: BoxDecoration(
+          color: Colors.transparent,
+          border: Border(
+            top: BorderSide(color: borderColor, width: strokeWidth),
+          ),
+        ),
+        child: RepaintBoundary(child: widget.child),
+      );
+    }
+
+    final double r = context.sz(widget.borderRadius);
     final Duration duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 160);

@@ -410,7 +410,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                     textAlign: TextAlign.center,
                                     style: context.uiText.display.copyWith(
                                       fontSize: 28.0,
-                                      fontWeight: FontWeight.w400,
+                                      fontWeight: FontWeight.w600,
                                       letterSpacing: -0.5,
                                     ),
                                   ),
@@ -468,7 +468,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                     textAlign: TextAlign.center,
                                     style: context.uiText.display.copyWith(
                                       fontSize: 28.0,
-                                      fontWeight: FontWeight.w400,
+                                      fontWeight: FontWeight.w600,
                                       letterSpacing: -0.5,
                                     ),
                                   ),
@@ -580,7 +580,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                     textAlign: TextAlign.center,
                                     style: context.uiText.display.copyWith(
                                       fontSize: 28.0,
-                                      fontWeight: FontWeight.w400,
+                                      fontWeight: FontWeight.w600,
                                       letterSpacing: -0.5,
                                     ),
                                   ),
@@ -647,7 +647,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                     textAlign: TextAlign.center,
                                     style: context.uiText.display.copyWith(
                                       fontSize: 28.0,
-                                      fontWeight: FontWeight.w400,
+                                      fontWeight: FontWeight.w600,
                                       letterSpacing: -0.5,
                                     ),
                                   ),

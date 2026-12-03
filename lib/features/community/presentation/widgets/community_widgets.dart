@@ -36,6 +36,7 @@ export 'community_schedule_dialog.dart';
 export 'community_send_dm_dialog.dart';
 export 'community_share_sheet.dart';
 export 'community_sidebar_widgets.dart';
+export 'community_suggested_traders_carousel.dart';
 export 'community_trade_setup_tile.dart';
 export 'community_trader_card.dart';
 export 'community_audio_mini_player.dart';

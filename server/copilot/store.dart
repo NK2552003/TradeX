@@ -56,13 +56,7 @@ class WorkspaceStore {
   RandomAccessFile? _lock;
   final Random _random = _createSecureRandom();
 
-  static Random _createSecureRandom() {
-    try {
-      return Random.secure();
-    } catch (_) {
-      return Random();
-    }
-  }
+  static Random _createSecureRandom() => Random.secure();
 
   static Uint8List _resolveKey(
     String? explicitKey, {

@@ -1,2 +1,12 @@
 #include "../../Flutter/Flutter-Release.xcconfig"
 #include "Warnings.xcconfig"
+
+// Strip local debug symbols from shipped release binaries while retaining
+// external dSYM bundles for private CI symbol archiving.
+DEBUG_INFORMATION_FORMAT = dwarf-with-dsym
+DEPLOYMENT_POSTPROCESSING = YES
+STRIP_INSTALLED_PRODUCT = YES
+COPY_PHASE_STRIP = YES
+STRIP_STYLE = non-global
+DEAD_CODE_STRIPPING = YES
+GCC_PREPROCESSOR_DEFINITIONS = $(inherited) NDEBUG=1 NS_BLOCK_ASSERTIONS=1

@@ -10,6 +10,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+if ($env:CI -eq "true" -and $NoObfuscate) {
+  throw "-NoObfuscate is forbidden in CI release builds."
+}
+
 $RootDir = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 Set-Location $RootDir
 
@@ -38,6 +42,7 @@ if (-not $SkipBuild) {
 
   $BuildArgs = @(
     "build", "windows", "--release",
+    "--tree-shake-icons",
     "--build-name=$Version",
     "--build-number=$BuildNumber",
     "--dart-define=APP_SEMVER_VERSION=$Version",
@@ -59,6 +64,19 @@ $ExePath = Join-Path $ReleaseDir "AlphaJournal.exe"
 if (-not (Test-Path $ExePath)) {
   throw "Built executable not found at $ExePath"
 }
+
+# Move MSVC debug symbols (*.pdb) into private symbols workspace and scrub
+# linker/debug intermediates before packaging portable ZIP, installer, or MSIX.
+$NativePdbDir = Join-Path $SymbolsWork "native-pdb"
+$PdbFiles = Get-ChildItem -Path $ReleaseDir -Recurse -File -Include "*.pdb" -ErrorAction SilentlyContinue
+if ($PdbFiles) {
+  New-Item -ItemType Directory -Force -Path $NativePdbDir | Out-Null
+  foreach ($pdb in $PdbFiles) {
+    Move-Item -Path $pdb.FullName -Destination (Join-Path $NativePdbDir $pdb.Name) -Force
+  }
+}
+Get-ChildItem -Path $ReleaseDir -Recurse -File -Include "*.pdb","*.exp","*.lib","*.ilk","*.iobj","*.ipdb","*.map","*.symbols",".DS_Store","Thumbs.db" -ErrorAction SilentlyContinue |
+  Remove-Item -Force -ErrorAction SilentlyContinue
 
 # Optional Authenticode signing helper when WINDOWS_CERT_PFX_BASE64 is configured
 $TempPfx = $null
@@ -189,6 +207,16 @@ https://github.com/$RepoSlug/releases/tag/v$Version
     $SymbolsZip = Join-Path $SymbolsOutDir "AlphaJournal-$Version-windows-x64-symbols.zip"
     if (Test-Path $SymbolsZip) { Remove-Item -Force $SymbolsZip }
     Compress-Archive -Path (Join-Path $SymbolsWork "*") -DestinationPath $SymbolsZip -CompressionLevel Optimal
+  }
+
+  $HygieneArgs = @("scripts/release/verify_release_hygiene.py")
+  if ($env:ENVIRONMENT -eq "production" -or $env:CI -eq "true") {
+    $HygieneArgs += "--require-production"
+  }
+  $HygieneArgs += $DistDir
+  & python @HygieneArgs
+  if ($LASTEXITCODE -ne 0) {
+    throw "Release hygiene verification failed with exit code $LASTEXITCODE"
   }
 } finally {
   if ($TempPfx -and (Test-Path $TempPfx)) {

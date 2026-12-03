@@ -1,5 +1,6 @@
 import java.io.FileInputStream
 import java.util.Properties
+import org.gradle.api.GradleException
 
 plugins {
     id("com.android.application")
@@ -48,12 +49,26 @@ android {
 
     buildTypes {
         release {
-            // Use production keystore when android/key.properties is supplied;
-            // otherwise fall back to debug signing for local/beta testing.
-            signingConfig = if (hasReleaseKeystore) {
-                signingConfigs.getByName("release")
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            // Require a real production keystore in CI release builds unless
+            // explicitly opted into local/beta unsigned debug signing.
+            val isCi = System.getenv("CI")?.equals("true", ignoreCase = true) == true
+            val allowDebugFallback =
+                System.getenv("ALLOW_DEBUG_SIGNED_RELEASE")?.equals("true", ignoreCase = true) == true
+            if (hasReleaseKeystore) {
+                signingConfig = signingConfigs.getByName("release")
+            } else if (!isCi || allowDebugFallback) {
+                signingConfig = signingConfigs.getByName("debug")
             } else {
-                signingConfigs.getByName("debug")
+                throw GradleException(
+                    "Release signing keystore (android/key.properties) is required in CI release builds.",
+                )
             }
         }
     }

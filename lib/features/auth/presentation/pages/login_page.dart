@@ -360,7 +360,7 @@ class _LoginPageState extends State<LoginPage> {
                                                         .copyWith(
                                                           fontSize: 28.0,
                                                           fontWeight:
-                                                              FontWeight.w400,
+                                                              FontWeight.w600,
                                                           letterSpacing: -0.5,
                                                         ),
                                                   ),

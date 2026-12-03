@@ -301,7 +301,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                                   textAlign: TextAlign.center,
                                   style: context.uiText.display.copyWith(
                                     fontSize: 28.0,
-                                    fontWeight: FontWeight.w400,
+                                    fontWeight: FontWeight.w600,
                                     letterSpacing: -0.5,
                                   ),
                                 ),

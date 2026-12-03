@@ -142,16 +142,16 @@ class UiColors {
     surfaceMuted: Color(0xFFECEAE5),
     surfaceHover: Color(0xFFE3E0DA),
     overlay: Color(0x9911100F),
-    border: Color(0xFFD5D1CA),
-    borderStrong: Color(0xFFB0ABA2),
-    foreground: Color(0xFF11100F),
-    foregroundMuted: Color(0xFF45413C),
-    foregroundSubtle: Color(0xFF605B55),
+    border: Color(0xFFCFCCC4),
+    borderStrong: Color(0xFFA6A096),
+    foreground: Color(0xFF0D0C0B),
+    foregroundMuted: Color(0xFF3A3632),
+    foregroundSubtle: Color(0xFF524D47),
     primary: Color(0xFF11100F),
     primaryHover: Color(0xFF2B2826),
     onPrimary: UiPalette.white,
     secondary: Color(0xFFEAE7E2),
-    onSecondary: Color(0xFF11100F),
+    onSecondary: Color(0xFF0D0C0B),
     bullish: Color(0xFF147246),
     bearish: Color(0xFFB42318),
     warning: Color(0xFF965800),
@@ -160,7 +160,7 @@ class UiColors {
     onDestructive: UiPalette.white,
     focusRing: Color(0xFF3E52BD),
     disabledBackground: Color(0xFFEAE7E2),
-    disabledForeground: Color(0xFF7A746D),
+    disabledForeground: Color(0xFF6B655E),
     series: UiPalette.seriesLight,
   );
 
@@ -391,8 +391,13 @@ class UiTypography {
   factory UiTypography.standard({
     String? fontFamily = 'NotoSans',
     String? monoFontFamily = 'NotoSansMono',
+    Brightness brightness = Brightness.dark,
   }) {
-    // Optical tracking: large text tightens, small text opens up slightly.
+    final bool isLight = brightness == Brightness.light;
+    // Optical tracking & weight compensation: light surfaces suffer from
+    // white-background anti-halation and grayscale AA stem thinning, so light
+    // mode steps up optical font weights using bundled Medium (500) & SemiBold
+    // (600) NotoSans faces for crisp, legible contrast.
     TextStyle base(
       double size,
       FontWeight weight,
@@ -409,19 +414,27 @@ class UiTypography {
     return UiTypography(
       fontFamily: fontFamily,
       monoFontFamily: monoFontFamily,
-      display: base(34, FontWeight.w600, 1.12, -0.7),
-      title: base(24, FontWeight.w600, 1.2, -0.4),
-      heading: base(18, FontWeight.w600, 1.3, -0.2),
+      display: base(34, isLight ? FontWeight.w700 : FontWeight.w600, 1.12, -0.7),
+      title: base(24, isLight ? FontWeight.w700 : FontWeight.w600, 1.2, -0.4),
+      heading: base(18, isLight ? FontWeight.w700 : FontWeight.w600, 1.3, -0.2),
       subheading: base(15, FontWeight.w600, 1.35, -0.1),
-      body: base(14, FontWeight.w400, 1.55),
-      bodyStrong: base(14, FontWeight.w500, 1.55),
-      label: base(13, FontWeight.w500, 1.3, 0.05),
-      caption: base(12, FontWeight.w400, 1.4, 0.1),
-
+      body: base(14, isLight ? FontWeight.w500 : FontWeight.w400, 1.55),
+      bodyStrong: base(
+        14,
+        isLight ? FontWeight.w600 : FontWeight.w500,
+        1.55,
+      ),
+      label: base(13, isLight ? FontWeight.w600 : FontWeight.w500, 1.3, 0.05),
+      caption: base(
+        12,
+        isLight ? FontWeight.w500 : FontWeight.w400,
+        1.4,
+        0.1,
+      ),
       numeric: TextStyle(
         fontFamily: monoFontFamily,
         fontSize: 14,
-        fontWeight: FontWeight.w600,
+        fontWeight: isLight ? FontWeight.w600 : FontWeight.w500,
         height: 1.3,
         decoration: TextDecoration.none,
         fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],

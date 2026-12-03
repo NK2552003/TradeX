@@ -28,7 +28,11 @@ class CopilotConfig {
     return CopilotConfig(values);
   }
 
-  String get key => values['OPENAI_API_KEY'] ?? values['OPEN_AI_KEY'] ?? '';
+  String get key {
+    final String primary = (values['OPEN_AI_KEY'] ?? '').trim();
+    if (primary.isNotEmpty) return primary;
+    return (values['OPENAI_API_KEY'] ?? '').trim();
+  }
   String get model => values['OPENAI_MODEL'] ?? 'gpt-5.4';
   String get voiceModel => values['OPENAI_VOICE_MODEL'] ?? 'gpt-realtime';
   String get host => values['COPILOT_HOST'] ?? '127.0.0.1';

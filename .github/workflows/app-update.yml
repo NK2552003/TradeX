@@ -6,10 +6,15 @@ on:
       - 'pubspec.yaml'
       - 'pubspec.lock'
       - 'CHANGELOG.md'
+      - 'lib/main.dart'
       - 'lib/app.dart'
       - 'lib/core/config/env_config.dart'
       - 'lib/core/update/**'
       - 'lib/features/settings/presentation/pages/shared/help_about_page.dart'
+      - 'android/app/build.gradle.kts'
+      - 'android/app/proguard-rules.pro'
+      - 'macos/Runner/Configs/Release.xcconfig'
+      - 'ios/Flutter/Release.xcconfig'
       - 'scripts/generate_app_update_manifest.py'
       - 'scripts/prepare_client_config.py'
       - 'scripts/release/**'
@@ -17,6 +22,8 @@ on:
       - 'test/core/update/**'
       - 'test/scripts/test_generate_app_update_manifest.py'
       - 'test/scripts/test_release_automation.py'
+      - 'test/scripts/test_release_hygiene.py'
+      - 'test/security/platform_security_test.cjs'
       - 'test/web/app_update_test.cjs'
       - 'web/app-update.json'
       - 'web/app_update.js'
@@ -31,10 +38,15 @@ on:
       - 'pubspec.yaml'
       - 'pubspec.lock'
       - 'CHANGELOG.md'
+      - 'lib/main.dart'
       - 'lib/app.dart'
       - 'lib/core/config/env_config.dart'
       - 'lib/core/update/**'
       - 'lib/features/settings/presentation/pages/shared/help_about_page.dart'
+      - 'android/app/build.gradle.kts'
+      - 'android/app/proguard-rules.pro'
+      - 'macos/Runner/Configs/Release.xcconfig'
+      - 'ios/Flutter/Release.xcconfig'
       - 'scripts/generate_app_update_manifest.py'
       - 'scripts/prepare_client_config.py'
       - 'scripts/release/**'
@@ -42,6 +54,8 @@ on:
       - 'test/core/update/**'
       - 'test/scripts/test_generate_app_update_manifest.py'
       - 'test/scripts/test_release_automation.py'
+      - 'test/scripts/test_release_hygiene.py'
+      - 'test/security/platform_security_test.cjs'
       - 'test/web/app_update_test.cjs'
       - 'web/app-update.json'
       - 'web/app_update.js'
@@ -79,11 +93,12 @@ jobs:
         run: |
           python3 test/scripts/test_generate_app_update_manifest.py
           python3 test/scripts/test_release_automation.py
+          python3 test/scripts/test_release_hygiene.py
       - name: Verify release shell script syntax
         run: for f in scripts/release/*.sh; do bash -n "$f"; done
       - name: Test update decision logic
         run: flutter test test/core/update
-      - name: Test safe web reload bridge
-        run: node --test test/web/app_update_test.cjs
-      - name: Analyze update integration
-        run: dart analyze lib/core/update lib/core/config/env_config.dart lib/features/settings/presentation/pages/shared/help_about_page.dart lib/app.dart
+      - name: Test safe web reload bridge and release security contracts
+        run: node --test test/security/platform_security_test.cjs test/web/app_update_test.cjs
+      - name: Analyze update and release entrypoints
+        run: dart analyze lib/main.dart lib/app.dart lib/core/update lib/core/config/env_config.dart lib/features/settings/presentation/pages/shared/help_about_page.dart

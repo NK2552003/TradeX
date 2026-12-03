@@ -17,11 +17,23 @@ export function validAttachment(item: unknown): boolean {
   if (value.type === 'input_image') {
     if (typeof value.image_url !== 'string') return false;
     if (/^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(value.image_url)) {
-      return true;
+      return value.image_url.length <= 10_000_000;
     }
     try {
       const parsed = new URL(value.image_url);
-      return parsed.protocol === 'https:' && parsed.hostname.length > 0 && value.image_url.length <= 2048;
+      const host = parsed.hostname.toLowerCase();
+      const allowedHost =
+        host === 'alphajournal.in' ||
+        host.endsWith('.alphajournal.in') ||
+        host.endsWith('.supabase.co') ||
+        host.endsWith('.supabase.in');
+      return (
+        parsed.protocol === 'https:' &&
+        allowedHost &&
+        parsed.username === '' &&
+        parsed.password === '' &&
+        value.image_url.length <= 2048
+      );
     } catch {
       return false;
     }

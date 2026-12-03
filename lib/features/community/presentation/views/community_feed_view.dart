@@ -390,15 +390,97 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
                 )
               : null);
 
+    final Widget? errorBanner = widget.repository.refreshError != null
+        ? UiCallout(
+            title: 'Community could not refresh',
+            message: widget.repository.refreshError!,
+            intent: UiIntent.warning,
+          )
+        : null;
+    final Widget tabBar = _buildFloatingBar(context, theme, isMobile);
+
+    // On mobile screens, keep nothing sticky: the tab bar, banners, composer,
+    // and feed posts live in one full-height scroll view so everything scrolls
+    // naturally behind the floating frosted header and bottom dock.
+    if (isMobile) {
+      Widget mobileScrollTop({Widget? extra}) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              12,
+              6,
+              12,
+              context.sp(theme.spacing.xs),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (errorBanner != null) ...<Widget>[
+                  errorBanner,
+                  SizedBox(height: context.sp(theme.spacing.xs)),
+                ],
+                tabBar,
+                if (newPostsControl != null) ...<Widget>[
+                  SizedBox(height: context.sp(theme.spacing.xs)),
+                  newPostsControl,
+                ],
+              ],
+            ),
+          ),
+          ?extra,
+        ],
+      );
+
+      return TabBarView(
+        controller: _subTabController,
+        children: <Widget>[
+          _CommunityKeepAliveTab(
+            builder: (_) => _buildForYouTab(
+              topPadding: 0,
+              mobileTopHeaderBuilder: (Widget composer) =>
+                  mobileScrollTop(extra: composer),
+            ),
+          ),
+          _CommunityKeepAliveTab(
+            builder: (_) => _buildFollowingTab(
+              topPadding: 0,
+              mobileTopHeader: mobileScrollTop(),
+            ),
+          ),
+          _CommunityKeepAliveTab(
+            builder: (_) => _buildSignalsTab(
+              topPadding: 0,
+              mobileTopHeader: mobileScrollTop(),
+            ),
+          ),
+          _CommunityKeepAliveTab(
+            builder: (_) => _buildNewsTab(
+              topPadding: 0,
+              mobileTopHeader: mobileScrollTop(),
+            ),
+          ),
+          _CommunityKeepAliveTab(
+            builder: (_) => _buildCryptoTab(
+              topPadding: 0,
+              mobileTopHeader: mobileScrollTop(),
+            ),
+          ),
+          _CommunityKeepAliveTab(
+            builder: (_) => _buildEquitiesTab(
+              topPadding: 0,
+              mobileTopHeader: mobileScrollTop(),
+            ),
+          ),
+        ],
+      );
+    }
+
     return CommunityFloatingTabShell(
-      banner: widget.repository.refreshError != null
-          ? UiCallout(
-              title: 'Community could not refresh',
-              message: widget.repository.refreshError!,
-              intent: UiIntent.warning,
-            )
-          : null,
-      tabBar: _buildFloatingBar(context, theme, isMobile),
+      banner: errorBanner,
+      tabBar: tabBar,
       belowTabBar: newPostsControl,
       body: TabBarView(
         controller: _subTabController,
@@ -650,7 +732,10 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
   // Tab 0: For you
   // ---------------------------------------------------------------------------
 
-  Widget _buildForYouTab({double? topPadding}) {
+  Widget _buildForYouTab({
+    double? topPadding,
+    Widget Function(Widget composer)? mobileTopHeaderBuilder,
+  }) {
     final UiTheme theme = context.ui;
     final isMobile = context.uiRes.isMobile;
     final posts = _filter(widget.repository.forYouPosts);
@@ -681,7 +766,9 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
     final Widget feedList = CommunityFeedList(
       controller: _forYouScrollController,
       posts: posts,
-      header: composeHeader,
+      header: mobileTopHeaderBuilder != null
+          ? mobileTopHeaderBuilder(composeHeader)
+          : composeHeader,
       repository: widget.repository,
       currentUser: widget.currentUser,
       isLoading: widget.repository.isLoading,
@@ -701,6 +788,13 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
       onTagTap: widget.onTagTap,
       onQuote: (post) => _openComposerWithQuote(context, post),
       onRefresh: _refresh,
+      inlineCarouselAfterIndex: 1,
+      inlineCarouselBuilder: widget.repository.feedSuggestedTraders.isNotEmpty
+          ? (BuildContext _) => CommunitySuggestedTradersCarousel(
+              repository: widget.repository,
+              onAuthorTap: widget.onAuthorTap,
+            )
+          : null,
       onScrolledPastHeaderChanged: (bool scrolled) =>
           _setTabScrolledDown(0, scrolled),
     );
@@ -714,7 +808,7 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
     );
   }
 
-  Widget _buildFollowingTab({double? topPadding}) {
+  Widget _buildFollowingTab({double? topPadding, Widget? mobileTopHeader}) {
     final UiTheme theme = context.ui;
     final isMobile = context.uiRes.isMobile;
     final posts = _filter(widget.repository.followingPosts);
@@ -727,6 +821,7 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
         child: CommunityFeedList(
           controller: _followingScrollController,
           posts: posts,
+          header: mobileTopHeader,
           repository: widget.repository,
           currentUser: widget.currentUser,
           padding: EdgeInsets.only(
@@ -761,7 +856,7 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
   // Tab 2: Signals & Setups
   // ---------------------------------------------------------------------------
 
-  Widget _buildSignalsTab({double? topPadding}) {
+  Widget _buildSignalsTab({double? topPadding, Widget? mobileTopHeader}) {
     final UiTheme theme = context.ui;
     final isMobile = context.uiRes.isMobile;
     final posts = _filter(widget.repository.signalPosts);
@@ -774,6 +869,7 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
         child: CommunityFeedList(
           controller: _signalsScrollController,
           posts: posts,
+          header: mobileTopHeader,
           repository: widget.repository,
           currentUser: widget.currentUser,
           padding: EdgeInsets.only(
@@ -808,14 +904,17 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
   // Tab 3: Market News
   // ---------------------------------------------------------------------------
 
-  Widget _buildNewsTab({double? topPadding}) {
+  Widget _buildNewsTab({double? topPadding, Widget? mobileTopHeader}) {
     final UiTheme theme = context.ui;
     final isMobile = context.uiRes.isMobile;
     final news = <CommunityNewsItem>[
       ..._prependedStories,
       ...widget.repository.news,
     ];
-    final double effectiveTop = topPadding ?? context.sp(theme.spacing.sm);
+    final EdgeInsets mediaPad = MediaQuery.paddingOf(context);
+    final double effectiveTop = isMobile
+        ? mediaPad.top + (topPadding ?? 0.0)
+        : (topPadding ?? context.sp(theme.spacing.sm));
 
     return Align(
       alignment: Alignment.topCenter,
@@ -830,11 +929,12 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
             }
           },
           child: UiLazyList(
+          headerBuilder: mobileTopHeader != null ? (_) => mobileTopHeader : null,
           padding: EdgeInsets.only(
             top: effectiveTop,
-            left: context.sp(isMobile ? theme.spacing.sm : theme.spacing.md),
-            right: context.sp(isMobile ? theme.spacing.sm : theme.spacing.md),
-            bottom: context.sp(theme.spacing.xl),
+            left: isMobile ? 0 : context.sp(theme.spacing.md),
+            right: isMobile ? 0 : context.sp(theme.spacing.md),
+            bottom: mediaPad.bottom + context.sp(theme.spacing.xl),
           ),
           itemCount: news.length,
           itemBuilder: (BuildContext context, int index) {
@@ -846,7 +946,12 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
                       : UiIntent.info);
 
             return Padding(
-              padding: EdgeInsets.only(bottom: context.sp(theme.spacing.sm)),
+              padding: EdgeInsets.fromLTRB(
+                isMobile ? context.sp(theme.spacing.sm) : 0,
+                0,
+                isMobile ? context.sp(theme.spacing.sm) : 0,
+                context.sp(theme.spacing.sm),
+              ),
               child: UiCard(
                 padding: EdgeInsets.all(context.sp(theme.spacing.md)),
                 child: Column(
@@ -922,7 +1027,7 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
   // Tab 4: Crypto
   // ---------------------------------------------------------------------------
 
-  Widget _buildCryptoTab({double? topPadding}) {
+  Widget _buildCryptoTab({double? topPadding, Widget? mobileTopHeader}) {
     final UiTheme theme = context.ui;
     final isMobile = context.uiRes.isMobile;
     final posts = widget.repository.forYouPosts.where((p) {
@@ -938,6 +1043,7 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
         child: CommunityFeedList(
           controller: _cryptoScrollController,
           posts: posts,
+          header: mobileTopHeader,
           repository: widget.repository,
           currentUser: widget.currentUser,
           padding: EdgeInsets.only(
@@ -972,7 +1078,7 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
   // Tab 5: Equities
   // ---------------------------------------------------------------------------
 
-  Widget _buildEquitiesTab({double? topPadding}) {
+  Widget _buildEquitiesTab({double? topPadding, Widget? mobileTopHeader}) {
     final UiTheme theme = context.ui;
     final isMobile = context.uiRes.isMobile;
     final posts = widget.repository.forYouPosts.where((p) {
@@ -989,6 +1095,7 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
         child: CommunityFeedList(
           controller: _equitiesScrollController,
           posts: posts,
+          header: mobileTopHeader,
           repository: widget.repository,
           currentUser: widget.currentUser,
           padding: EdgeInsets.only(

@@ -1,5 +1,8 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { createEdgeRequestLogger, describeError } from '../_shared/logger.ts';
+import { BodyTooLargeError, readBoundedText } from '../_shared/security.ts';
+
+const MAX_RAZORPAY_WEBHOOK_BYTES = 512_000;
 
 type ReconcileRpcParams = {
   p_user_id: string;
@@ -92,7 +95,15 @@ async function executeRazorpayWebhook(
   if (!/^[0-9a-f]{64}$/.test(signature)) {
     return new Response('Invalid signature', { status: 401 });
   }
-  const raw = await request.text();
+  let raw: string;
+  try {
+    raw = await readBoundedText(request, MAX_RAZORPAY_WEBHOOK_BYTES);
+  } catch (err) {
+    if (err instanceof BodyTooLargeError) {
+      return new Response('Payload too large', { status: 413 });
+    }
+    return new Response('Invalid request body', { status: 400 });
+  }
   const hmacKey = await crypto.subtle.importKey(
     'raw',
     new TextEncoder().encode(secret),

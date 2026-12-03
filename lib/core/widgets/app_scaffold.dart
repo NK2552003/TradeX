@@ -59,6 +59,7 @@ import 'package:alphajournal/features/auth/models/user_profile_model.dart';
 import 'package:alphajournal/features/calculators/ui/calculators_screen.dart'
     deferred as deferred_calculators;
 import 'package:alphajournal/features/journal/ui/journal_screen.dart';
+import 'package:alphajournal/features/notes/data/notes_repository.dart';
 import 'package:alphajournal/features/notes/ui/notes_screen.dart';
 import 'package:alphajournal/features/workspace/ui/workspace_screen.dart';
 
@@ -2606,6 +2607,65 @@ class _AppScaffoldState extends State<AppScaffold> {
             onPrimaryAction: null,
             onHelp: _showActiveWritingGuide,
             showStatusBadge: false,
+            sidebarQuickLinks: _effectiveRole == UserRole.customer
+                ? (_isCommunityFeature
+                      ? _SidebarCommunityQuickSection(
+                          repository: _communityRepo,
+                          onOpenPost: (CommunityPost post) {
+                            final String trimmed = post.body
+                                .replaceAll(RegExp(r'\s+'), ' ')
+                                .trim();
+                            _openLinkRef(
+                              AppLinkRef(
+                                kind: AppLinkKind.communityPost,
+                                id: post.id,
+                                title: trimmed.isNotEmpty
+                                    ? trimmed
+                                    : (post.audioAttachment?.title ??
+                                          post.author.displayName),
+                                subtitle: post.author.displayHandle,
+                                isPublicContext: true,
+                              ),
+                            );
+                          },
+                          onOpenExplore: () => _go('community_explore'),
+                          onOpenNote: (AppNote note) {
+                            _openLinkRef(
+                              AppLinkRef(
+                                kind: AppLinkKind.note,
+                                id: note.id,
+                                title: note.title.trim().isEmpty
+                                    ? 'Public note'
+                                    : note.title.trim(),
+                                subtitle: note.tags.isNotEmpty
+                                    ? '#${note.tags.first}'
+                                    : null,
+                                isPublicContext: true,
+                              ),
+                              writing: false,
+                            );
+                          },
+                        )
+                      : _SidebarNotesQuickLinks(
+                          onOpenNote: (AppNote note, {required bool isPublic}) {
+                            _openLinkRef(
+                              AppLinkRef(
+                                kind: AppLinkKind.note,
+                                id: note.id,
+                                title: note.title.trim().isEmpty
+                                    ? 'Untitled note'
+                                    : note.title.trim(),
+                                subtitle: note.tags.isNotEmpty
+                                    ? '#${note.tags.first}'
+                                    : null,
+                                isPublicContext: isPublic,
+                              ),
+                              writing: !isPublic,
+                            );
+                          },
+                          onOpenAllNotes: () => _go('notes'),
+                        ))
+                : null,
             sidebarFooter: showMultiRoleFooter
                 ? _buildDesktopPreviewControls()
                 : null,
@@ -2820,6 +2880,692 @@ class _DeferredFeatureViewState extends State<_DeferredFeatureView> {
           );
         }
         return widget.placeholder ?? UiSkeleton.page();
+      },
+    );
+  }
+}
+
+/// Compact quick-jump links rendered inside the desktop secondary sidebar so
+/// users can jump directly to recent personal notes or public notes from any
+/// workspace surface without extra clicks.
+class _SidebarNotesQuickLinks extends StatefulWidget {
+  const _SidebarNotesQuickLinks({
+    required this.onOpenNote,
+    required this.onOpenAllNotes,
+  });
+
+  final void Function(AppNote note, {required bool isPublic}) onOpenNote;
+  final VoidCallback onOpenAllNotes;
+
+  @override
+  State<_SidebarNotesQuickLinks> createState() =>
+      _SidebarNotesQuickLinksState();
+}
+
+class _SidebarNotesQuickLinksState extends State<_SidebarNotesQuickLinks> {
+  static const int _maxPerSection = 4;
+
+  List<AppNote> _myNotes = const <AppNote>[];
+  List<AppNote> _publicNotes = const <AppNote>[];
+  StreamSubscription<List<AppNote>>? _mySub;
+  StreamSubscription<List<AppNote>>? _publicSub;
+
+  @override
+  void initState() {
+    super.initState();
+    final NotesRepository repo = NotesRepositoryScope.repository;
+    _mySub = repo.watchAll().listen((List<AppNote> items) {
+      if (!mounted) return;
+      final List<AppNote> sorted = List<AppNote>.of(items)
+        ..sort((AppNote a, AppNote b) {
+          if (a.isFavorite != b.isFavorite) {
+            return a.isFavorite ? -1 : 1;
+          }
+          return b.updatedAt.compareTo(a.updatedAt);
+        });
+      setState(() => _myNotes = sorted.take(_maxPerSection).toList());
+    });
+    _publicSub = repo.watchPublic().listen((List<AppNote> items) {
+      if (!mounted) return;
+      final List<AppNote> sorted = List<AppNote>.of(items)
+        ..sort((AppNote a, AppNote b) => b.updatedAt.compareTo(a.updatedAt));
+      setState(() => _publicNotes = sorted.take(_maxPerSection).toList());
+    });
+    unawaited(_hydrateOnce(repo));
+  }
+
+  Future<void> _hydrateOnce(NotesRepository repo) async {
+    try {
+      await Future.wait<void>(<Future<void>>[
+        repo.fetchAll().then((_) {}),
+        repo.fetchPublicNotes().then((_) {}),
+      ]);
+    } catch (_) {
+      // Cache-backed or offline gracefully leaves empty sections hidden.
+    }
+  }
+
+  @override
+  void dispose() {
+    _mySub?.cancel();
+    _publicSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final UiTheme theme = context.ui;
+    final UiColors colors = theme.colors;
+    final Set<String> myIds = _myNotes.map((AppNote n) => n.id).toSet();
+    final List<AppNote> distinctPublic = _publicNotes
+        .where((AppNote n) => !myIds.contains(n.id))
+        .take(_maxPerSection)
+        .toList(growable: false);
+
+    if (_myNotes.isEmpty && distinctPublic.isEmpty) {
+      return Column(
+        key: const ValueKey<String>('sidebar-quick-notes-section'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          _buildSectionHeader(context, theme, colors, 'QUICK NOTES'),
+          _SidebarQuickNoteTile(
+            icon: Icons.edit_note_rounded,
+            title: 'Open Notes desk',
+            subtitle: 'Capture setups & research',
+            onTap: widget.onOpenAllNotes,
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      key: const ValueKey<String>('sidebar-quick-notes-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (_myNotes.isNotEmpty) ...<Widget>[
+          _buildSectionHeader(
+            context,
+            theme,
+            colors,
+            'QUICK NOTES',
+            actionLabel: 'All',
+            onAction: widget.onOpenAllNotes,
+          ),
+          for (final AppNote note in _myNotes)
+            _SidebarQuickNoteTile(
+              key: ValueKey<String>('sidebar-quick-note-${note.id}'),
+              icon: note.isFavorite
+                  ? Icons.star_outline_rounded
+                  : Icons.description_outlined,
+              title: note.title.trim().isEmpty
+                  ? 'Untitled note'
+                  : note.title.trim(),
+              subtitle: note.linkedTickers.isNotEmpty
+                  ? note.linkedTickers.take(2).map((String t) => '\$$t').join(' · ')
+                  : (note.tags.isNotEmpty ? '#${note.tags.first}' : null),
+              onTap: () => widget.onOpenNote(note, isPublic: false),
+            ),
+        ],
+        if (distinctPublic.isNotEmpty) ...<Widget>[
+          if (_myNotes.isNotEmpty) SizedBox(height: context.sp(theme.spacing.md)),
+          _buildSectionHeader(context, theme, colors, 'PUBLIC NOTES'),
+          for (final AppNote note in distinctPublic)
+            _SidebarQuickNoteTile(
+              key: ValueKey<String>('sidebar-public-note-${note.id}'),
+              icon: Icons.public_rounded,
+              title: note.title.trim().isEmpty
+                  ? 'Public note'
+                  : note.title.trim(),
+              subtitle: note.linkedTickers.isNotEmpty
+                  ? note.linkedTickers.take(2).map((String t) => '\$$t').join(' · ')
+                  : (note.tags.isNotEmpty ? '#${note.tags.first}' : 'Public'),
+              onTap: () => widget.onOpenNote(note, isPublic: true),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildSectionHeader(
+    BuildContext context,
+    UiTheme theme,
+    UiColors colors,
+    String title, {
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        context.sp(theme.spacing.xs),
+        0,
+        context.sp(theme.spacing.xs),
+        context.sp(theme.spacing.xs),
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.uiText.caption.copyWith(
+                fontSize: context.fs(10.5),
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.9,
+                color: colors.foregroundSubtle,
+              ),
+            ),
+          ),
+          if (actionLabel != null && onAction != null)
+            UiInteractive(
+              onTap: onAction,
+              builder: (BuildContext ctx, UiInteractiveState state) => Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: ctx.sp(theme.spacing.xxs),
+                  vertical: 2,
+                ),
+                child: Text(
+                  actionLabel,
+                  style: ctx.uiText.caption.copyWith(
+                    fontSize: ctx.fs(11.0),
+                    fontWeight: FontWeight.w600,
+                    color: state.hovered
+                        ? colors.foreground
+                        : colors.foregroundMuted,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SidebarQuickNoteTile extends StatelessWidget {
+  const _SidebarQuickNoteTile({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.onTap,
+    this.subtitle,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final UiTheme theme = context.ui;
+    final UiColors colors = theme.colors;
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: context.sp(2)),
+      child: UiInteractive(
+        onTap: onTap,
+        builder: (BuildContext ctx, UiInteractiveState state) =>
+            AnimatedContainer(
+              duration: reduceMotion ? Duration.zero : theme.motion.fast,
+              padding: EdgeInsets.symmetric(
+                horizontal: ctx.sp(theme.spacing.sm),
+                vertical: ctx.sp(theme.spacing.xs),
+              ),
+              decoration: BoxDecoration(
+                color: state.hovered ? colors.surfaceHover : Colors.transparent,
+                borderRadius: ctx.radius(theme.radii.md),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  Icon(
+                    icon,
+                    size: ctx.sz(14),
+                    color: state.hovered
+                        ? colors.foreground
+                        : colors.foregroundSubtle,
+                  ),
+                  SizedBox(width: ctx.sp(theme.spacing.xs) + 2),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: ctx.uiText.caption.copyWith(
+                            fontSize: ctx.fs(12.5),
+                            fontWeight: FontWeight.w500,
+                            color: state.hovered
+                                ? colors.foreground
+                                : colors.foregroundMuted,
+                          ),
+                        ),
+                        if (subtitle != null && subtitle!.isNotEmpty)
+                          Text(
+                            subtitle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: ctx.uiText.caption.copyWith(
+                              fontSize: ctx.fs(10.5),
+                              color: colors.foregroundSubtle,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+      ),
+    );
+  }
+}
+
+/// Curated quick-jump cards for popular Community posts and public notes
+/// shown inside the Community secondary sidebar.
+class _SidebarCommunityQuickSection extends StatefulWidget {
+  const _SidebarCommunityQuickSection({
+    required this.repository,
+    required this.onOpenPost,
+    required this.onOpenExplore,
+    required this.onOpenNote,
+  });
+
+  final CommunityRepository repository;
+  final ValueChanged<CommunityPost> onOpenPost;
+  final VoidCallback onOpenExplore;
+  final ValueChanged<AppNote> onOpenNote;
+
+  @override
+  State<_SidebarCommunityQuickSection> createState() =>
+      _SidebarCommunityQuickSectionState();
+}
+
+class _SidebarCommunityQuickSectionState
+    extends State<_SidebarCommunityQuickSection> {
+  static const int _maxPopularPosts = 3;
+  static const int _maxPublicNotes = 3;
+
+  List<AppNote> _publicNotes = const <AppNote>[];
+  StreamSubscription<List<AppNote>>? _publicSub;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.repository.addListener(_onRepoChanged);
+    final NotesRepository notesRepo = NotesRepositoryScope.repository;
+    _publicSub = notesRepo.watchPublic().listen((List<AppNote> items) {
+      if (!mounted) return;
+      final List<AppNote> sorted = List<AppNote>.of(items)
+        ..sort((AppNote a, AppNote b) => b.updatedAt.compareTo(a.updatedAt));
+      setState(() => _publicNotes = sorted.take(_maxPublicNotes).toList());
+    });
+    unawaited(_hydratePublicNotes(notesRepo));
+  }
+
+  @override
+  void didUpdateWidget(covariant _SidebarCommunityQuickSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.repository != widget.repository) {
+      oldWidget.repository.removeListener(_onRepoChanged);
+      widget.repository.addListener(_onRepoChanged);
+    }
+  }
+
+  void _onRepoChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _hydratePublicNotes(NotesRepository repo) async {
+    try {
+      await repo.fetchPublicNotes();
+    } catch (_) {
+      // Offline / cache-backed gracefully leaves section empty.
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.repository.removeListener(_onRepoChanged);
+    _publicSub?.cancel();
+    super.dispose();
+  }
+
+  List<CommunityPost> _topPopularPosts() {
+    final List<CommunityPost> candidates = widget.repository.forYouPosts
+        .where(
+          (CommunityPost p) =>
+              p.isPublic &&
+              !p.isPendingApproval &&
+              (p.body.trim().isNotEmpty ||
+                  p.audioAttachment != null ||
+                  p.tradeSetup != null),
+        )
+        .toList(growable: false);
+    if (candidates.isEmpty) return const <CommunityPost>[];
+    final List<CommunityPost> ranked = List<CommunityPost>.of(candidates)
+      ..sort((CommunityPost a, CommunityPost b) {
+        final int scoreA =
+            a.likes + (a.comments * 2) + (a.reposts * 2) + (a.views ~/ 40);
+        final int scoreB =
+            b.likes + (b.comments * 2) + (b.reposts * 2) + (b.views ~/ 40);
+        final int cmp = scoreB.compareTo(scoreA);
+        if (cmp != 0) return cmp;
+        return b.createdAt.compareTo(a.createdAt);
+      });
+    return ranked.take(_maxPopularPosts).toList(growable: false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final UiTheme theme = context.ui;
+    final UiColors colors = theme.colors;
+    final List<CommunityPost> popular = _topPopularPosts();
+
+    if (popular.isEmpty && _publicNotes.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    return Column(
+      key: const ValueKey<String>('sidebar-community-quick-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (popular.isNotEmpty) ...<Widget>[
+          _buildHeader(
+            context,
+            theme,
+            colors,
+            'POPULAR POSTS',
+            actionLabel: 'Explore',
+            onAction: widget.onOpenExplore,
+          ),
+          for (int i = 0; i < popular.length; i++)
+            _SidebarPopularPostCard(
+              key: ValueKey<String>('sidebar-popular-post-${popular[i].id}'),
+              post: popular[i],
+              showBottomDivider: i < popular.length - 1,
+              onTap: () => widget.onOpenPost(popular[i]),
+            ),
+        ],
+        if (_publicNotes.isNotEmpty) ...<Widget>[
+          if (popular.isNotEmpty)
+            SizedBox(height: context.sp(theme.spacing.md)),
+          _buildHeader(context, theme, colors, 'PUBLIC NOTES'),
+          for (final AppNote note in _publicNotes)
+            _SidebarQuickNoteTile(
+              key: ValueKey<String>('sidebar-public-note-${note.id}'),
+              icon: Icons.public_rounded,
+              title: note.title.trim().isEmpty
+                  ? 'Public note'
+                  : note.title.trim(),
+              subtitle: note.linkedTickers.isNotEmpty
+                  ? note.linkedTickers
+                        .take(2)
+                        .map((String t) => '\$$t')
+                        .join(' · ')
+                  : (note.tags.isNotEmpty ? '#${note.tags.first}' : 'Public'),
+              onTap: () => widget.onOpenNote(note),
+            ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildHeader(
+    BuildContext context,
+    UiTheme theme,
+    UiColors colors,
+    String title, {
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) {
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        context.sp(theme.spacing.xs),
+        0,
+        context.sp(theme.spacing.xs),
+        context.sp(theme.spacing.xs),
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.uiText.caption.copyWith(
+                fontSize: context.fs(10.5),
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.9,
+                color: colors.foregroundSubtle,
+              ),
+            ),
+          ),
+          if (actionLabel != null && onAction != null)
+            UiInteractive(
+              onTap: onAction,
+              builder: (BuildContext ctx, UiInteractiveState state) => Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: ctx.sp(theme.spacing.xxs),
+                  vertical: 2,
+                ),
+                child: Text(
+                  actionLabel,
+                  style: ctx.uiText.caption.copyWith(
+                    fontSize: ctx.fs(11.0),
+                    fontWeight: FontWeight.w600,
+                    color: state.hovered
+                        ? colors.foreground
+                        : colors.foregroundMuted,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SidebarPopularPostCard extends StatelessWidget {
+  const _SidebarPopularPostCard({
+    super.key,
+    required this.post,
+    required this.onTap,
+    this.showBottomDivider = false,
+  });
+
+  final CommunityPost post;
+  final VoidCallback onTap;
+  final bool showBottomDivider;
+
+  String _previewExcerpt() {
+    final String cleaned = post.body
+        .replaceAll(RegExp(r'(\*\*|__|~~|`)'), '')
+        .replaceAll(RegExp(r'^\s{0,3}#{1,6}\s+', multiLine: true), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (cleaned.isNotEmpty) return cleaned;
+    if (post.audioAttachment != null) {
+      final String title = post.audioAttachment!.title.trim();
+      final String? artist = post.audioAttachment!.artist?.trim();
+      if (artist != null && artist.isNotEmpty) {
+        return '$artist · $title';
+      }
+      return title.isNotEmpty ? title : 'Shared an audio clip';
+    }
+    if (post.tradeSetup != null) {
+      return '${post.tradeSetup!.side} \$${post.tradeSetup!.ticker} @ ${post.tradeSetup!.entry}';
+    }
+    return 'Community highlight';
+  }
+
+  String? _highlightChip() {
+    if (post.tickers.isNotEmpty) {
+      return '\$${post.tickers.first.replaceFirst(RegExp(r'^\$+'), '')}';
+    }
+    if (post.tradeSetup != null && post.tradeSetup!.ticker.trim().isNotEmpty) {
+      return '\$${post.tradeSetup!.ticker.trim().replaceFirst(RegExp(r'^\$+'), '')}';
+    }
+    if (post.topic != null && post.topic!.trim().isNotEmpty) {
+      return '#${post.topic!.trim()}';
+    }
+    if (post.tags.isNotEmpty) {
+      return '#${post.tags.first.replaceFirst(RegExp(r'^#+'), '')}';
+    }
+    return null;
+  }
+
+  String _formatCompactCount(int value) {
+    if (value >= 1000) {
+      final double k = value / 1000.0;
+      return '${k >= 10 ? k.toStringAsFixed(0) : k.toStringAsFixed(1)}k';
+    }
+    return '$value';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final UiTheme theme = context.ui;
+    final UiColors colors = theme.colors;
+    final bool isDark = theme.brightness == Brightness.dark;
+    final String excerpt = _previewExcerpt();
+    final String? chip = _highlightChip();
+
+    return UiInteractive(
+      onTap: onTap,
+      builder: (BuildContext ctx, UiInteractiveState state) {
+        return Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: ctx.sp(theme.spacing.xs),
+            vertical: ctx.sp(theme.spacing.sm),
+          ),
+          decoration: BoxDecoration(
+            color: Colors.transparent,
+            border: showBottomDivider
+                ? Border(
+                    bottom: BorderSide(
+                      color: colors.border.withValues(
+                        alpha: isDark ? 0.55 : 0.72,
+                      ),
+                      width: theme.borders.hairline,
+                    ),
+                  )
+                : null,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  UiAvatar(
+                    name: post.author.displayName,
+                    imageUrl: post.author.avatarUrl,
+                    diameter: ctx.sz(18),
+                  ),
+                  SizedBox(width: ctx.sp(theme.spacing.xs)),
+                  Expanded(
+                    child: Row(
+                      children: <Widget>[
+                        Flexible(
+                          child: Text(
+                            post.author.displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: ctx.uiText.caption.copyWith(
+                              fontSize: ctx.fs(11.5),
+                              fontWeight: FontWeight.w600,
+                              color: state.hovered
+                                  ? colors.primary
+                                  : colors.foreground,
+                            ),
+                          ),
+                        ),
+                        if (post.author.verified) ...<Widget>[
+                          const SizedBox(width: 3),
+                          Icon(
+                            Icons.verified_rounded,
+                            size: ctx.sz(11),
+                            color: post.author.verifiedColor(theme),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(height: ctx.sp(theme.spacing.xxs) + 2),
+              Text(
+                excerpt,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: ctx.uiText.caption.copyWith(
+                  fontSize: ctx.fs(11.8),
+                  height: 1.35,
+                  fontWeight: FontWeight.w400,
+                  color: state.hovered
+                      ? colors.foreground
+                      : colors.foregroundMuted,
+                ),
+              ),
+              SizedBox(height: ctx.sp(theme.spacing.xs)),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: chip != null
+                        ? Text(
+                            chip,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: ctx.uiText.caption.copyWith(
+                              fontSize: ctx.fs(10.5),
+                              fontWeight: FontWeight.w600,
+                              color: colors.primary,
+                            ),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                  SizedBox(width: ctx.sp(theme.spacing.xs)),
+                  Icon(
+                    Icons.favorite_rounded,
+                    size: ctx.sz(10.5),
+                    color: colors.foregroundSubtle,
+                  ),
+                  const SizedBox(width: 2.5),
+                  Text(
+                    _formatCompactCount(post.likes),
+                    style: ctx.uiText.caption.copyWith(
+                      fontSize: ctx.fs(10.2),
+                      fontWeight: FontWeight.w600,
+                      color: colors.foregroundSubtle,
+                    ),
+                  ),
+                  SizedBox(width: ctx.sp(theme.spacing.xs)),
+                  Icon(
+                    Icons.chat_bubble_outline_rounded,
+                    size: ctx.sz(10.5),
+                    color: colors.foregroundSubtle,
+                  ),
+                  const SizedBox(width: 2.5),
+                  Text(
+                    _formatCompactCount(post.comments),
+                    style: ctx.uiText.caption.copyWith(
+                      fontSize: ctx.fs(10.2),
+                      fontWeight: FontWeight.w600,
+                      color: colors.foregroundSubtle,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
       },
     );
   }

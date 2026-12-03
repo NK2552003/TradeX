@@ -131,6 +131,16 @@ flutter:
         - asset: assets/fonts/NotoSans-Italic.ttf
           weight: 400
           style: italic
+        - asset: assets/fonts/NotoSans-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/NotoSans-MediumItalic.ttf
+          weight: 500
+          style: italic
+        - asset: assets/fonts/NotoSans-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/NotoSans-SemiBoldItalic.ttf
+          weight: 600
+          style: italic
         - asset: assets/fonts/NotoSans-Bold.ttf
           weight: 700
         - asset: assets/fonts/NotoSans-BoldItalic.ttf
@@ -140,6 +150,10 @@ flutter:
       fonts:
         - asset: assets/fonts/NotoSansMono-Regular.ttf
           weight: 400
+        - asset: assets/fonts/NotoSansMono-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/NotoSansMono-SemiBold.ttf
+          weight: 600
         - asset: assets/fonts/NotoSansMono-Bold.ttf
           weight: 700
 

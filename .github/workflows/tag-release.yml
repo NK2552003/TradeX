@@ -136,10 +136,11 @@ jobs:
       - name: Run quality and security gates before tagging
         run: |
           flutter pub get
-          dart analyze lib/core/update lib/core/config/env_config.dart lib/features/settings/presentation/pages/shared/help_about_page.dart
+          dart analyze lib/main.dart lib/app.dart lib/core/update lib/core/config/env_config.dart lib/features/settings/presentation/pages/shared/help_about_page.dart
           flutter test test/core/update
           python3 -m unittest discover -s test/scripts -p 'test_*.py' -v
           node --test test/security/platform_security_test.cjs test/web/app_install_test.cjs test/web/app_update_test.cjs
+          for f in scripts/release/*.sh; do bash -n "$f"; done
 
       - name: Preview release diff (dry run)
         if: ${{ inputs.dry_run }}

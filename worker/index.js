@@ -328,7 +328,14 @@ export function resolvePageSeo(url, { post = null, profile = null } = {}) {
   if (host === `app.${ROOT_DOMAIN}`) {
     if (firstSegment === 'market' || firstSegment.startsWith('market_')) {
       const segments = pathname.split('/').filter(Boolean);
-      const symbol = segments.length >= 2 ? decodeURIComponent(segments[1]).toUpperCase() : '';
+      let symbol = '';
+      if (segments.length >= 2) {
+        try {
+          symbol = decodeURIComponent(segments[1]).trim().toUpperCase().slice(0, 24);
+        } catch {
+          symbol = '';
+        }
+      }
       if (symbol) {
         return {
           title: `${symbol} Live Quote, Charts & Analysis — AlphaJournal Markets`,
@@ -693,16 +700,32 @@ export default {
         status: 308,
         duration_ms: Date.now() - startedAt,
       });
-      return Response.redirect(redirectTo, 308);
+      return new Response(null, {
+        status: 308,
+        headers: {
+          Location: redirectTo,
+          'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'DENY',
+          'Referrer-Policy': 'strict-origin-when-cross-origin',
+        },
+      });
     }
 
     const url = requestUrl;
     const host = url.hostname.toLowerCase();
+    const baseSecurityHeaders = {
+      'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'strict-origin-when-cross-origin',
+    };
 
     if (url.pathname === '/robots.txt' && host === `admin.${ROOT_DOMAIN}`) {
       return new Response('User-agent: *\nDisallow: /\n', {
         status: 200,
         headers: {
+          ...baseSecurityHeaders,
           'Content-Type': 'text/plain; charset=utf-8',
           'Cache-Control': 'public, max-age=3600',
         },
@@ -718,7 +741,7 @@ export default {
         });
         return new Response('Not Found', {
           status: 404,
-          headers: { 'X-Robots-Tag': NOINDEX_ROBOTS },
+          headers: { ...baseSecurityHeaders, 'X-Robots-Tag': NOINDEX_ROBOTS },
         });
       }
       const xml = await buildDynamicSitemapXml(env);
@@ -732,6 +755,7 @@ export default {
       return new Response(request.method === 'HEAD' ? null : xml, {
         status: 200,
         headers: {
+          ...baseSecurityHeaders,
           'Content-Type': 'application/xml; charset=utf-8',
           'Cache-Control': 'public, max-age=1800',
         },

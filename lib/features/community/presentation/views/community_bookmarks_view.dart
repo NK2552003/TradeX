@@ -9,6 +9,8 @@ import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_widgets.dart';
 
 /// Private Bookmarks view where saved posts and signals are archived.
+/// Uses the exact same unified [CommunityFeedList] + [CommunityPostCardVariant.feed]
+/// frame and hairline-separated post cards as the primary Community Feed.
 class CommunityBookmarksView extends StatefulWidget {
   const CommunityBookmarksView({
     super.key,
@@ -71,8 +73,8 @@ class _CommunityBookmarksViewState extends State<CommunityBookmarksView> {
   @override
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
-    final isMobile = context.uiRes.isMobile;
-    final bookmarked = widget.repository.bookmarkedPosts;
+    final bool isMobile = context.uiRes.isMobile;
+    final List<CommunityPost> bookmarked = widget.repository.bookmarkedPosts;
 
     if (widget.repository.isLoading && bookmarked.isEmpty) {
       return UiSkeleton.page(
@@ -83,7 +85,7 @@ class _CommunityBookmarksViewState extends State<CommunityBookmarksView> {
       );
     }
 
-    final filtered = bookmarked.where((p) {
+    final List<CommunityPost> filtered = bookmarked.where((CommunityPost p) {
       if (_selectedFilter == 1) {
         return p.tradeSetup != null;
       }
@@ -102,110 +104,102 @@ class _CommunityBookmarksViewState extends State<CommunityBookmarksView> {
       return true;
     }).toList();
 
-    return RefreshIndicator(
-      onRefresh: _refresh,
-      child: SingleChildScrollView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.all(
-          context.sp(isMobile ? theme.spacing.sm : theme.spacing.md),
-        ),
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: context.sz(700)),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                // Header Row
-                Row(
-                  children: <Widget>[
-                    Text(
-                      'Bookmarks',
-                      style: context.uiText.title.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: theme.colors.foreground,
-                      ),
-                    ),
-                    const Spacer(),
-                    if (bookmarked.isNotEmpty)
-                      UiButton(
-                        label: 'Clear all',
-                        variant: UiVariant.ghost,
-                        size: UiSize.sm,
-                        expandOnMobile: false,
-                        onPressed: () {
-                          for (final p in List<CommunityPost>.from(
-                            bookmarked,
-                          )) {
-                            widget.repository.toggleBookmark(p.id);
-                          }
-                          UiToast.show(
-                            context,
-                            title: 'Bookmarks Cleared',
-                            message: 'All bookmarked posts were removed.',
-                            intent: UiIntent.info,
-                          );
-                        },
-                      ),
-                  ],
+    final Widget headerBlock = Padding(
+      padding: EdgeInsets.fromLTRB(
+        isMobile ? context.sp(theme.spacing.md) : context.sp(theme.spacing.sm),
+        context.sp(theme.spacing.sm),
+        isMobile ? context.sp(theme.spacing.md) : context.sp(theme.spacing.sm),
+        context.sp(theme.spacing.sm),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Text(
+                'Bookmarks',
+                style: context.uiText.title.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: theme.colors.foreground,
                 ),
-                SizedBox(height: context.sp(theme.spacing.sm)),
-
-                // Filter tabs
-                CommunityPillTabBar(
-                  tabs: [
-                    'All (${bookmarked.length})',
-                    'Setups',
-                    'Notes',
-                    'Journal',
-                    'Strategies',
-                  ],
-                  selectedIndex: _selectedFilter,
-                  onChanged: (idx) => setState(() => _selectedFilter = idx),
+              ),
+              const Spacer(),
+              if (bookmarked.isNotEmpty)
+                UiButton(
+                  label: 'Clear all',
+                  variant: UiVariant.ghost,
+                  size: UiSize.sm,
+                  expandOnMobile: false,
+                  onPressed: () {
+                    for (final CommunityPost p in List<CommunityPost>.from(
+                      bookmarked,
+                    )) {
+                      widget.repository.toggleBookmark(p.id);
+                    }
+                    UiToast.show(
+                      context,
+                      title: 'Bookmarks Cleared',
+                      message: 'All bookmarked posts were removed.',
+                      intent: UiIntent.info,
+                    );
+                  },
                 ),
-                SizedBox(height: context.sp(theme.spacing.sm)),
-
-                // Privacy Callout
-                UiCallout(
-                  title: 'Private Saves',
-                  message:
-                      'Bookmarks are private. Only you can view your saved setups and notes.',
-                  intent: UiIntent.info,
-                ),
-                SizedBox(height: context.sp(theme.spacing.md)),
-
-                // Empty state or Post List
-                if (filtered.isEmpty)
-                  const CommunityEmptyState(
-                    icon: Icons.bookmark_border_rounded,
-                    title: 'No bookmarks found',
-                    message:
-                        'Tap the bookmark icon on any trade setup or post to save it here for quick reference.',
-                  )
-                else
-                  for (final post in filtered)
-                    Padding(
-                      padding: EdgeInsets.only(
-                        bottom: context.sp(theme.spacing.sm),
-                      ),
-                      child: CommunityPostCard(
-                        post: post,
-                        variant: CommunityPostCardVariant.boxed,
-                        repository: widget.repository,
-                        onTap: () => widget.onPostTap?.call(post),
-                        onLike: () => widget.repository.toggleLike(post.id),
-                        onRepost: () => widget.repository.toggleRepost(post.id),
-                        onBookmark: () =>
-                            widget.repository.toggleBookmark(post.id),
-                        onAuthorTap: widget.onAuthorTap,
-                        onOpenRef: widget.onOpenRef,
-                        onTagTap: widget.onTagTap,
-                      ),
-                    ),
-              ],
-            ),
+            ],
           ),
-        ),
+          SizedBox(height: context.sp(theme.spacing.sm)),
+          CommunityPillTabBar(
+            tabs: <String>[
+              'All (${bookmarked.length})',
+              'Setups',
+              'Notes',
+              'Journal',
+              'Strategies',
+            ],
+            selectedIndex: _selectedFilter,
+            onChanged: (int idx) => setState(() => _selectedFilter = idx),
+          ),
+          SizedBox(height: context.sp(theme.spacing.sm)),
+          const UiCallout(
+            title: 'Private Saves',
+            message:
+                'Bookmarks are private. Only you can view your saved setups and notes.',
+            intent: UiIntent.info,
+          ),
+        ],
+      ),
+    );
+
+    final Widget feed = CommunityFeedList(
+      key: const ValueKey<String>('community-bookmarks-feed-list'),
+      posts: filtered,
+      repository: widget.repository,
+      currentUser: widget.currentUser,
+      framed: true,
+      showAdvertisements: false,
+      header: headerBlock,
+      onRefresh: _refresh,
+      onPostTap: widget.onPostTap,
+      onAuthorTap: widget.onAuthorTap,
+      onOpenRef: widget.onOpenRef,
+      onTagTap: widget.onTagTap,
+      emptyState: const CommunityEmptyState(
+        icon: Icons.bookmark_border_rounded,
+        title: 'No bookmarks found',
+        message:
+            'Tap the bookmark icon on any trade setup or post to save it here for quick reference.',
+      ),
+    );
+
+    if (isMobile) {
+      return feed;
+    }
+
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: context.sz(700)),
+        child: feed,
       ),
     );
   }

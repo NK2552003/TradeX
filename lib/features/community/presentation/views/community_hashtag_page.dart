@@ -182,10 +182,19 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
         ? '${uiCompactNumber(topic.membersCount)} ${topic.membersCount == 1 ? 'member' : 'members'} · $postCount ${postCount == 1 ? 'post' : 'posts'}'
         : '$postCount ${postCount == 1 ? 'discussion' : 'discussions'} · $traderCount ${traderCount == 1 ? 'trader' : 'traders'}';
 
+    final bool isMobile = context.uiRes.isMobile;
+    final EdgeInsets mediaPad = MediaQuery.paddingOf(context);
+    final double topSafePad = isMobile
+        ? mediaPad.top + context.sp(theme.spacing.xs)
+        : 0.0;
+
     if (widget.repository.isLoading && widget.repository.forYouPosts.isEmpty) {
       return Material(
         color: Colors.transparent,
-        child: UiSkeleton.community(tab: 1),
+        child: Padding(
+          padding: EdgeInsets.only(top: topSafePad),
+          child: UiSkeleton.community(tab: 1),
+        ),
       );
     }
 
@@ -194,9 +203,12 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
       child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: kCommunityMaxWidth),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
+          child: Padding(
+            key: const ValueKey<String>('community-hashtag-safe-body'),
+            padding: EdgeInsets.only(top: topSafePad),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
               // Threads-style Topic Hub Header (Screenshot 3)
               Padding(
                 padding: EdgeInsets.fromLTRB(
@@ -361,21 +373,27 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
                 ),
               ),
 
-              // Tab content
+              // Tab content — strip already-consumed top MediaQuery padding so
+              // CommunityFeedList's framed shell doesn't insert a second top gap.
               Expanded(
-                child: IndexedStack(
-                  index: _tabController.index,
-                  children: <Widget>[
-                    _buildPostsList(_postsForTab(0)),
-                    _buildPostsList(_postsForTab(1)),
-                    _buildTradersList(),
-                  ],
+                child: MediaQuery.removePadding(
+                  context: context,
+                  removeTop: isMobile,
+                  child: IndexedStack(
+                    index: _tabController.index,
+                    children: <Widget>[
+                      _buildPostsList(_postsForTab(0)),
+                      _buildPostsList(_postsForTab(1)),
+                      _buildTradersList(),
+                    ],
+                  ),
                 ),
               ),
             ],
           ),
         ),
       ),
+    ),
     );
   }
 
@@ -420,9 +438,7 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
     }
     final UiTheme theme = context.ui;
     final bool isMobile = context.uiRes.isMobile;
-    final double hPad = context.sp(
-      isMobile ? theme.spacing.xs : theme.spacing.sm,
-    );
+    final double hPad = isMobile ? 0.0 : context.sp(theme.spacing.sm);
     final double bottomInset =
         MediaQuery.paddingOf(context).bottom +
         context.sp(isMobile ? theme.spacing.md : theme.spacing.lg);
@@ -460,6 +476,9 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
             );
           },
         );
+        if (isMobile) {
+          return list;
+        }
         final Widget frame = CommunityScrollFramedContainer(
           bottomInsetWhenClosed: bottomInset,
           initiallyClosedBottom: shrinkToContent,

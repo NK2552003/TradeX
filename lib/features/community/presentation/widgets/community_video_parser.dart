@@ -119,38 +119,44 @@ class CommunityVideoParser {
 
     // 4. Twitch (VODs & clips)
     if (host == 'twitch.tv' || host == 'clips.twitch.tv') {
-      final String parent = (webHost != null && webHost.isNotEmpty)
-          ? webHost
+      final String candidateParent = (webHost ?? '').trim().toLowerCase();
+      final String parent = RegExp(r'^[a-z0-9.-]{1,128}$').hasMatch(
+        candidateParent,
+      )
+          ? candidateParent
           : 'localhost';
       if (host == 'clips.twitch.tv' && segs.isNotEmpty) {
         final String clip = segs.first;
+        if (!RegExp(r'^[a-zA-Z0-9_-]{3,120}$').hasMatch(clip)) return null;
         return ParsedCommunityVideo(
           url: trimmed,
           provider: CommunityVideoProvider.twitch,
           videoId: clip,
           embedUrl:
-              'https://clips.twitch.tv/embed?clip=$clip&parent=$parent&autoplay=true',
+              'https://clips.twitch.tv/embed?clip=${Uri.encodeQueryComponent(clip)}&parent=${Uri.encodeQueryComponent(parent)}&autoplay=true',
         );
       }
       if (segs.length >= 2 && segs.first == 'videos') {
         final String vod = segs[1];
+        if (!RegExp(r'^[0-9]{3,20}$').hasMatch(vod)) return null;
         return ParsedCommunityVideo(
           url: trimmed,
           provider: CommunityVideoProvider.twitch,
           videoId: vod,
           embedUrl:
-              'https://player.twitch.tv/?video=$vod&parent=$parent&autoplay=true',
+              'https://player.twitch.tv/?video=${Uri.encodeQueryComponent(vod)}&parent=${Uri.encodeQueryComponent(parent)}&autoplay=true',
         );
       }
     }
 
-    // 5. Direct video file URL (.mp4, .webm, .mov, .m4v, .ogg)
+    // 5. Direct video file URL (.mp4, .webm, .mov, .m4v, .ogg) — HTTPS only
     final String lowerPath = uri.path.toLowerCase();
-    if (lowerPath.endsWith('.mp4') ||
-        lowerPath.endsWith('.webm') ||
-        lowerPath.endsWith('.mov') ||
-        lowerPath.endsWith('.m4v') ||
-        lowerPath.endsWith('.ogg')) {
+    if (uri.scheme.toLowerCase() == 'https' &&
+        (lowerPath.endsWith('.mp4') ||
+            lowerPath.endsWith('.webm') ||
+            lowerPath.endsWith('.mov') ||
+            lowerPath.endsWith('.m4v') ||
+            lowerPath.endsWith('.ogg'))) {
       return ParsedCommunityVideo(
         url: trimmed,
         provider: CommunityVideoProvider.direct,

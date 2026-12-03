@@ -176,3 +176,173 @@ test('Git ignore policy keeps build inputs and excludes local secrets', () => {
     '16caeaf66d57a0d1d2087fef6a97efa62de8da69afa5b908f40db35afc4342da',
   );
 });
+
+test('E2EE private keys are never persisted to cross-subdomain cookies', () => {
+  const pmService = read('lib/core/security/private_message_service.dart');
+  assert.doesNotMatch(pmService, /setFlag\(\s*_handoffKeyCookie/);
+  assert.doesNotMatch(pmService, /setFlag\(\s*_handoffDataCookie/);
+  assert.match(pmService, /removeFlag\(_handoffDataCookie\)/);
+  assert.match(pmService, /removeFlag\(_handoffKeyCookie\)/);
+});
+
+test('Edge Functions enforce JWT auth, paid market entitlements, AI voice quota, server test-mode gate, and constant-time secrets', () => {
+  const configToml = read('supabase/config.toml');
+  assert.match(
+    configToml,
+    /\[functions\.market-quote-proxy\]\s*\nverify_jwt\s*=\s*true/,
+  );
+
+  const marketProxy = read('supabase/functions/market-quote-proxy/index.ts');
+  assert.match(marketProxy, /authenticateMarketCaller/);
+  assert.match(marketProxy, /get_my_admin_access/);
+  assert.match(marketProxy, /FREE_PREVIEW_SYMBOLS/);
+  assert.match(marketProxy, /checkRateLimit/);
+
+  const aiVoice = read('supabase/functions/ai-voice/index.ts');
+  assert.match(aiVoice, /reserve_ai_request/);
+  assert.match(aiVoice, /finish_ai_request/);
+
+  const checkout = read('supabase/functions/create-business-checkout/index.ts');
+  assert.match(checkout, /isTestCheckoutAllowedByServerEnv/);
+
+  const rcWebhook = read('supabase/functions/revenuecat-webhook/index.ts');
+  assert.match(rcWebhook, /timingSafeEqualString/);
+
+  const pushDispatch = read('supabase/functions/push-dispatch/index.ts');
+  assert.match(pushDispatch, /timingSafeEqualString/);
+
+  const aiChat = read('supabase/functions/ai-chat/index.ts');
+  assert.match(aiChat, /ALLOWED_PERSONAS/);
+  assert.doesNotMatch(aiChat, /adminClient\.from\('trader_notes'\)/);
+  assert.doesNotMatch(aiChat, /adminClient\.from\('strategies'\)/);
+
+  const headers = read('web/_headers');
+  assert.doesNotMatch(headers, /connect-src[^;]*\shttps:\s/);
+  assert.doesNotMatch(headers, /connect-src[^;]*\swss:\s/);
+});
+
+test('comprehensive security migration closes critical and high database bypasses', () => {
+  const migration = read(
+    'supabase/migrations/20261203010000_comprehensive_security_hardening.sql',
+  );
+  assert.match(migration, /REVOKE SELECT ON public\.profiles FROM PUBLIC, anon, authenticated/);
+  assert.match(migration, /public\.verify_my_admin_clearance\(p_admin_key text\)/);
+  assert.match(migration, /REVOKE INSERT ON public\.notifications FROM PUBLIC, anon, authenticated/);
+  assert.match(migration, /DROP POLICY IF EXISTS ai_insights_public_read ON public\.ai_insights/);
+  assert.match(migration, /CREATE POLICY organization_members_insert/);
+  assert.match(migration, /tradex_private\.effective_tier\(effective_user_id\)/);
+  assert.match(migration, /OLD\.moderation_status = 'rejected'/);
+  assert.match(migration, /REVOKE INSERT, UPDATE, DELETE ON public\.user_device_sessions/);
+  assert.match(migration, /WHERE id = 'avatars'/);
+  assert.match(migration, /CREATE OR REPLACE FUNCTION public\.approve_affiliate_application[\s\S]*?IF NOT tradex_private\.is_admin\(\)/);
+  assert.match(migration, /CREATE OR REPLACE FUNCTION public\.review_affiliate_application[\s\S]*?IF NOT tradex_private\.is_admin\(\)/);
+  assert.match(migration, /CREATE OR REPLACE FUNCTION private\.provision_profile_for_user/);
+  assert.doesNotMatch(migration, /\(v_meta->>'terms_accepted_at'\)::timestamptz/);
+});
+
+test('release builds silence debug logs, strip debug info/maps, and enforce CI hygiene gates', () => {
+  const mainDart = read('lib/main.dart');
+  assert.match(mainDart, /if \(kReleaseMode\)\s*\{\s*debugPrint = \(String\? message, \{int\? wrapWidth\}\) \{\};/);
+  assert.match(mainDart, /FlutterError\.onError = \(FlutterErrorDetails details\) \{\s*if \(kReleaseMode\) \{\s*return;\s*\}/);
+  assert.match(mainDart, /debugPaintBaselinesEnabled = false;/);
+  assert.match(mainDart, /debugPaintSizeEnabled = false;/);
+  assert.match(mainDart, /debugPaintPointersEnabled = false;/);
+  assert.match(mainDart, /debugRepaintRainbowEnabled = false;/);
+
+  // Ensure no unguarded raw print() calls exist anywhere in lib/
+  const walkDartFiles = (dir) => {
+    const out = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        out.push(...walkDartFiles(full));
+      } else if (entry.isFile() && entry.name.endsWith('.dart')) {
+        out.push(full);
+      }
+    }
+    return out;
+  };
+  for (const dartFile of walkDartFiles(path.join(root, 'lib'))) {
+    const src = fs.readFileSync(dartFile, 'utf8');
+    assert.doesNotMatch(
+      src,
+      /(?<![A-Za-z0-9_.])print\s*\(/,
+      `Unexpected raw print() in ${path.relative(root, dartFile)}`,
+    );
+  }
+
+  const envConfig = read('lib/core/config/env_config.dart');
+  assert.match(envConfig, /revenueCatTestApiKey\s*=>\s*kReleaseMode \? ''/);
+  assert.match(envConfig, /razorpayTestKeyId\s*=>\s*kReleaseMode \? ''/);
+  assert.match(envConfig, /kReleaseMode && liveOrConfigured\.startsWith\('rzp_test_'\)/);
+
+  const androidBuild = read('android/app/build.gradle.kts');
+  assert.match(androidBuild, /isDebuggable = false/);
+  assert.match(androidBuild, /isMinifyEnabled = true/);
+  assert.match(androidBuild, /isShrinkResources = true/);
+
+  const proguard = read('android/app/proguard-rules.pro');
+  assert.match(proguard, /-assumenosideeffects class android\.util\.Log/);
+  assert.match(proguard, /public static int d\(\.\.\.\);/);
+  assert.match(proguard, /public static int v\(\.\.\.\);/);
+
+  for (const xcconfig of [
+    'macos/Runner/Configs/Release.xcconfig',
+    'ios/Flutter/Release.xcconfig',
+  ]) {
+    const content = read(xcconfig);
+    assert.match(content, /DEBUG_INFORMATION_FORMAT = dwarf-with-dsym/, xcconfig);
+    assert.match(content, /DEPLOYMENT_POSTPROCESSING = YES/, xcconfig);
+    assert.match(content, /STRIP_INSTALLED_PRODUCT = YES/, xcconfig);
+    assert.match(content, /COPY_PHASE_STRIP = YES/, xcconfig);
+  }
+
+  const webScript = read('scripts/release/package_web.sh');
+  assert.match(webScript, /--no-source-maps/);
+  assert.match(webScript, /--tree-shake-icons/);
+  assert.match(webScript, /verify_release_hygiene\.py --scrub-web/);
+  assert.match(webScript, /verify_release_hygiene\.py/);
+
+  const hygieneScript = read('scripts/release/verify_release_hygiene.py');
+  assert.match(hygieneScript, /sourceMappingURL/);
+  assert.match(hygieneScript, /\.symbols/);
+  assert.match(hygieneScript, /\.pdb/);
+  assert.match(hygieneScript, /\.dsym/);
+
+  for (const nativeScript of [
+    'scripts/release/package_android.sh',
+    'scripts/release/package_macos.sh',
+    'scripts/release/package_ios.sh',
+    'scripts/release/package_linux.sh',
+  ]) {
+    const content = read(nativeScript);
+    assert.match(content, /--obfuscate/, nativeScript);
+    assert.match(content, /--split-debug-info/, nativeScript);
+    assert.match(content, /--no-obfuscate is forbidden in CI release builds/, nativeScript);
+    assert.match(content, /verify_release_hygiene\.py/, nativeScript);
+  }
+
+  const androidScript = read('scripts/release/package_android.sh');
+  assert.match(androidScript, /mapping\.txt/);
+
+  const winScript = read('scripts/release/package_windows.ps1');
+  assert.match(winScript, /--obfuscate/);
+  assert.match(winScript, /--split-debug-info=/);
+  assert.match(winScript, /-NoObfuscate is forbidden in CI release builds/);
+  assert.match(winScript, /native-pdb/);
+  assert.match(winScript, /verify_release_hygiene\.py/);
+
+  const inno = read('packaging/windows/alphajournal.iss');
+  assert.match(inno, /Excludes:\s*"\*\.pdb/);
+
+  const releaseWorkflow = read('.github/workflows/release.yml');
+  assert.match(releaseWorkflow, /verify_release_hygiene\.py --require-production dist/);
+  assert.match(releaseWorkflow, /verify_release_hygiene\.py --require-production build\/web/);
+
+  const copilotWorkflow = read('.github/workflows/copilot.yml');
+  assert.match(copilotWorkflow, /flutter build web --release --no-source-maps/);
+  assert.match(
+    copilotWorkflow,
+    /verify_release_hygiene\.py --scrub-web --require-production build\/web/,
+  );
+});

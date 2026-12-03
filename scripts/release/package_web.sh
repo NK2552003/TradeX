@@ -28,6 +28,8 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
   python3 scripts/generate_app_update_manifest.py --platform web --check
   flutter pub get
   flutter build web --release \
+    --no-source-maps \
+    --tree-shake-icons \
     --build-name="$VERSION" \
     --build-number="$BUILD_NUMBER" \
     --dart-define="APP_SEMVER_VERSION=${VERSION}" \
@@ -39,6 +41,9 @@ if [[ ! -d "$WEB_DIR" ]]; then
   echo "ERROR: Built web bundle not found at $WEB_DIR" >&2
   exit 1
 fi
+
+echo "==> Scrubbing source maps, WASM symbols, debug artifacts, and OS metadata from $WEB_DIR"
+python3 scripts/release/verify_release_hygiene.py --scrub-web "$WEB_DIR"
 
 TAR_PATH="$DIST_DIR/AlphaJournal-${VERSION}-web.tar.gz"
 ZIP_PATH="$DIST_DIR/AlphaJournal-${VERSION}-web.zip"
@@ -57,6 +62,12 @@ with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compressle
         if item.is_file():
             zf.write(item, item.relative_to(web_dir))
 PY
+
+HYGIENE_ARGS=("$WEB_DIR" "$TAR_PATH" "$ZIP_PATH")
+if [[ "${ENVIRONMENT:-}" == "production" || "${CI:-}" == "true" ]]; then
+  HYGIENE_ARGS=(--require-production "${HYGIENE_ARGS[@]}")
+fi
+python3 scripts/release/verify_release_hygiene.py "${HYGIENE_ARGS[@]}"
 
 ls -lh "$TAR_PATH" "$ZIP_PATH"
 echo "==> Web packaging complete."

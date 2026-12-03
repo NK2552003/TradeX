@@ -41,9 +41,11 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          ENVIRONMENT: production
         run: |
           python3 scripts/prepare_client_config.py
-          flutter build web --release
+          flutter build web --release --no-source-maps --tree-shake-icons
+          python3 scripts/release/verify_release_hygiene.py --scrub-web --require-production build/web
 
   deploy_storage:
     needs: validate

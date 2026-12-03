@@ -26,8 +26,8 @@ class SupabaseAuthBackendService implements AuthRepository {
   factory SupabaseAuthBackendService() => instance;
 
   static const String _profileColumns =
-      'id, handle, email, display_name, role, status, admin_key, '
-      'referral_code, referred_by_code, bio, avatar_url, experience_level, '
+      'id, handle, display_name, role, status, '
+      'referral_code, bio, avatar_url, experience_level, '
       'trading_style, location, website, avg_hold_duration, primary_market, '
       'top_strategy, risk_mantra, public_stats, public_journals, '
       'notification_settings, subscription_tier, followers_count, '
@@ -432,34 +432,115 @@ class SupabaseAuthBackendService implements AuthRepository {
     String targetEmail = cleanInput.toLowerCase();
 
     try {
-      // 1. Resolve email by handle if input starts with @ or is not an email
-      if (cleanInput.startsWith('@') || !cleanInput.contains('@')) {
-        final rawHandle = cleanInput.replaceAll('@', '');
-        final formattedHandle = '@$rawHandle';
-        var profileRes = await client
-            .from('profiles')
-            .select('email')
-            .ilike('handle', formattedHandle)
-            .maybeSingle();
-        profileRes ??= await client
-            .from('profiles')
-            .select('email')
-            .ilike('handle', rawHandle)
-            .maybeSingle();
+      AuthResponse authResponse;
 
-        if (profileRes == null || profileRes['email'] == null) {
+      // 1. Handle / username sign-in: authenticate server-side via the
+      //    `auth-handle-signin` Edge Function so `profiles.email` is never
+      //    exposed to unauthenticated callers.
+      if (cleanInput.startsWith('@') || !cleanInput.contains('@')) {
+        final rawHandle = cleanInput.replaceFirst(RegExp(r'^@+'), '').trim();
+        final validHandle = RegExp(r'^[a-zA-Z0-9_.-]{2,39}$');
+        if (!validHandle.hasMatch(rawHandle)) {
           return AuthResult.failure(
-            'No account found with Handler ID $formattedHandle.',
+            'Enter a valid email address or @handle to sign in.',
           );
         }
-        targetEmail = profileRes['email'] as String;
-      }
+        final formattedHandle = '@$rawHandle';
+        AuthResponse? edgeAuth;
+        var functionMissing = false;
 
-      // 2. Perform Supabase SignIn with Password
-      final authResponse = await client.auth.signInWithPassword(
-        email: targetEmail,
-        password: password,
-      );
+        try {
+          final fnRes = await client.functions.invoke(
+            'auth-handle-signin',
+            body: <String, dynamic>{
+              'handle': formattedHandle,
+              'password': password,
+            },
+          );
+          final data = fnRes.data;
+          if (data is Map) {
+            final refreshToken = data['refresh_token']?.toString() ?? '';
+            final accessToken = data['access_token']?.toString();
+            if (refreshToken.isNotEmpty) {
+              edgeAuth = await client.auth.setSession(
+                refreshToken,
+                accessToken: (accessToken != null && accessToken.isNotEmpty)
+                    ? accessToken
+                    : null,
+              );
+            }
+          }
+          if (edgeAuth == null) {
+            return AuthResult.failure('Invalid login credentials.');
+          }
+        } on FunctionException catch (fe) {
+          if (fe.status == 404) {
+            functionMissing = true;
+          } else {
+            final details = fe.details;
+            final errCode = details is Map
+                ? (details['error_code']?.toString() ?? '')
+                : '';
+            final errMsg = details is Map
+                ? (details['error']?.toString() ?? '')
+                : '';
+            if (errCode == 'email_not_confirmed') {
+              return AuthResult.failure(
+                errMsg.isNotEmpty
+                    ? errMsg
+                    : 'Please verify your email address before signing in.',
+                errorCode: 'email_not_confirmed',
+              );
+            }
+            return AuthResult.failure(
+              errMsg.isNotEmpty ? errMsg : 'Invalid login credentials.',
+            );
+          }
+        }
+
+        if (edgeAuth != null) {
+          authResponse = edgeAuth;
+          targetEmail = authResponse.user?.email ?? targetEmail;
+        } else if (functionMissing) {
+          // Compatibility path ONLY when `auth-handle-signin` has not yet been
+          // deployed to the target Supabase project. On hardened databases where
+          // `profiles.email` is revoked from anon, Postgres rejects this query
+          // and the catch block directs the user to email sign-in.
+          try {
+            var profileRes = await client
+                .from('profiles')
+                .select('email')
+                .ilike('handle', formattedHandle)
+                .maybeSingle();
+            profileRes ??= await client
+                .from('profiles')
+                .select('email')
+                .ilike('handle', rawHandle)
+                .maybeSingle();
+            final resolvedEmail = profileRes?['email']?.toString().trim() ?? '';
+            if (resolvedEmail.isEmpty) {
+              return AuthResult.failure('Invalid login credentials.');
+            }
+            targetEmail = resolvedEmail.toLowerCase();
+            authResponse = await client.auth.signInWithPassword(
+              email: targetEmail,
+              password: password,
+            );
+          } on PostgrestException {
+            return AuthResult.failure(
+              'Handle sign-in requires the auth-handle-signin service. Please sign in with your email address.',
+            );
+          }
+        } else {
+          return AuthResult.failure('Invalid login credentials.');
+        }
+      } else {
+        // 2. Standard Email + Password SignIn
+        authResponse = await client.auth.signInWithPassword(
+          email: targetEmail,
+          password: password,
+        );
+      }
 
       final user = authResponse.user;
       if (user == null) {
@@ -478,12 +559,15 @@ class SupabaseAuthBackendService implements AuthRepository {
 
       UserProfileModel userProfile;
       if (profileData != null) {
-        userProfile = UserProfileModel.fromJson(profileData);
+        userProfile = UserProfileModel.fromJson(<String, dynamic>{
+          ...profileData,
+          'email': user.email ?? targetEmail,
+        });
       } else {
         userProfile = UserProfileModel(
           id: user.id,
           handle: (user.userMetadata?['handle'] as String?) ?? '@trader',
-          email: targetEmail,
+          email: user.email ?? targetEmail,
           displayName:
               (user.userMetadata?['display_name'] as String?) ?? 'Trader',
           role: UserRole.customer,
@@ -499,7 +583,7 @@ class SupabaseAuthBackendService implements AuthRepository {
         }
       }
 
-      // 4. Validate Admin Role Requirement & Security Clearance Key
+      // 4. Validate Admin Role Requirement & Server-Side Clearance Key
       if (role == UserRole.userAdmin) {
         if (userProfile.role != UserRole.userAdmin) {
           return AuthResult.failure(
@@ -507,8 +591,19 @@ class SupabaseAuthBackendService implements AuthRepository {
           );
         }
         final suppliedKey = adminKey?.trim() ?? '';
-        final expectedKey = userProfile.adminKey?.trim() ?? '';
-        if (expectedKey.isEmpty || suppliedKey != expectedKey) {
+        bool clearanceVerified = false;
+        if (suppliedKey.isNotEmpty) {
+          try {
+            final dynamic rpcResult = await client.rpc(
+              'verify_my_admin_clearance',
+              params: <String, dynamic>{'p_admin_key': suppliedKey},
+            );
+            clearanceVerified = rpcResult == true;
+          } catch (_) {
+            clearanceVerified = false;
+          }
+        }
+        if (!clearanceVerified) {
           return AuthResult.failure(
             'Invalid Admin Security Clearance Key for this administrator account.',
             errorCode: 'invalid_admin_key',

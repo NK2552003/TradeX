@@ -440,9 +440,11 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
                                                         : theme.spacing.xl),
                                             ),
                                           ),
-                                          child: _buildFormColumn(
-                                            context,
-                                            isMobile: responsive.isMobile,
+                                          child: Center(
+                                            child: _buildFormColumn(
+                                              context,
+                                              isMobile: responsive.isMobile,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -563,15 +565,17 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
           SizedBox(height: context.sp(theme.spacing.xl)),
           Text(
             'Private messaging',
+            textAlign: TextAlign.center,
             style: context.uiText.display.copyWith(
               fontSize: 28.0,
-              fontWeight: FontWeight.w400,
+              fontWeight: FontWeight.w600,
               letterSpacing: -0.5,
             ),
           ),
           SizedBox(height: context.sp(theme.spacing.xxs)),
           Text(
             'Checking your encrypted messaging identity…',
+            textAlign: TextAlign.center,
             style: context.uiText.body.copyWith(
               color: colors.foregroundMuted,
               fontSize: 13.5,
@@ -622,21 +626,21 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
         _buildHeader(context, isMobile: isMobile),
         SizedBox(height: context.sp(theme.spacing.xl)),
         Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: <Widget>[
             Text(
               heading,
-              textAlign: TextAlign.left,
+              textAlign: TextAlign.center,
               style: context.uiText.display.copyWith(
                 fontSize: 28.0,
-                fontWeight: FontWeight.w400,
+                fontWeight: FontWeight.w600,
                 letterSpacing: -0.5,
               ),
             ),
             SizedBox(height: context.sp(theme.spacing.xxs)),
             Text(
               subtitle,
-              textAlign: TextAlign.left,
+              textAlign: TextAlign.center,
               style: context.uiText.body.copyWith(
                 color: colors.foregroundMuted,
                 fontSize: 13.5,
@@ -862,12 +866,11 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
               intent: UiIntent.warning,
               size: UiSize.md,
               expand: true,
+              alignment: Alignment.center,
               onPressed: _loading ? null : _enterResetMode,
             ),
           ],
-          SizedBox(height: context.sp(theme.spacing.lg)),
-          const UiDivider(label: 'Need another option?'),
-          SizedBox(height: context.sp(theme.spacing.md)),
+          UiDivider(label: 'Need another option?', spacing: theme.spacing.lg),
           Row(
             children: <Widget>[
               Expanded(
@@ -913,12 +916,14 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
           if (widget.onExit != null && widget.onLogout != null) ...<Widget>[
             SizedBox(height: context.sp(theme.spacing.sm)),
             UiButton(
+              key: const ValueKey<String>('private-messaging-sign-out-button'),
               label: 'Sign out',
               leadingIcon: Icons.logout_rounded,
               variant: UiVariant.ghost,
               intent: UiIntent.neutral,
               size: UiSize.sm,
               expand: true,
+              alignment: Alignment.center,
               onPressed: _loading ? null : widget.onLogout,
             ),
           ],

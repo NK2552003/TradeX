@@ -21,6 +21,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ "${CI:-}" == "true" && "$OBFUSCATE" -ne 1 ]]; then
+  echo "ERROR: --no-obfuscate is forbidden in CI release builds." >&2
+  exit 1
+fi
+
 VERSION="$(python3 scripts/release/version_manager.py show --format semver)"
 BUILD_NUMBER="$(python3 -c 'import json, subprocess; print(json.loads(subprocess.check_output(["python3", "scripts/release/version_manager.py", "show"]))["build_number"])')"
 
@@ -48,6 +53,7 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
 
   BUILD_ARGS=(
     build macos --release
+    --tree-shake-icons
     "--build-name=${VERSION}"
     "--build-number=${BUILD_NUMBER}"
     "--dart-define=APP_SEMVER_VERSION=${VERSION}"
@@ -65,6 +71,19 @@ APP_PATH="$ROOT_DIR/build/macos/Build/Products/Release/AlphaJournal.app"
 if [[ ! -d "$APP_PATH" ]]; then
   echo "ERROR: Built app not found at $APP_PATH" >&2
   exit 1
+fi
+
+# Collect any external Xcode dSYM bundles into private symbols archive and
+# scrub debug symbols / OS junk from the app bundle BEFORE code signing.
+RELEASE_PRODUCTS_DIR="$(dirname "$APP_PATH")"
+if compgen -G "$RELEASE_PRODUCTS_DIR/*.dSYM" >/dev/null; then
+  mkdir -p "$SYMBOLS_WORK/dSYMs"
+  cp -R "$RELEASE_PRODUCTS_DIR"/*.dSYM "$SYMBOLS_WORK/dSYMs/"
+fi
+find "$APP_PATH" -type d \( -name '*.dSYM' -o -name '__MACOSX' \) -exec rm -rf {} +
+find "$APP_PATH" -type f \( -name '*.symbols' -o -name '*.map' -o -name '.DS_Store' \) -delete
+if command -v xattr >/dev/null 2>&1; then
+  xattr -cr "$APP_PATH" 2>/dev/null || true
 fi
 
 # Detect actual built Mach-O architecture (universal arm64+x86_64 vs single arch)
@@ -100,10 +119,10 @@ ZIP_NAME="AlphaJournal-${VERSION}-macos-${ARCH}${SIGNED_SUFFIX}.zip"
 DMG_PATH="$DIST_DIR/$DMG_NAME"
 ZIP_PATH="$DIST_DIR/$ZIP_NAME"
 
-# Build portable .zip archive preserving macOS resource forks & symlinks
+# Build portable .zip archive preserving symlinks without __MACOSX detritus
 echo "==> Creating portable macOS ZIP: $ZIP_NAME"
 rm -f "$ZIP_PATH"
-ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_PATH"
+ditto -c -k --norsrc --keepParent "$APP_PATH" "$ZIP_PATH"
 
 # Stage DMG payload with Applications symlink, install note, and volume icon
 STAGE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/alphajournal-dmg.XXXXXX")"
@@ -170,6 +189,12 @@ hdiutil verify "$DMG_PATH"
 if [[ -d "$SYMBOLS_WORK" ]] && [[ -n "$(ls -A "$SYMBOLS_WORK" 2>/dev/null)" ]]; then
   tar -czf "$SYMBOLS_OUT_DIR/AlphaJournal-${VERSION}-macos-${ARCH}-symbols.tar.gz" -C "$SYMBOLS_WORK" .
 fi
+
+HYGIENE_ARGS=("$ZIP_PATH" "$DMG_PATH")
+if [[ "${ENVIRONMENT:-}" == "production" || "${CI:-}" == "true" ]]; then
+  HYGIENE_ARGS=(--require-production "${HYGIENE_ARGS[@]}")
+fi
+python3 scripts/release/verify_release_hygiene.py "${HYGIENE_ARGS[@]}"
 
 ls -lh "$DMG_PATH" "$ZIP_PATH"
 echo "==> macOS packaging complete."

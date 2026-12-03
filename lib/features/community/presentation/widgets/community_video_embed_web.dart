@@ -112,6 +112,10 @@ class _CommunityVideoEmbedState extends State<CommunityVideoEmbed> {
         ..style.border = 'none'
         ..style.borderRadius = '14px'
         ..style.backgroundColor = '#000000';
+      iframe.setAttribute(
+        'sandbox',
+        'allow-scripts allow-same-origin allow-presentation allow-popups',
+      );
       iframe.setAttribute('frameborder', '0');
       iframe.setAttribute('allowfullscreen', 'true');
       iframe.setAttribute('webkitallowfullscreen', 'true');

@@ -198,12 +198,10 @@ class LegalConsentRepositoryImpl implements LegalConsentRepository {
 
           if (remoteDob == null) {
             try {
-              final profileRow = await client
-                  .from('profiles')
-                  .select('date_of_birth')
-                  .eq('id', targetUserId)
-                  .maybeSingle();
-              final profileDobRaw = profileRow?['date_of_birth']?.toString();
+              final dynamic profileRow = await client.rpc('get_my_profile');
+              final profileDobRaw = profileRow is Map
+                  ? profileRow['date_of_birth']?.toString()
+                  : null;
               if (profileDobRaw != null && profileDobRaw.isNotEmpty) {
                 remoteDob = LegalConsentConstants.parseDateOfBirth(
                   profileDobRaw,

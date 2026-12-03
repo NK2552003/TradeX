@@ -37,9 +37,10 @@ verify_jwt = true
 [functions.create-business-checkout]
 verify_jwt = true
 
-# Public/authenticated market quote proxy with server-side cache and strict CORS.
+# Authenticated market quote proxy with server-side entitlement enforcement,
+# rate limiting, caching, and strict CORS.
 [functions.market-quote-proxy]
-verify_jwt = false
+verify_jwt = true
 
 # A scheduler-only secret is independently checked by the handler.
 [functions.push-dispatch]
@@ -51,4 +52,9 @@ verify_jwt = false
 
 # RevenueCat authenticates requests using the configured webhook bearer token.
 [functions.revenuecat-webhook]
+verify_jwt = false
+
+# Public username/handle password sign-in proxy; enforces strict CORS, rate
+# limiting, and generic errors so profiles.email is never exposed to anon callers.
+[functions.auth-handle-signin]
 verify_jwt = false

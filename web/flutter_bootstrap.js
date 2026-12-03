@@ -66,7 +66,12 @@
       if (!reloaded) _flutter.loader.load();
     })
     .catch(error => {
-      console.warn('Legacy Flutter worker cleanup failed:', error);
+      if (
+        window.location.hostname === 'localhost' ||
+        window.location.hostname === '127.0.0.1'
+      ) {
+        console.warn('Legacy Flutter worker cleanup failed:', error);
+      }
       _flutter.loader.load();
     });
 })();

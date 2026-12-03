@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsPreflightResponse, withCorsHeaders } from '../_shared/cors.ts';
 import { createEdgeRequestLogger, describeError } from '../_shared/logger.ts';
+import { cleanEnvSecret, resolveOpenAiKeys } from '../_shared/openai_keys.ts';
 
 const headers = {
   'Content-Type': 'application/json',
@@ -247,9 +248,9 @@ async function handleNoteRefactorRequest(
   });
 
   // 8. LLM invocation via OpenAI, Gemini or OpenRouter with headers and timeout signals
-  const openAiApiKey = Deno.env.get('OPEN_AI_KEY') ?? Deno.env.get('OPENAI_API_KEY');
-  const geminiApiKey = Deno.env.get('GEMINI_API_KEY');
-  const openRouterApiKey = Deno.env.get('OPENROUTER_API_KEY');
+  const openAiApiKey = resolveOpenAiKeys(Deno.env.get)[0];
+  const geminiApiKey = cleanEnvSecret(Deno.env.get('GEMINI_API_KEY'));
+  const openRouterApiKey = cleanEnvSecret(Deno.env.get('OPENROUTER_API_KEY'));
 
   const systemPrompt = `You are AlphaJournal Copilot, an elite quantitative financial analyst and disciplined trading performance coach.
 Your task is to refine, enhance, or restructure the trader's note content according to their instructions.

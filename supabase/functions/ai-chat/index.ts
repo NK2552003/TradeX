@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { corsPreflightResponse, withCorsHeaders } from '../_shared/cors.ts';
 import { createEdgeRequestLogger, describeError } from '../_shared/logger.ts';
+import { cleanEnvSecret, resolveOpenAiKeys } from '../_shared/openai_keys.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
@@ -180,13 +181,13 @@ async function handleAiChatRequest(
 
     const [notesRes, tradesRes, strategiesRes] = await Promise.all([
       noteIds.length > 0
-        ? adminClient.from('trader_notes').select('id, user_id, title, content, is_public').in('id', noteIds)
+        ? userClient.from('trader_notes').select('id, user_id, title, content, is_public, admin_hidden').in('id', noteIds)
         : Promise.resolve({ data: [] }),
       journalIds.length > 0
-        ? adminClient.from('journal_entries').select('id, user_id, ticker, side, entry_price, exit_price, pnl, notes').in('id', journalIds)
+        ? userClient.from('journal_entries').select('id, user_id, ticker, side, entry_price, exit_price, pnl, notes').in('id', journalIds)
         : Promise.resolve({ data: [] }),
       strategyIds.length > 0
-        ? adminClient.from('strategies').select('id, user_id, name, content, is_public').in('id', strategyIds)
+        ? userClient.from('strategies').select('id, user_id, name, content, visibility, admin_hidden').in('id', strategyIds)
         : Promise.resolve({ data: [] }),
     ]);
 
@@ -197,7 +198,7 @@ async function handleAiChatRequest(
     for (const ref of normalizedRefs) {
       if (ref.kind === 'note') {
         const note = notesById.get(ref.id);
-        if (note && (note.user_id === user.id || note.is_public)) {
+        if (note && (note.user_id === user.id || (note.is_public === true && note.admin_hidden !== true))) {
           authorizedContexts.push(`[Note: ${note.title}]\n${note.content}`);
           sources.push({ kind: 'note', id: note.id, title: note.title });
         }
@@ -211,11 +212,40 @@ async function handleAiChatRequest(
         }
       } else if (ref.kind === 'strategy') {
         const strat = strategiesById.get(ref.id);
-        if (strat && (strat.user_id === user.id || strat.is_public)) {
+        if (strat && (strat.user_id === user.id || (strat.visibility === 'public' && strat.admin_hidden !== true))) {
           authorizedContexts.push(`[Strategy Playbook: ${strat.name}]\n${strat.content}`);
           sources.push({ kind: 'strategy', id: strat.id, title: strat.name });
         }
       }
+    }
+  }
+
+  // Strictly allowlist persona so untrusted strings cannot inject system-prompt directives.
+  const ALLOWED_PERSONAS = new Set([
+    'swing',
+    'scalper',
+    'macro',
+    'options',
+    'fundamental',
+    'quant',
+    'risk',
+    'educator',
+    'general',
+  ]);
+  const safePersona = typeof persona === 'string' && ALLOWED_PERSONAS.has(persona.trim().toLowerCase())
+    ? persona.trim().toLowerCase()
+    : 'swing';
+
+  // Verify caller owns any supplied threadId before reserving quota or appending.
+  if (threadId) {
+    const { data: ownedThread, error: threadError } = await userClient
+      .from('ai_threads')
+      .select('id')
+      .eq('id', threadId)
+      .eq('user_id', user.id)
+      .maybeSingle();
+    if (threadError || !ownedThread) {
+      return jsonReply(403, { error: 'Conversation thread not accessible.' });
     }
   }
 
@@ -226,7 +256,7 @@ async function handleAiChatRequest(
     p_kind: 'chat',
     p_prompt: message,
     p_thread: threadId,
-    p_persona: persona,
+    p_persona: safePersona,
   });
   if (reserveError) {
     console.error('Quota recording failed:', reserveError.code, reserveError.message);
@@ -240,14 +270,14 @@ async function handleAiChatRequest(
   }
   const requestId = typeof reservation?.request_id === 'string' ? reservation.request_id : null;
 
-  // 4. Ensure thread exists or create it
+  // 4. Ensure thread exists or create it via authenticated userClient
   if (!threadId) {
     threadId = crypto.randomUUID();
-    await adminClient.from('ai_threads').insert({
+    await userClient.from('ai_threads').insert({
       id: threadId,
       user_id: user.id,
       title: 'Private AI conversation',
-      persona,
+      persona: safePersona,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     });
@@ -256,12 +286,12 @@ async function handleAiChatRequest(
   // Conversation content is retained only by the encrypted client workspace.
 
   // 5. Select provider and model (OpenAI preferred: gpt-4.1-mini)
-  const openAiApiKey = Deno.env.get('OPEN_AI_KEY') ?? Deno.env.get('OPENAI_API_KEY');
-  const geminiApiKey = Deno.env.get('GEMINI_API_KEY');
-  const openRouterApiKey = Deno.env.get('OPENROUTER_API_KEY');
+  const openAiApiKey = resolveOpenAiKeys(Deno.env.get)[0];
+  const geminiApiKey = cleanEnvSecret(Deno.env.get('GEMINI_API_KEY'));
+  const openRouterApiKey = cleanEnvSecret(Deno.env.get('OPENROUTER_API_KEY'));
 
   const systemPrompt = `You are AlphaJournal Institutional AI Copilot, an elite Perplexity-style market & research intelligence engine for serious traders.
-Persona mode: ${persona}
+Persona mode: ${safePersona}
 Directives:
 1. Lead with a crisp Direct Answer grounded strictly in supplied context or verified facts; cite external URLs as [Title](https://...) without ever inventing URLs or live market quotes.
 2. Enrich entities and research with fenced JSON visual cards using clean Markdown + structured blocks (\`\`\`company, \`\`\`person, \`\`\`news, \`\`\`compare, \`\`\`timeline, \`\`\`setup, \`\`\`verdict, \`\`\`factbox, \`\`\`faq, \`\`\`checklist, \`\`\`quote, \`\`\`earnings, \`\`\`financials, \`\`\`macro, \`\`\`ratings, \`\`\`screener, \`\`\`sentiment, \`\`\`product, \`\`\`media, \`\`\`formula, \`\`\`research_steps, \`\`\`kpi, \`\`\`candle, \`\`\`chart) whenever helpful, keeping numbers rigorous.

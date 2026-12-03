@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.118.0';
 import { corsPreflightResponse, withCorsHeaders } from '../_shared/cors.ts';
 import { createEdgeRequestLogger, describeError } from '../_shared/logger.ts';
+import { BodyTooLargeError, readBoundedText } from '../_shared/security.ts';
 
 const headers = {
   'Content-Type': 'application/json',
@@ -46,8 +47,7 @@ async function executeDeletionRequest(
 
   let requestId: string, confirmation: string, reason: string;
   try {
-    const text = await request.text();
-    if (text.length > 10000) return reply(400, { error: 'Request is too large.' });
+    const text = await readBoundedText(request, 10_000);
     const body = JSON.parse(text);
     if (typeof body.request_id !== 'string' || typeof body.confirmation !== 'string' || typeof body.reason !== 'string') {
       return reply(400, { error: 'Deletion request, confirmation and reason are required.' });
@@ -58,7 +58,10 @@ async function executeDeletionRequest(
     if (!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(requestId) || reason.length < 3 || reason.length > 2000) {
       return reply(400, { error: 'Invalid deletion request or reason.' });
     }
-  } catch { return reply(400, { error: 'Invalid request.' }); }
+  } catch (err) {
+    if (err instanceof BodyTooLargeError) return reply(413, { error: 'Request is too large.' });
+    return reply(400, { error: 'Invalid request.' });
+  }
 
   const account = createClient(url, anonKey, {
     global: { fetch: send, headers: { Authorization: authorization } },

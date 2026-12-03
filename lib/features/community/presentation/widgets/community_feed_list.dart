@@ -36,6 +36,8 @@ class CommunityFeedList extends StatelessWidget {
     this.onQuote,
     this.onRefresh,
     this.onScrolledPastHeaderChanged,
+    this.inlineCarouselBuilder,
+    this.inlineCarouselAfterIndex = 1,
     this.padding,
     this.emptyState,
   });
@@ -64,6 +66,11 @@ class CommunityFeedList extends StatelessWidget {
   /// returns back to the top (`false`). Used on desktop to reveal the floating
   /// `+` Create Post button while the top composer starter collapses away.
   final ValueChanged<bool>? onScrolledPastHeaderChanged;
+
+  /// Optional inline discovery carousel (e.g. "Suggested for you") injected
+  /// after [inlineCarouselAfterIndex] (or after the final post if fewer exist).
+  final WidgetBuilder? inlineCarouselBuilder;
+  final int inlineCarouselAfterIndex;
   final EdgeInsetsGeometry? padding;
   final Widget? emptyState;
 
@@ -88,12 +95,18 @@ class CommunityFeedList extends StatelessWidget {
         padding?.resolve(Directionality.of(context)) ?? EdgeInsets.zero;
     final EdgeInsets mediaPad = MediaQuery.paddingOf(context);
     final double topOffset = mediaPad.top + resolvedPad.top;
-    final double leftInset = resolvedPad.left > 0
-        ? resolvedPad.left
-        : context.sp(isMobile ? theme.spacing.xs : theme.spacing.sm);
-    final double rightInset = resolvedPad.right > 0
-        ? resolvedPad.right
-        : context.sp(isMobile ? theme.spacing.xs : theme.spacing.sm);
+    // On mobile screens, attach the feed edge-to-edge full width with clean
+    // horizontal hairline dividers rather than framing inside side margins.
+    final double leftInset = isMobile
+        ? 0.0
+        : (resolvedPad.left > 0
+              ? resolvedPad.left
+              : context.sp(theme.spacing.sm));
+    final double rightInset = isMobile
+        ? 0.0
+        : (resolvedPad.right > 0
+              ? resolvedPad.right
+              : context.sp(theme.spacing.sm));
 
     return _CollapsibleHeaderFramedShell(
       topOffset: topOffset,
@@ -111,16 +124,31 @@ class CommunityFeedList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
-    final double topEdgeOffset = (padding is EdgeInsets)
-        ? (padding as EdgeInsets).top
-        : 0.0;
+    final bool isMobile = context.uiRes.isMobile;
+    final EdgeInsets resolvedPad =
+        padding?.resolve(Directionality.of(context)) ?? EdgeInsets.zero;
+    final EdgeInsets mediaPad = MediaQuery.paddingOf(context);
+    final double topEdgeOffset = isMobile
+        ? mediaPad.top + resolvedPad.top
+        : resolvedPad.top;
+    final double mobileBottomInset =
+        mediaPad.bottom +
+        (resolvedPad.bottom > 0
+            ? resolvedPad.bottom
+            : context.sp(theme.spacing.xl));
     final bool effectiveLoading =
         isLoading || (repository?.isLoading == true && posts.isEmpty);
 
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
+        // On mobile screens, never use a sticky/clipped scroll frame: let the
+        // entire feed (tabs, composer, posts) scroll freely behind the floating
+        // translucent header and bottom dock.
         final bool useStickyFrame =
-            framed && constraints.hasBoundedHeight && constraints.maxHeight > 220;
+            !isMobile &&
+            framed &&
+            constraints.hasBoundedHeight &&
+            constraints.maxHeight > 220;
         final bool showHeaderAboveFrame =
             useStickyFrame && header != null && constraints.maxHeight >= 340;
         final double framedBottomInset = useStickyFrame
@@ -128,7 +156,12 @@ class CommunityFeedList extends StatelessWidget {
             : 0.0;
         final EdgeInsetsGeometry innerScrollPadding = useStickyFrame
             ? EdgeInsets.only(bottom: framedBottomInset)
-            : (padding ?? EdgeInsets.zero);
+            : (isMobile
+                  ? EdgeInsets.only(
+                      top: topEdgeOffset,
+                      bottom: mobileBottomInset,
+                    )
+                  : (padding ?? EdgeInsets.zero));
 
         // 1. Loading skeletons
         if (effectiveLoading && posts.isEmpty) {
@@ -233,7 +266,7 @@ class CommunityFeedList extends StatelessWidget {
                 onRefresh: onRefresh!,
                 child: ListView(
                   controller: controller,
-                  padding: padding,
+                  padding: innerScrollPadding,
                   physics: const AlwaysScrollableScrollPhysics(),
                   children: <Widget>[
                     empty,
@@ -261,7 +294,7 @@ class CommunityFeedList extends StatelessWidget {
 
           final emptyContent = ListView(
             controller: controller,
-            padding: padding,
+            padding: innerScrollPadding,
             physics: const AlwaysScrollableScrollPhysics(),
             children: <Widget>[
               header!,
@@ -366,6 +399,15 @@ class CommunityFeedList extends StatelessWidget {
               );
             }
 
+            final int effectiveCarouselIndex = posts.isEmpty
+                ? -1
+                : inlineCarouselAfterIndex.clamp(0, posts.length - 1);
+            final Widget? inlineCarousel =
+                inlineCarouselBuilder != null &&
+                    index == effectiveCarouselIndex
+                ? inlineCarouselBuilder!(ctx)
+                : null;
+
             final Widget postEntry = Column(
               children: <Widget>[
                 if (!isFirst) const UiDivider(spacing: 0),
@@ -384,6 +426,7 @@ class CommunityFeedList extends StatelessWidget {
                   onOpenRef: onOpenRef,
                   onQuote: onQuote,
                 ),
+                ?inlineCarousel,
                 if (adSlot != null) ...<Widget>[
                   const UiDivider(spacing: 0),
                   adSlot,
@@ -398,19 +441,29 @@ class CommunityFeedList extends StatelessWidget {
               final Color frameBorderColor = itemTheme.colors.border.withValues(
                 alpha: 0.72,
               );
-              final double frameRadius = ctx.sz(20);
-              final double horizontalInset = ctx.sp(
-                ctx.uiRes.isMobile
-                    ? itemTheme.spacing.xs
-                    : itemTheme.spacing.sm,
-              );
-              final BorderRadius itemRadius = BorderRadius.vertical(
-                top: isFirst ? Radius.circular(frameRadius) : Radius.zero,
-                bottom: isLast ? Radius.circular(frameRadius) : Radius.zero,
-              );
               final BorderSide side = BorderSide(
                 color: frameBorderColor,
                 width: itemTheme.borders.hairline,
+              );
+              if (ctx.uiRes.isMobile) {
+                return DecoratedBox(
+                  key: isFirst
+                      ? const ValueKey<String>('community-feed-inner-frame')
+                      : null,
+                  decoration: BoxDecoration(
+                    color: Colors.transparent,
+                    border: Border(
+                      top: isFirst ? side : BorderSide.none,
+                    ),
+                  ),
+                  child: postEntry,
+                );
+              }
+              final double frameRadius = ctx.sz(20);
+              final double horizontalInset = ctx.sp(itemTheme.spacing.sm);
+              final BorderRadius itemRadius = BorderRadius.vertical(
+                top: isFirst ? Radius.circular(frameRadius) : Radius.zero,
+                bottom: isLast ? Radius.circular(frameRadius) : Radius.zero,
               );
               return Padding(
                 padding: EdgeInsets.only(
@@ -462,6 +515,18 @@ class CommunityFeedList extends StatelessWidget {
             shrinkToContent: shrinkToContent,
             outerHeader: showHeaderAboveFrame ? header : null,
             innerScrollable: list,
+          );
+        }
+
+        if (onScrolledPastHeaderChanged != null) {
+          return NotificationListener<ScrollNotification>(
+            onNotification: (ScrollNotification n) {
+              if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+                onScrolledPastHeaderChanged!(n.metrics.pixels > 44);
+              }
+              return false;
+            },
+            child: list,
           );
         }
 

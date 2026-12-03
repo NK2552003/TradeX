@@ -2,7 +2,14 @@ import { freshnessInstructions, needsFreshResearch, RESEARCH_PANEL_PROTOCOL } fr
 import { createClient } from 'npm:@supabase/supabase-js@2.118.0';
 import { corsPreflightResponse, withCorsHeaders } from '../_shared/cors.ts';
 import { createEdgeRequestLogger, describeError } from '../_shared/logger.ts';
-import { generateResponses, type ProviderResult } from './responses.ts';
+import { cleanEnvSecret, resolveOpenAiKeys } from '../_shared/openai_keys.ts';
+import { BodyTooLargeError, readBoundedText } from '../_shared/security.ts';
+import {
+  generateResponses,
+  OpenAiKeyInvalidError,
+  OpenAiQuotaError,
+  type ProviderResult,
+} from './responses.ts';
 import {
   buildProviderMessages,
   type GatewayAttachment as Attachment,
@@ -28,13 +35,18 @@ async function generate(
   messages: Message[], maxTokens: number, temperature: number,
   env: (name: string) => string | undefined, send: typeof fetch,
   attachments: Attachment[] = [],
+  options: { skipOpenAi?: boolean } = {},
 ): Promise<ProviderResult> {
+  const openAiKeys = options.skipOpenAi ? [] : resolveOpenAiKeys(env);
+  const openAiModel = cleanEnvSecret(env('OPENAI_MODEL')) || 'gpt-4.1-mini';
   const candidates = [
-    { provider: 'openrouter', key: env('OPENROUTER_API_KEY'), model: env('OPENROUTER_MODEL') || 'openrouter/free', url: 'https://openrouter.ai/api/v1/chat/completions' },
-    { provider: 'gemini', key: env('GEMINI_API_KEY'), model: env('GEMINI_MODEL') || 'gemini-2.5-flash', url: '' },
-    { provider: 'openai', key: env('OPENAI_API_KEY') ?? env('OPEN_AI_KEY'), model: env('OPENAI_MODEL') || 'gpt-4.1-mini', url: 'https://api.openai.com/v1/chat/completions' },
-    { provider: 'openai', key: env('OPENAI_API_KEY') ?? env('OPEN_AI_KEY'), model: 'gpt-4o-mini', url: 'https://api.openai.com/v1/chat/completions' },
-    { provider: 'anthropic', key: env('CLAUDE_API_KEY'), model: env('CLAUDE_MODEL') || 'claude-sonnet-4-5', url: 'https://api.anthropic.com/v1/messages' },
+    { provider: 'openrouter', key: cleanEnvSecret(env('OPENROUTER_API_KEY')), model: cleanEnvSecret(env('OPENROUTER_MODEL')) || 'openrouter/free', url: 'https://openrouter.ai/api/v1/chat/completions' },
+    { provider: 'gemini', key: cleanEnvSecret(env('GEMINI_API_KEY')), model: cleanEnvSecret(env('GEMINI_MODEL')) || 'gemini-2.5-flash', url: '' },
+    ...openAiKeys.flatMap((key) => [
+      { provider: 'openai', key, model: openAiModel, url: 'https://api.openai.com/v1/chat/completions' },
+      { provider: 'openai', key, model: 'gpt-4o-mini', url: 'https://api.openai.com/v1/chat/completions' },
+    ]),
+    { provider: 'anthropic', key: cleanEnvSecret(env('CLAUDE_API_KEY')), model: cleanEnvSecret(env('CLAUDE_MODEL')) || 'claude-sonnet-4-5', url: 'https://api.anthropic.com/v1/messages' },
   ];
   for (const candidate of candidates) {
     if (!candidate.key) continue;
@@ -187,16 +199,21 @@ async function executeAiGatewayRequest(
   const url = env('SUPABASE_URL');
   const anonKey = env('SUPABASE_ANON_KEY');
   const serviceKey = env('SUPABASE_SERVICE_ROLE_KEY') ?? env('SUPABASE_SECRET_KEY');
-  if (!url || !anonKey || !serviceKey || !['OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'OPENAI_API_KEY', 'OPEN_AI_KEY', 'CLAUDE_API_KEY'].some((key) => env(key))) {
+  const hasConfiguredProvider =
+    resolveOpenAiKeys(env).length > 0 ||
+    ['OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'CLAUDE_API_KEY'].some((key) => Boolean(cleanEnvSecret(env(key))));
+  if (!url || !anonKey || !serviceKey || !hasConfiguredProvider) {
     return reply(503, { error: 'AI service is not configured.' });
   }
   let body: Record<string, unknown>;
   try {
-    const text = await request.text();
-    if (text.length > 12000000) return reply(400, { error: 'Request is too large.' });
+    const text = await readBoundedText(request, 12_000_000);
     body = JSON.parse(text);
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error();
-  } catch { return reply(400, { error: 'Invalid AI request.' }); }
+  } catch (err) {
+    if (err instanceof BodyTooLargeError) return reply(413, { error: 'Request is too large.' });
+    return reply(400, { error: 'Invalid AI request.' });
+  }
   const prompt = body.prompt;
   const kind = body.kind ?? 'completion';
   const persona = body.persona ?? 'swing';
@@ -266,15 +283,71 @@ async function executeAiGatewayRequest(
   if (typeof reservation?.request_id !== 'string' || reservation.user_id !== user.user.id) return reply(500, { error: 'Unable to reserve AI request.' });
   try {
     const researchedAt = new Date().toISOString();
-    const openAiKey = env('OPENAI_API_KEY') ?? env('OPEN_AI_KEY');
-    const useOpenAiResponses = mode !== 'auto' || (!!openAiKey && (attachments.length > 0 || body.allow_web_search === true || !!toolkit));
-    const result = useOpenAiResponses
-      ? openAiKey
-        ? await generateResponses(messages, attachments, mode, env('OPENAI_MODEL') || 'gpt-4o', openAiKey, send, body.allow_web_search === true, toolkit)
-        : (() => { throw new Error('OpenAI is required for web search.'); })()
-      : await generate(messages,
-        typeof body.max_tokens === 'number' ? Math.max(128, Math.min(4096, Math.floor(body.max_tokens))) : 3584,
-        typeof body.temperature === 'number' ? Math.max(0, Math.min(1, body.temperature)) : 0.3, env, send, attachments as Attachment[]);
+    const openAiKeys = resolveOpenAiKeys(env);
+    const hasAlternateProvider = ['OPENROUTER_API_KEY', 'GEMINI_API_KEY', 'CLAUDE_API_KEY'].some((key) =>
+      Boolean(cleanEnvSecret(env(key)))
+    );
+    const maxTokens = typeof body.max_tokens === 'number'
+      ? Math.max(128, Math.min(4096, Math.floor(body.max_tokens)))
+      : 3584;
+    const temperature = typeof body.temperature === 'number'
+      ? Math.max(0, Math.min(1, body.temperature))
+      : 0.3;
+    const useOpenAiResponses = mode !== 'auto' ||
+      (openAiKeys.length > 0 && (attachments.length > 0 || body.allow_web_search === true || !!toolkit));
+
+    let result: ProviderResult;
+    if (useOpenAiResponses) {
+      if (openAiKeys.length === 0) {
+        throw new Error('OpenAI is required for web search.');
+      }
+      const responsesModel = cleanEnvSecret(env('OPENAI_MODEL')) || 'gpt-4o';
+      let lastOpenAiError: unknown;
+      let resolved: ProviderResult | undefined;
+      for (const candidateKey of openAiKeys) {
+        try {
+          resolved = await generateResponses(
+            messages,
+            attachments,
+            mode,
+            responsesModel,
+            candidateKey,
+            send,
+            body.allow_web_search === true,
+            toolkit,
+          );
+          break;
+        } catch (err) {
+          lastOpenAiError = err;
+          if (err instanceof OpenAiKeyInvalidError) {
+            // Try the next configured OpenAI secret (`OPEN_AI_KEY` <-> `OPENAI_API_KEY`).
+            continue;
+          }
+          break;
+        }
+      }
+      if (resolved) {
+        result = resolved;
+      } else if (
+        mode === 'auto' &&
+        hasAlternateProvider &&
+        (lastOpenAiError instanceof OpenAiKeyInvalidError || lastOpenAiError instanceof OpenAiQuotaError)
+      ) {
+        result = await generate(
+          messages,
+          maxTokens,
+          temperature,
+          env,
+          send,
+          attachments as Attachment[],
+          { skipOpenAi: true },
+        );
+      } else {
+        throw lastOpenAiError ?? new Error('OpenAI could not complete this request.');
+      }
+    } else {
+      result = await generate(messages, maxTokens, temperature, env, send, attachments as Attachment[]);
+    }
     const { data: access, error: accessError } = await account.rpc('get_my_admin_access');
     if (accessError || access?.status !== 'active' || access?.features?.ai !== true) throw new Error('AI access is no longer available for this account.');
     const { error: finishError } = await service.rpc('finish_ai_request', {

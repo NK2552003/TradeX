@@ -16,16 +16,20 @@ export async function handleRequest(request: Request): Promise<Response> {
   const logger = createEdgeRequestLogger('ai-voice', request);
   const url = Deno.env.get('SUPABASE_URL');
   const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
-  if (!url || !anonKey) {
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? Deno.env.get('SUPABASE_SECRET_KEY');
+  if (!url || !anonKey || !serviceKey) {
     return logger.finish(withCorsHeaders(
       request,
       reply(503, { error: 'Voice AI service is not configured.' }),
     ));
   }
 
-  const authenticate: AuthCheck = async (authorization) => {
+  const authenticate: AuthCheck = async (authorization, action) => {
     const account = createClient(url, anonKey, {
       global: { headers: { Authorization: authorization } },
+      auth: { autoRefreshToken: false, persistSession: false },
+    });
+    const service = createClient(url, serviceKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
     const token = authorization.slice(7);
@@ -37,20 +41,44 @@ export async function handleRequest(request: Request): Promise<Response> {
     if (accessError || access?.status !== 'active' || access?.features?.ai !== true) {
       return { ok: false, status: 403, error: 'AI voice access is not available for this account.' };
     }
-    const { data: quota, error: quotaError } = await account.rpc('get_customer_quota_usage');
-    if (quotaError || !quota || typeof quota !== 'object') {
+    // Atomically reserve AI quota before invoking billable OpenAI TTS/Whisper APIs.
+    const { data: reservation, error: reserveError } = await account.rpc('reserve_ai_request', {
+      p_kind: 'completion',
+      p_prompt: `voice:${action}`,
+      p_thread: null,
+      p_persona: 'voice',
+    });
+    if (reserveError) {
+      if (reserveError.code === '42501') {
+        return { ok: false, status: 403, error: reserveError.message || 'AI voice access is not available for this account.' };
+      }
+      if (reserveError.code === 'P0001') {
+        return { ok: false, status: 429, error: reserveError.message || 'Monthly AI quota exhausted. Upgrade your plan to continue using AI voice.' };
+      }
       return { ok: false, status: 503, error: 'Unable to verify your monthly AI quota right now.' };
     }
-    const used = Number(quota.ai_queries_used ?? 0);
-    const limit = Number(quota.limits?.ai_queries_per_month ?? 0);
-    if (!Number.isFinite(limit) || limit <= 0 || used >= limit) {
-      return {
-        ok: false,
-        status: 429,
-        error: `Monthly AI quota exhausted (${used} of ${limit}). Upgrade your plan to continue using AI voice.`,
-      };
-    }
-    return { ok: true, userId: userData.user.id };
+    const requestId = typeof reservation?.request_id === 'string' ? reservation.request_id : null;
+    return {
+      ok: true,
+      userId: userData.user.id,
+      requestId,
+      finish: async (ok, errorMessage) => {
+        if (!requestId) return;
+        try {
+          await service.rpc('finish_ai_request', {
+            p_request_id: requestId,
+            p_provider: 'openai-voice',
+            p_model: action === 'speech' ? 'tts-1' : 'gpt-4o-mini-transcribe',
+            p_body: ok ? `voice:${action}:ok` : null,
+            p_input_tokens: 0,
+            p_output_tokens: 0,
+            p_error: ok ? null : (errorMessage ?? 'Voice request failed.').slice(0, 400),
+          });
+        } catch {
+          // Best-effort completion ledger update.
+        }
+      },
+    };
   };
 
   try {

@@ -9,12 +9,14 @@ import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/core/config/record_access.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
+import 'package:alphajournal/core/config/supabase_storage_egress.dart';
 import 'package:alphajournal/features/strategies/data/strategies_repository.dart';
 import 'package:alphajournal/features/strategies/ui/strategy_detail_screen.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_composer_card.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_design.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_space_history.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_trader_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_post_card.dart'
@@ -416,9 +418,32 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
         if (_liveBio == null && (widget.bio == null || widget.bio!.isEmpty)) {
           _liveBio = profileRow['bio'] as String?;
         }
-        if (_liveAvatarUrl == null &&
-            (widget.avatarUrl == null || widget.avatarUrl!.isEmpty)) {
-          _liveAvatarUrl = profileRow['avatar_url'] as String?;
+        final String? rawLiveAvatar = profileRow['avatar_url'] as String?;
+        final String? normalizedLiveAvatar =
+            rawLiveAvatar != null && rawLiveAvatar.trim().isNotEmpty
+            ? SupabaseStorageEgress.resolvePublicCdnUrl(
+                client: client,
+                bucket: SupabaseStorageEgress.avatars.bucketId,
+                ref: rawLiveAvatar,
+              )
+            : null;
+        if (normalizedLiveAvatar != null && normalizedLiveAvatar.isNotEmpty) {
+          _liveAvatarUrl = normalizedLiveAvatar;
+        } else if (rawLiveAvatar != null && rawLiveAvatar.trim().isEmpty) {
+          _liveAvatarUrl = '';
+        }
+        if (effectiveUserId.isNotEmpty) {
+          widget.repository?.syncAuthorProfile(
+            effectiveUserId,
+            avatarUrl: normalizedLiveAvatar,
+            clearAvatarUrl:
+                rawLiveAvatar != null && rawLiveAvatar.trim().isEmpty,
+            displayName: profileRow['display_name'] as String?,
+            handle: profileRow['handle'] as String?,
+            bio: profileRow['bio'] as String?,
+            verified: profileRow['verified'] as bool?,
+            subscriptionTier: profileRow['subscription_tier'] as String?,
+          );
         }
         if (_liveLocation == null &&
             (widget.location == null || widget.location!.isEmpty)) {
@@ -1073,81 +1098,64 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
               : Icons.public_rounded);
 
     final double keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-    final double topInset = isMobile
-        ? MediaQuery.paddingOf(context).top + 8.0
+    final EdgeInsets mediaPad = MediaQuery.paddingOf(context);
+    final double horizontalInset = isMobile
+        ? 0.0
         : context.sp(theme.spacing.md);
+    final double topInset = isMobile
+        ? mediaPad.top + context.sp(theme.spacing.xs)
+        : context.sp(theme.spacing.xs);
     final double bottomInset = isMobile
         ? (keyboardInset > 0 ? keyboardInset + 24.0 : context.uiDockInset)
-        : context.sp(theme.spacing.lg);
-    final double mobileCardRadius = 20.0;
+        : mediaPad.bottom + context.sp(theme.spacing.lg);
+    final double frameRadius = isMobile ? 0.0 : context.sz(20);
 
-    return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(
-        isMobile ? 12.0 : context.sp(theme.spacing.lg),
-        topInset,
-        isMobile ? 12.0 : context.sp(theme.spacing.lg),
-        bottomInset,
-      ),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: context.sz(700)),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              // ---------------------------------------------------------------
-              // Twitter/X Style Profile Hero Card
-              // ---------------------------------------------------------------
-              UiCard(
-                padding: EdgeInsets.zero,
-                variant: UiCardVariant.surface,
-                borderRadius: isMobile
-                    ? BorderRadius.circular(mobileCardRadius)
-                    : null,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+    final Widget profileContent = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        // ---------------------------------------------------------------
+        // Profile Hero Header (integrated cleanly into the feed frame)
+        // ---------------------------------------------------------------
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            // 1. Cover / Banner Header
+            ClipRRect(
+              borderRadius: BorderRadius.vertical(
+                top: Radius.circular(frameRadius),
+              ),
+              child: Container(
+                height: context.sz(isMobile ? 120 : 160),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: <Color>[
+                      bannerColor.withValues(alpha: 0.85),
+                      theme.colors.surfaceMuted,
+                      bannerColor.withValues(alpha: 0.35),
+                    ],
+                  ),
+                ),
+                child: Stack(
                   children: <Widget>[
-                    // 1. Cover / Banner Header
-                    ClipRRect(
-                      borderRadius: BorderRadius.vertical(
-                        top: Radius.circular(
-                          isMobile ? mobileCardRadius : theme.radii.lg,
-                        ),
-                      ),
-                      child: Container(
-                        height: context.sz(isMobile ? 120 : 160),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: <Color>[
-                              bannerColor.withValues(alpha: 0.85),
-                              theme.colors.surfaceMuted,
-                              bannerColor.withValues(alpha: 0.35),
-                            ],
+                    // Subtle financial grid pattern overlay
+                    Positioned.fill(
+                      child: RepaintBoundary(
+                        child: CustomPaint(
+                          painter: _GridPatternPainter(
+                            gridColor: Colors.white.withValues(alpha: 0.08),
                           ),
                         ),
-                        child: Stack(
-                          children: <Widget>[
-                            // Subtle financial grid pattern overlay
-                            Positioned.fill(
-                              child: RepaintBoundary(
-                                child: CustomPaint(
-                                  painter: _GridPatternPainter(
-                                    gridColor: Colors.white.withValues(
-                                      alpha: 0.08,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            // Top banner badge
-                            Positioned(
-                              top: context.sp(theme.spacing.sm),
-                              right: context.sp(theme.spacing.sm),
-                              child: UiBadge(
-                                label: bannerBadgeText,
+                      ),
+                    ),
+                    // Top banner badge
+                    Positioned(
+                      top: context.sp(theme.spacing.sm),
+                      right: context.sp(theme.spacing.sm),
+                      child: UiBadge(
+                        label: bannerBadgeText,
                                 icon: bannerBadgeIcon,
                                 intent: isAdmin
                                     ? UiIntent.danger
@@ -2290,42 +2298,134 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                     ),
                   ],
                 ),
-              ),
 
-              SizedBox(height: context.sp(theme.spacing.md)),
+        const UiDivider(spacing: 0),
 
-              // ---------------------------------------------------------------
-              // Finish Your Profile Checklist (Self Profile Only)
-              // ---------------------------------------------------------------
-              if (isViewingSelf)
-                _buildFinishYourProfileSection(
-                  context,
-                  theme,
-                  isMobile: isMobile,
-                  followingCount: effectiveFollowing,
-                  postsCount: effectivePosts,
-                  hasAvatar:
-                      effectiveAvatarUrl != null &&
-                      effectiveAvatarUrl.trim().isNotEmpty,
-                  hasBio:
-                      (widget.bio?.trim().isNotEmpty == true) ||
-                      (_liveBio?.trim().isNotEmpty == true) ||
-                      (widget.author?.bio?.trim().isNotEmpty == true),
-                ),
-
-              // ---------------------------------------------------------------
-              // Rich Interactive Navigation Tabs
-              // ---------------------------------------------------------------
-              UiTabs(
-                stretch: false,
-                scrollable: true,
-                variant: UiTabsVariant.underline,
-                items: tabItems,
-              ),
-            ],
+        // ---------------------------------------------------------------
+        // Finish Your Profile Checklist (Self Profile Only)
+        // ---------------------------------------------------------------
+        if (isViewingSelf)
+          Padding(
+            padding: EdgeInsets.only(top: context.sp(theme.spacing.md)),
+            child: _buildFinishYourProfileSection(
+              context,
+              theme,
+              isMobile: isMobile,
+              followingCount: effectiveFollowing,
+              postsCount: effectivePosts,
+              hasAvatar:
+                  effectiveAvatarUrl != null &&
+                  effectiveAvatarUrl.trim().isNotEmpty,
+              hasBio:
+                  (widget.bio?.trim().isNotEmpty == true) ||
+                  (_liveBio?.trim().isNotEmpty == true) ||
+                  (widget.author?.bio?.trim().isNotEmpty == true),
+            ),
           ),
+
+        // ---------------------------------------------------------------
+        // Rich Interactive Navigation Tabs
+        // ---------------------------------------------------------------
+        UiTabs(
+          stretch: false,
+          scrollable: true,
+          variant: UiTabsVariant.underline,
+          items: tabItems,
         ),
-      ),
+      ],
+    );
+
+    return LayoutBuilder(
+      builder: (BuildContext ctx, BoxConstraints constraints) {
+        final bool hasBoundedHeight =
+            constraints.hasBoundedHeight && constraints.maxHeight.isFinite;
+        if (!hasBoundedHeight) {
+          return Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: ctx.sz(700)),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  horizontalInset,
+                  topInset,
+                  horizontalInset,
+                  bottomInset,
+                ),
+                child: DecoratedBox(
+                  key: const ValueKey<String>('community-profile-scroll-frame'),
+                  decoration: BoxDecoration(
+                    color: Colors.transparent,
+                    borderRadius: isMobile
+                        ? BorderRadius.zero
+                        : BorderRadius.circular(frameRadius),
+                    border: isMobile
+                        ? Border(
+                            top: BorderSide(
+                              color: theme.colors.border.withValues(alpha: 0.72),
+                              width: theme.borders.hairline,
+                            ),
+                          )
+                        : Border.all(
+                            color: theme.colors.border.withValues(alpha: 0.72),
+                            width: theme.borders.hairline,
+                          ),
+                  ),
+                  child: isMobile
+                      ? profileContent
+                      : ClipRRect(
+                          borderRadius: BorderRadius.circular(frameRadius),
+                          child: profileContent,
+                        ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        if (isMobile) {
+          // On mobile screens, scroll edge-to-edge directly behind the floating
+          // translucent header and bottom dock without clipping or container box.
+          return SingleChildScrollView(
+            key: const ValueKey<String>('community-profile-scroll-frame'),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: EdgeInsets.only(top: topInset, bottom: bottomInset),
+            child: profileContent,
+          );
+        }
+
+        return Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: ctx.sz(700)),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                horizontalInset,
+                topInset,
+                horizontalInset,
+                0,
+              ),
+              child: CommunityScrollFramedContainer(
+                frameKey: const ValueKey<String>(
+                  'community-profile-scroll-frame',
+                ),
+                borderRadius: frameRadius,
+                bottomInsetWhenClosed: bottomInset,
+                child: MediaQuery.removePadding(
+                  context: ctx,
+                  removeTop: true,
+                  removeBottom: true,
+                  child: SingleChildScrollView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: EdgeInsets.only(bottom: bottomInset),
+                    child: profileContent,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -2882,19 +2982,20 @@ class _TwitterFeedPreview extends StatelessWidget {
     if (authorPosts.isNotEmpty) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: authorPosts.map((CommunityPost post) {
-          return Padding(
-            padding: EdgeInsets.only(bottom: context.sp(theme.spacing.sm)),
-            child: community.CommunityPostCard(
-              post: post,
-              variant: community.CommunityPostCardVariant.boxed,
+        children: <Widget>[
+          for (int i = 0; i < authorPosts.length; i++) ...<Widget>[
+            if (i > 0) const UiDivider(spacing: 0),
+            community.CommunityPostCard(
+              key: ValueKey<String>('profile-post-${authorPosts[i].id}'),
+              post: authorPosts[i],
+              variant: community.CommunityPostCardVariant.feed,
               currentUser: repository!.currentAuthor,
               repository: repository,
-              onTap: onPostTap != null ? () => onPostTap!(post) : null,
+              onTap: onPostTap != null ? () => onPostTap!(authorPosts[i]) : null,
               onOpenRef: onOpenRef,
             ),
-          );
-        }).toList(),
+          ],
+        ],
       );
     }
 
@@ -5464,19 +5565,19 @@ class _TraderPendingApprovalPostsPreview extends StatelessWidget {
                 intent: UiIntent.warning,
               ),
             ),
-            ...pendingPosts.map((CommunityPost post) {
-              return Padding(
-                padding: EdgeInsets.only(bottom: context.sp(theme.spacing.sm)),
-                child: community.CommunityPostCard(
-                  post: post,
-                  variant: community.CommunityPostCardVariant.boxed,
-                  currentUser: repo.currentAuthor,
-                  repository: repo,
-                  onTap: onPostTap != null ? () => onPostTap!(post) : null,
-                  onOpenRef: onOpenRef,
-                ),
-              );
-            }),
+            for (int i = 0; i < pendingPosts.length; i++) ...<Widget>[
+              if (i > 0) const UiDivider(spacing: 0),
+              community.CommunityPostCard(
+                post: pendingPosts[i],
+                variant: community.CommunityPostCardVariant.feed,
+                currentUser: repo.currentAuthor,
+                repository: repo,
+                onTap: onPostTap != null
+                    ? () => onPostTap!(pendingPosts[i])
+                    : null,
+                onOpenRef: onOpenRef,
+              ),
+            ],
           ],
         );
       },

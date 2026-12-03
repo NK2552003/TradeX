@@ -510,6 +510,13 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
       final String newUrl = await _repo.uploadAvatar(imageBytes, contentType);
 
       if (mounted) {
+        final String? uid = _profile?.id;
+        if (uid != null && uid.isNotEmpty) {
+          widget.communityRepository?.syncAuthorProfile(
+            uid,
+            avatarUrl: newUrl,
+          );
+        }
         setState(() {
           _profile = _profile?.copyWith(avatarUrl: newUrl);
           _saving = false;
@@ -541,6 +548,13 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     try {
       await _repo.removeAvatar();
       if (mounted) {
+        final String? uid = _profile?.id;
+        if (uid != null && uid.isNotEmpty) {
+          widget.communityRepository?.syncAuthorProfile(
+            uid,
+            clearAvatarUrl: true,
+          );
+        }
         setState(() {
           _profile = _profile?.copyWith(avatarUrl: '');
           _saving = false;

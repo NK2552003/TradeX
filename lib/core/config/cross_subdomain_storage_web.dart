@@ -307,7 +307,22 @@ void syncWebTheme({
 }
 
 void navigateBrowserUrl(String url) {
-  final silentValue = SubdomainCookieCodec.silentNavValueForUrl(url);
+  final Uri? targetUri = Uri.tryParse(url.trim());
+  if (targetUri == null) return;
+  final String currentHost = web.window.location.hostname.toLowerCase();
+  final String targetHost = targetUri.host.toLowerCase();
+  final bool isLocalDev =
+      currentHost == 'localhost' || currentHost == '127.0.0.1';
+  final bool allowedScheme = targetUri.scheme == 'https' ||
+      (isLocalDev && targetUri.scheme == 'http');
+  final bool allowedHost = targetHost == currentHost ||
+      SubdomainCookieCodec.isProductionDomain(targetHost);
+  if (!allowedScheme || !allowedHost || targetUri.userInfo.isNotEmpty) {
+    return;
+  }
+
+  final String safeUrl = targetUri.toString();
+  final silentValue = SubdomainCookieCodec.silentNavValueForUrl(safeUrl);
   // This function is called by the running Flutter app. Trust that explicit
   // handoff even when the destination document has not restored its auth cookie
   // yet, so cross-subdomain switches never flash the cold-launch brand splash.
@@ -334,5 +349,6 @@ void navigateBrowserUrl(String url) {
       );
     }
   }
+  url = safeUrl;
   web.window.location.assign(url);
 }

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -311,12 +312,48 @@ class ComputerBridge {
       final uri = Uri.tryParse(textOf(input, 'url'));
       if (uri == null ||
           !['http', 'https'].contains(uri.scheme) ||
-          uri.userInfo.isNotEmpty) {
+          uri.host.isEmpty ||
+          uri.userInfo.isNotEmpty ||
+          _isBlockedNetworkHost(uri.host)) {
         throw const CopilotFailure('Enter a valid public web address.');
       }
     }
     if (jsonEncode(input).length > 120000) {
       throw const CopilotFailure('Computer input is too large.');
     }
+  }
+
+  static bool _isBlockedNetworkHost(String rawHost) {
+    final host = rawHost.trim().toLowerCase().replaceAll(RegExp(r'^\[|\]$'), '');
+    if (host.isEmpty ||
+        host == 'localhost' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        host == 'metadata.google.internal' ||
+        host == 'metadata') {
+      return true;
+    }
+    final ip = InternetAddress.tryParse(host);
+    if (ip != null) {
+      if (ip.isLoopback || ip.isLinkLocal || ip.isMulticast) return true;
+      final bytes = ip.rawAddress;
+      if (ip.type == InternetAddressType.IPv4 && bytes.length == 4) {
+        final b0 = bytes[0];
+        final b1 = bytes[1];
+        if (b0 == 0 || b0 == 10 || b0 == 127) return true;
+        if (b0 == 169 && b1 == 254) return true; // cloud metadata / link-local
+        if (b0 == 172 && b1 >= 16 && b1 <= 31) return true; // RFC1918
+        if (b0 == 192 && b1 == 168) return true; // RFC1918
+        if (b0 == 100 && b1 >= 64 && b1 <= 127) return true; // CGNAT
+      } else if (ip.type == InternetAddressType.IPv6 && bytes.length == 16) {
+        final b0 = bytes[0];
+        final b1 = bytes[1];
+        if ((b0 & 0xfe) == 0xfc) return true; // fc00::/7 ULA
+        if (b0 == 0xfe && (b1 & 0xc0) == 0x80) return true; // fe80::/10
+        if (bytes.every((b) => b == 0)) return true; // ::
+      }
+    }
+    return false;
   }
 }

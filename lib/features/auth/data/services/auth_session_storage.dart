@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:alphajournal/core/config/cross_subdomain_storage.dart';
 import 'package:alphajournal/core/security/private_message_service.dart';
@@ -8,9 +9,44 @@ import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/auth/models/user_profile_model.dart';
 
 /// Caches profile and workspace preferences across reloads. The auth SDK
-/// owns the session credentials.
+/// owns the session credentials. Sensitive profile PII is persisted via
+/// hardware-backed [FlutterSecureStorage] on native platforms rather than
+/// plaintext [SharedPreferences].
 class AuthSessionStorage {
   AuthSessionStorage._();
+
+  static const FlutterSecureStorage _secureStorage = FlutterSecureStorage(
+    aOptions: AndroidOptions(),
+    iOptions: IOSOptions(
+      accessibility: KeychainAccessibility.first_unlock_this_device,
+    ),
+  );
+
+  static Future<bool> _writeSecure(String key, String value) async {
+    if (kIsWeb) return false;
+    try {
+      await _secureStorage.write(key: key, value: value);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<String?> _readSecure(String key) async {
+    if (kIsWeb) return null;
+    try {
+      return await _secureStorage.read(key: key);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> _deleteSecure(String key) async {
+    if (kIsWeb) return;
+    try {
+      await _secureStorage.delete(key: key);
+    } catch (_) {}
+  }
 
   static const String _keyUserId = 'auth_session_user_id';
   static const String _keyEmail = 'auth_session_email';
@@ -33,19 +69,36 @@ class AuthSessionStorage {
       final sanitizedProfile = profile.adminKey != null
           ? profile.copyWith(adminKey: '')
           : profile;
+      final String encodedProfile = jsonEncode(sanitizedProfile.toJson());
       await prefs.setString(_keyUserId, sanitizedProfile.id);
-      await prefs.setString(_keyEmail, sanitizedProfile.email);
       await prefs.setString(_keyRole, sanitizedProfile.role.id);
-      await prefs.setString(_keyProfile, jsonEncode(sanitizedProfile.toJson()));
+      final bool storedProfileSecurely = await _writeSecure(
+        _keyProfile,
+        encodedProfile,
+      );
+      if (storedProfileSecurely) {
+        await prefs.remove(_keyEmail);
+        await prefs.remove(_keyProfile);
+      } else {
+        await prefs.setString(_keyProfile, encodedProfile);
+        await prefs.remove(_keyEmail);
+      }
       await prefs.setBool(_keyHasSeenOnboarding, true);
       CrossSubdomainState.setFlag('ax_onboard', '1');
 
       if (affiliateProfile != null) {
-        await prefs.setString(
+        final String encodedAffiliate = jsonEncode(affiliateProfile.toJson());
+        final bool storedAffSecurely = await _writeSecure(
           _keyAffiliateProfile,
-          jsonEncode(affiliateProfile.toJson()),
+          encodedAffiliate,
         );
+        if (storedAffSecurely) {
+          await prefs.remove(_keyAffiliateProfile);
+        } else {
+          await prefs.setString(_keyAffiliateProfile, encodedAffiliate);
+        }
       } else {
+        await _deleteSecure(_keyAffiliateProfile);
         await prefs.remove(_keyAffiliateProfile);
       }
 
@@ -60,6 +113,8 @@ class AuthSessionStorage {
     try {
       final prefs = await SharedPreferences.getInstance();
       final userId = prefs.getString(_keyUserId);
+      await _deleteSecure(_keyProfile);
+      await _deleteSecure(_keyAffiliateProfile);
       await prefs.remove(_keyUserId);
       await prefs.remove(_keyEmail);
       await prefs.remove(_keyRole);
@@ -83,8 +138,16 @@ class AuthSessionStorage {
   /// Retrieves the stored user profile if one exists.
   static Future<UserProfileModel?> getStoredProfile() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final jsonStr = prefs.getString(_keyProfile);
+      String? jsonStr = await _readSecure(_keyProfile);
+      if (jsonStr == null || jsonStr.isEmpty) {
+        final prefs = await SharedPreferences.getInstance();
+        jsonStr = prefs.getString(_keyProfile);
+        // Forward-migrate plaintext cached profile into secure storage on native.
+        if (jsonStr != null && jsonStr.isNotEmpty && await _writeSecure(_keyProfile, jsonStr)) {
+          await prefs.remove(_keyProfile);
+          await prefs.remove(_keyEmail);
+        }
+      }
       if (jsonStr == null || jsonStr.isEmpty) return null;
       final map = jsonDecode(jsonStr) as Map<String, dynamic>;
       return UserProfileModel.fromJson(map);
@@ -97,8 +160,16 @@ class AuthSessionStorage {
   /// Retrieves the stored affiliate profile if one exists.
   static Future<AffiliateProfileModel?> getStoredAffiliateProfile() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final jsonStr = prefs.getString(_keyAffiliateProfile);
+      String? jsonStr = await _readSecure(_keyAffiliateProfile);
+      if (jsonStr == null || jsonStr.isEmpty) {
+        final prefs = await SharedPreferences.getInstance();
+        jsonStr = prefs.getString(_keyAffiliateProfile);
+        if (jsonStr != null &&
+            jsonStr.isNotEmpty &&
+            await _writeSecure(_keyAffiliateProfile, jsonStr)) {
+          await prefs.remove(_keyAffiliateProfile);
+        }
+      }
       if (jsonStr == null || jsonStr.isEmpty) return null;
       final map = jsonDecode(jsonStr) as Map<String, dynamic>;
       return AffiliateProfileModel.fromJson(map);

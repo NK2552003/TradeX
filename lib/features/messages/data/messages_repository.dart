@@ -213,7 +213,11 @@ class MessagesRepository extends ChangeNotifier {
   }
 
   /// Global singleton instance so messages can be opened or sent from any feature.
-  static final MessagesRepository instance = MessagesRepository();
+  /// Fail-closed in live Supabase builds until server-verified entitlement calls
+  /// [setAccessEnabled(true)].
+  static final MessagesRepository instance = MessagesRepository(
+    autoConnect: CustomerDataPolicy.allowDemo,
+  );
 
   static const String chatAttachmentsBucket = 'chat-attachments';
   static const int signedUrlTtlSeconds = 300;

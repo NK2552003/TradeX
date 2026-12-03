@@ -1,3 +1,6 @@
+import { resolveOpenAiKeys } from '../_shared/openai_keys.ts';
+import { BodyTooLargeError, readBoundedText } from '../_shared/security.ts';
+
 export const voiceCorsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
@@ -23,8 +26,11 @@ const MAX_REQUEST_CHARS = 10_500_000;
 const MAX_AUDIO_BYTES = 8_000_000;
 const MAX_SPEECH_CHARS = 4_000;
 
-export type AuthCheck = (authorization: string) => Promise<
-  | { ok: true; userId: string }
+export type AuthCheck = (
+  authorization: string,
+  action: string,
+) => Promise<
+  | { ok: true; userId: string; requestId?: string | null; finish?: (ok: boolean, error?: string) => Promise<void> }
   | { ok: false; status: number; error: string }
 >;
 
@@ -215,22 +221,15 @@ export async function handleVoiceRequest(
 
   const env = dependencies.env ?? ((name: string) => undefined);
   const send = dependencies.fetch ?? fetch;
-  const openAiKey = env('OPENAI_API_KEY') ?? env('OPEN_AI_KEY');
-  if (!openAiKey) {
+  const openAiKeys = resolveOpenAiKeys(env);
+  if (openAiKeys.length === 0) {
     return jsonReply(503, { error: 'Voice AI service is not configured.' });
-  }
-
-  if (dependencies.authenticate) {
-    const auth = await dependencies.authenticate(authorization);
-    if (!auth.ok) {
-      return jsonReply(auth.status, { error: auth.error });
-    }
   }
 
   let body: Record<string, unknown>;
   try {
-    const raw = await request.text();
-    if (!raw || raw.length > MAX_REQUEST_CHARS) {
+    const raw = await readBoundedText(request, MAX_REQUEST_CHARS);
+    if (!raw) {
       return jsonReply(400, { error: 'Voice request payload is empty or too large.' });
     }
     const parsed = JSON.parse(raw);
@@ -238,20 +237,54 @@ export async function handleVoiceRequest(
       throw new Error('Invalid object');
     }
     body = parsed as Record<string, unknown>;
-  } catch {
+  } catch (err) {
+    if (err instanceof BodyTooLargeError) {
+      return jsonReply(413, { error: 'Voice request payload is too large.' });
+    }
     return jsonReply(400, { error: 'Invalid voice request.' });
   }
 
-  try {
-    if (body.action === 'speech') {
-      return await handleSpeech(body, openAiKey, env, send);
-    }
-    if (body.action === 'transcribe') {
-      return await handleTranscribe(body, openAiKey, env, send);
-    }
+  const action = typeof body.action === 'string' ? body.action.trim().toLowerCase() : '';
+  if (action !== 'speech' && action !== 'transcribe') {
     return jsonReply(400, { error: 'Unsupported voice action.' });
+  }
+
+  let finishQuota: ((ok: boolean, error?: string) => Promise<void>) | undefined;
+  if (dependencies.authenticate) {
+    const auth = await dependencies.authenticate(authorization, action);
+    if (!auth.ok) {
+      return jsonReply(auth.status, { error: auth.error });
+    }
+    finishQuota = auth.finish;
+  }
+
+  try {
+    let response: Response | undefined;
+    for (let i = 0; i < openAiKeys.length; i++) {
+      const candidateKey = openAiKeys[i];
+      response = action === 'speech'
+        ? await handleSpeech(body, candidateKey, env, send)
+        : await handleTranscribe(body, candidateKey, env, send);
+      // If a secondary OpenAI secret is configured and the first key returned
+      // a 401-mapped invalid-key 502 error, seamlessly retry with the fallback key.
+      if (response.status === 502 && i < openAiKeys.length - 1) {
+        const cloned = await response.clone().json().catch(() => ({})) as { error?: string };
+        if (typeof cloned.error === 'string' && cloned.error.includes('secrets is invalid')) {
+          continue;
+        }
+      }
+      break;
+    }
+    const finalResponse = response ?? jsonReply(502, { error: 'OpenAI voice request failed.' });
+    if (finishQuota) {
+      await finishQuota(finalResponse.ok, finalResponse.ok ? undefined : `Voice provider returned ${finalResponse.status}`);
+    }
+    return finalResponse;
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Voice request failed.';
+    if (finishQuota) {
+      await finishQuota(false, message);
+    }
     return jsonReply(503, { error: message });
   }
 }

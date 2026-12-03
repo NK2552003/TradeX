@@ -86,6 +86,7 @@ test('supabase config, wrangler observability, Edge Functions, and migration sta
     'push-dispatch',
     'razorpay-webhook',
     'revenuecat-webhook',
+    'auth-handle-signin',
   ]) {
     assert.ok(configToml.includes(`[functions.${fn}]`), `Missing config.toml entry for ${fn}`);
     const edgeSource = readFileSync(`supabase/functions/${fn}/index.ts`, 'utf8');

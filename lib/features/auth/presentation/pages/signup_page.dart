@@ -340,7 +340,7 @@ class _SignupPageState extends State<SignupPage> {
                                                         .copyWith(
                                                           fontSize: 28.0,
                                                           fontWeight:
-                                                              FontWeight.w400,
+                                                              FontWeight.w600,
                                                           letterSpacing: -0.5,
                                                         ),
                                                   ),

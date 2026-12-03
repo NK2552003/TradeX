@@ -10,6 +10,18 @@ void main() {
       label: 'Desk',
       icon: Icons.edit_note_outlined,
       selectedIcon: Icons.edit_note_rounded,
+      subItems: <AppNavItem>[
+        AppNavItem(
+          id: 'journal',
+          label: 'Journal',
+          icon: Icons.candlestick_chart_outlined,
+        ),
+        AppNavItem(
+          id: 'notes',
+          label: 'Notes',
+          icon: Icons.description_outlined,
+        ),
+      ],
     ),
     AppNavItem(
       id: 'journal',
