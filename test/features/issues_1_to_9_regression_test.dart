@@ -690,7 +690,7 @@ void main() {
     );
 
     testWidgets(
-      'Web cookie & install prompts open as floating bottom drawers and persist minimal bottom bars until accepted',
+      'Web install prompt renders as top-right toast with dismiss and 10s auto-collapse, and cookie popover floats bottom-right without overlapping sidebar',
       (WidgetTester tester) async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         tester.view.physicalSize = const Size(1280, 900);
@@ -707,25 +707,29 @@ void main() {
               consentController: consent,
               forceWebForTest: true,
               forceInstallAvailableForTest: true,
-              initialPromptDelay: const Duration(hours: 1),
+              initialPromptDelay: const Duration(milliseconds: 50),
+              installAutoCollapseDuration: const Duration(seconds: 10),
               child: Builder(
-                builder: (BuildContext ctx) => Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      UiButton(
-                        label: 'Open Cookie Drawer',
-                        onPressed: () => CookiePreferencesDialog.show(
-                          ctx,
-                          controller: consent,
-                          manage: false,
+                builder: (BuildContext ctx) => SizedBox.expand(
+                  key: const ValueKey<String>('gate-child-surface'),
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        UiButton(
+                          label: 'Open Cookie Drawer',
+                          onPressed: () => CookiePreferencesDialog.show(
+                            ctx,
+                            controller: consent,
+                            manage: false,
+                          ),
                         ),
-                      ),
-                      UiButton(
-                        label: 'Open Install Drawer',
-                        onPressed: () => InstallAppCard.showPromptDrawer(ctx),
-                      ),
-                    ],
+                        UiButton(
+                          label: 'Open Install Drawer',
+                          onPressed: () => InstallAppCard.showPromptDrawer(ctx),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -733,13 +737,24 @@ void main() {
             size: const Size(1280, 900),
           ),
         );
+        await tester.pump(const Duration(milliseconds: 100));
         await tester.pumpAndSettle();
 
-        // Minimal cookie bar is persistently docked below site with rounded top corners
-        expect(
-          find.byKey(const ValueKey<String>('web-minimal-cookie-bar')),
-          findsOneWidget,
+        // Underlying app stays full viewport height (never squished by bottom bar)
+        final Rect childRect = tester.getRect(
+          find.byKey(const ValueKey<String>('gate-child-surface')),
         );
+        expect(childRect.height, closeTo(900.0, 0.5));
+
+        // Cookie popover floats bottom-right, clear of left sidebar/avatar tooltips
+        final Finder cookieBarFinder = find.byKey(
+          const ValueKey<String>('web-minimal-cookie-bar'),
+        );
+        expect(cookieBarFinder, findsOneWidget);
+        final Rect cookieRect = tester.getRect(cookieBarFinder);
+        expect(cookieRect.left, greaterThan(600.0));
+        expect(cookieRect.right, closeTo(1260.0, 2.0));
+        expect(cookieRect.bottom, closeTo(880.0, 2.0));
         final BoxDecoration minimalBarDeco =
             tester
                 .widget<DecoratedBox>(
@@ -783,41 +798,135 @@ void main() {
         );
         expect(rightSummaryRect.height, closeTo(leftGridRect.height, 1.0));
 
-        // Close without accepting -> docked minimal cookie bar remains visible below site
+        // Close without accepting -> floating cookie popover remains available
         await tester.tap(
           find.byWidgetPredicate((w) => w is UiIconButton && w.tooltip == 'Close'),
         );
         await tester.pumpAndSettle();
+        expect(cookieBarFinder, findsOneWidget);
+
+        // Accepting from floating cookie popover hides cookie popover & shows top-right install toast
+        await tester.tap(
+          find.descendant(of: cookieBarFinder, matching: find.text('Accept')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(consent.needsChoice, isFalse);
+        expect(cookieBarFinder, findsNothing);
+
+        final Finder installToastFinder = find.byKey(
+          const ValueKey<String>('web-install-toast'),
+        );
+        expect(installToastFinder, findsOneWidget);
+        final Rect toastRect = tester.getRect(installToastFinder);
+        // Anchored top-right like a toast, never colliding with bottom sidebar
+        expect(toastRect.top, lessThan(40.0));
+        expect(toastRect.right, closeTo(1264.0, 2.0));
+        expect(toastRect.left, greaterThan(600.0));
+        expect(find.text('Install AlphaJournal'), findsOneWidget);
+        expect(find.text('Not now'), findsOneWidget);
+        expect(find.text('Install'), findsOneWidget);
         expect(
-          find.byKey(const ValueKey<String>('web-minimal-cookie-bar')),
+          find.byKey(const ValueKey<String>('web-install-toast-dismiss')),
           findsOneWidget,
         );
 
-        // Accepting from minimal bar dismisses cookie bar & surfaces minimal install bar
-        await tester.tap(
-          find.descendant(
-            of: find.byKey(const ValueKey<String>('web-minimal-cookie-bar')),
-            matching: find.text('Accept'),
+        // Still visible at 9 seconds, auto-collapses cleanly after 10 seconds
+        await tester.pump(const Duration(seconds: 8));
+        expect(installToastFinder, findsOneWidget);
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(installToastFinder, findsNothing);
+
+        // Also verify explicit dismiss button collapses toast immediately
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        await tester.pumpWidget(
+          _themed(
+            BrowserExperienceGate(
+              consentController: consent,
+              forceWebForTest: true,
+              forceInstallAvailableForTest: true,
+              initialPromptDelay: Duration.zero,
+              installAutoCollapseDuration: const Duration(seconds: 10),
+              child: const SizedBox.expand(),
+            ),
+            size: const Size(360, 844),
           ),
         );
-        await tester.pumpAndSettle();
-        expect(consent.needsChoice, isFalse);
-        expect(
-          find.byKey(const ValueKey<String>('web-minimal-cookie-bar')),
-          findsNothing,
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(installToastFinder, findsOneWidget);
+        await tester.tap(
+          find.byKey(const ValueKey<String>('web-install-toast-dismiss')),
         );
-        expect(
-          find.byKey(const ValueKey<String>('web-minimal-install-bar')),
-          findsOneWidget,
-        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(installToastFinder, findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
-        // Opening install drawer renders bottom-anchored sheet drawer
-        await tester.tap(find.text('Open Install Drawer'));
-        await tester.pumpAndSettle();
-        expect(
-          find.byKey(const ValueKey<String>('install-app-floating-drawer')),
-          findsOneWidget,
+    testWidgets(
+      'Cookie popover and top-right install toast adapt cleanly on narrow mobile with 1.6x text scaling and support explicit dismiss',
+      (WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        tester.view.physicalSize = const Size(320, 844);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final ConsentController consent = ConsentController();
+        await consent.initialize();
+
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(
+              size: Size(320, 844),
+              textScaler: TextScaler.linear(1.6),
+            ),
+            child: UiApp(
+              theme: UiTheme.light(),
+              builder: (BuildContext ctx) => MaterialApp(
+                theme: UiTheme.light().toThemeData(),
+                home: Scaffold(
+                  body: BrowserExperienceGate(
+                    consentController: consent,
+                    forceWebForTest: true,
+                    forceInstallAvailableForTest: true,
+                    initialPromptDelay: Duration.zero,
+                    installAutoCollapseDuration: const Duration(seconds: 10),
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ),
+            ),
+          ),
         );
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        // Cookie popover renders without overflow and can be dismissed via ×
+        final Finder cookieBar = find.byKey(
+          const ValueKey<String>('web-minimal-cookie-bar'),
+        );
+        expect(cookieBar, findsOneWidget);
+        await tester.tap(
+          find.byKey(const ValueKey<String>('web-cookie-popover-dismiss')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(cookieBar, findsNothing);
+
+        // Top-right install toast surfaces and can be dismissed via 'Not now'
+        final Finder toast = find.byKey(
+          const ValueKey<String>('web-install-toast'),
+        );
+        expect(toast, findsOneWidget);
+        await tester.tap(find.text('Not now'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(toast, findsNothing);
         expect(tester.takeException(), isNull);
       },
     );

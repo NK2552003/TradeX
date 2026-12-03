@@ -7,6 +7,9 @@
 -keep class com.nk2552003.alphajournal.** { *; }
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
+# Flutter embedding includes optional Play Store deferred-component hooks that
+# reference Play Core classes not bundled unless deferred components are used.
+-dontwarn com.google.android.play.core.**
 
 # Strip verbose/debug/info/warning Android runtime logs in release builds.
 -assumenosideeffects class android.util.Log {

@@ -280,8 +280,13 @@ test('release builds silence debug logs, strip debug info/maps, and enforce CI h
   assert.match(androidBuild, /isDebuggable = false/);
   assert.match(androidBuild, /isMinifyEnabled = true/);
   assert.match(androidBuild, /isShrinkResources = true/);
+  assert.match(androidBuild, /includeInApk = false/);
+  assert.match(androidBuild, /includeInBundle = false/);
+  assert.match(androidBuild, /vcsInfo\s*\{\s*include = false/);
+  assert.match(androidBuild, /BUNDLE-METADATA\/com\.android\.tools\.build\.obfuscation\//);
 
   const proguard = read('android/app/proguard-rules.pro');
+  assert.match(proguard, /-dontwarn com\.google\.android\.play\.core\.\*\*/);
   assert.match(proguard, /-assumenosideeffects class android\.util\.Log/);
   assert.match(proguard, /public static int d\(\.\.\.\);/);
   assert.match(proguard, /public static int v\(\.\.\.\);/);

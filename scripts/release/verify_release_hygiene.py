@@ -48,6 +48,7 @@ FORBIDDEN_FILE_SUFFIXES = (
     ".debug",
     ".dwo",
     ".dwp",
+    ".so.sym",
     ".jks",
     ".keystore",
     ".p12",
@@ -236,6 +237,22 @@ def _is_js_path(virtual_path: str) -> bool:
     return lower.endswith(".js") or lower.endswith(".mjs")
 
 
+def _is_allowed_aab_bundle_symbol(archive_name: str, entry_name: str) -> bool:
+    """Allow Play Store native SYMBOL_TABLE metadata inside .aab bundles only.
+
+    Flutter's `flutter build appbundle --release` enforces that AGP's extracted
+    `BUNDLE-METADATA/com.android.tools.build.debugsymbols/<abi>/*.so.sym` files
+    exist to verify native libraries were stripped. Google Play removes all
+    `BUNDLE-METADATA/` entries before delivering APKs to end-user devices.
+    """
+    if not archive_name.lower().endswith(".aab"):
+        return False
+    normalized = entry_name.replace("\\", "/").lstrip("/")
+    return normalized.startswith(
+        "BUNDLE-METADATA/com.android.tools.build.debugsymbols/"
+    ) and normalized.lower().endswith(".so.sym")
+
+
 def inspect_zip_archive(
     archive_path: Path,
     *,
@@ -248,7 +265,8 @@ def inspect_zip_archive(
         with zipfile.ZipFile(archive_path, "r") as zf:
             for info in zf.infolist():
                 inspected += 1
-                violations.extend(check_virtual_path(info.filename, label))
+                if not _is_allowed_aab_bundle_symbol(label, info.filename):
+                    violations.extend(check_virtual_path(info.filename, label))
                 if info.is_dir():
                     continue
                 if _is_client_env_path(info.filename):

@@ -1,5 +1,10 @@
+import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.Properties
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 import org.gradle.api.GradleException
 
 plugins {
@@ -47,11 +52,25 @@ android {
         }
     }
 
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     buildTypes {
         release {
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
+            // Keep AGP's default SYMBOL_TABLE for Play Store .aab bundles (required
+            // by Flutter's bundleRelease apkanalyzer check; Google Play strips
+            // BUNDLE-METADATA before delivering APKs to end-user devices).
+            ndk {
+                debugSymbolLevel = "SYMBOL_TABLE"
+            }
+            vcsInfo {
+                include = false
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -82,4 +101,51 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// Strip embedded R8 proguard.map from the unsigned release .aab right before
+// signReleaseBundle runs so the Java/Kotlin de-obfuscation table never leaks
+// inside the public GitHub Release .aab. The full R8 mapping remains at
+// build/app/outputs/mapping/release/mapping.txt for private CI archiving.
+tasks.configureEach {
+    if (name == "packageReleaseBundle") {
+        doLast {
+            outputs.files.files
+                .filter { it.isFile && it.extension.equals("aab", ignoreCase = true) }
+                .forEach { aabFile ->
+                    val stripped = File(aabFile.parentFile, "${aabFile.name}.stripped")
+                    ZipFile(aabFile).use { input ->
+                        ZipOutputStream(FileOutputStream(stripped).buffered()).use { out ->
+                            val entries = input.entries()
+                            while (entries.hasMoreElements()) {
+                                val entry = entries.nextElement()
+                                val entryName = entry.name
+                                if (entryName.startsWith("BUNDLE-METADATA/com.android.tools.build.obfuscation/")) {
+                                    continue
+                                }
+                                val copy = ZipEntry(entryName).apply {
+                                    time = entry.time
+                                    method = entry.method
+                                    if (entry.method == ZipEntry.STORED) {
+                                        size = entry.size
+                                        compressedSize = entry.compressedSize
+                                        crc = entry.crc
+                                    }
+                                    extra = entry.extra
+                                    comment = entry.comment
+                                }
+                                out.putNextEntry(copy)
+                                if (!entry.isDirectory) {
+                                    input.getInputStream(entry).use { it.copyTo(out) }
+                                }
+                                out.closeEntry()
+                            }
+                        }
+                    }
+                    if (!aabFile.delete() || !stripped.renameTo(aabFile)) {
+                        throw GradleException("Failed to replace stripped bundle at ${aabFile.path}")
+                    }
+                }
+        }
+    }
 }

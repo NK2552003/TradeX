@@ -103,6 +103,34 @@ class ReleaseHygieneTests(unittest.TestCase):
             tar_violations, _ = hygiene.inspect_target(bad_tar)
             self.assertTrue(any("sourceMappingURL" in v for v in tar_violations))
 
+    def test_aab_allows_play_store_symbol_table_only_and_rejects_proguard_map_and_apk_symbols(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            clean_aab = root / "AlphaJournal-1.0.0-android.aab"
+            with zipfile.ZipFile(clean_aab, "w") as zf:
+                zf.writestr("BundleConfig.pb", b"cfg")
+                zf.writestr(
+                    "BUNDLE-METADATA/com.android.tools.build.debugsymbols/arm64-v8a/libapp.so.sym",
+                    b"symtab",
+                )
+            aab_violations, _ = hygiene.inspect_target(clean_aab)
+            self.assertEqual(aab_violations, [])
+
+            leaky_aab = root / "AlphaJournal-1.0.0-leaky-android.aab"
+            with zipfile.ZipFile(leaky_aab, "w") as zf:
+                zf.writestr(
+                    "BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map",
+                    b"a -> b",
+                )
+            leaky_violations, _ = hygiene.inspect_target(leaky_aab)
+            self.assertTrue(any("proguard.map" in v for v in leaky_violations))
+
+            leaky_apk = root / "AlphaJournal-1.0.0-android-universal.apk"
+            with zipfile.ZipFile(leaky_apk, "w") as zf:
+                zf.writestr("lib/arm64-v8a/libapp.so.sym", b"symtab")
+            apk_violations, _ = hygiene.inspect_target(leaky_apk)
+            self.assertTrue(any(".so.sym" in v for v in apk_violations))
+
     def test_rejects_server_secrets_and_production_test_keys_in_client_env(self):
         secret_env = (
             "ENVIRONMENT=production\n"
