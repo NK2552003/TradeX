@@ -1,10 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/billing/billing_availability.dart';
 import 'package:alphajournal/core/billing/revenuecat_billing.dart';
-import 'package:alphajournal/core/config/app_constants.dart';
 import 'package:alphajournal/core/config/customer_limitations.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/settings/data/repositories/billing_settings_repository.dart';
@@ -417,7 +415,7 @@ class _BillingSettingsPageState extends State<BillingSettingsPage> {
             icon: Icons.receipt_long_outlined,
             title: 'Billing is unavailable',
             message: isNativeMobile
-                ? 'We could not load your subscription in the app right now. You can view or upgrade your plan on the AlphaJournal website.'
+                ? 'We could not load your subscription in the app right now. Please try again in a moment.'
                 : 'We could not read your subscription. Try again in a moment.',
             action: Wrap(
               alignment: WrapAlignment.center,
@@ -429,27 +427,6 @@ class _BillingSettingsPageState extends State<BillingSettingsPage> {
                   variant: UiVariant.outline,
                   onPressed: _loadBillingData,
                 ),
-                if (isNativeMobile)
-                  UiButton(
-                    label: 'Open Website',
-                    intent: UiIntent.primary,
-                    leadingIcon: Icons.open_in_new_rounded,
-                    onPressed: () async {
-                      final uri = Uri.parse(
-                        '${AppConstants.appSubdomainUrl}/settings_billing',
-                      );
-                      final ok = await launchUrl(
-                        uri,
-                        mode: LaunchMode.inAppBrowserView,
-                      );
-                      if (!ok) {
-                        await launchUrl(
-                          uri,
-                          mode: LaunchMode.externalApplication,
-                        );
-                      }
-                    },
-                  ),
               ],
             ),
           ),

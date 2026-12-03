@@ -789,10 +789,12 @@ class CustomerLimitations {
             '${q.maxTrades} logged trades · ${q.maxNotes} notes · ${q.maxLiveStrategies} live playbook',
         included: true,
       ),
-      (label: '${q.maxAiQueriesPerMonth} AI Copilot queries/mo', included: true),
       (
-        label:
-            '${q.maxWatchlists} watchlist · ${q.maxAlerts} price alerts',
+        label: '${q.maxAiQueriesPerMonth} AI Copilot queries/mo',
+        included: true,
+      ),
+      (
+        label: '${q.maxWatchlists} watchlist · ${q.maxAlerts} price alerts',
         included: true,
       ),
       (
@@ -816,10 +818,12 @@ class CustomerLimitations {
             '${q.maxTrades} logged trades · ${q.maxNotes} notes · ${q.maxLiveStrategies} live playbooks',
         included: true,
       ),
-      (label: '${q.maxAiQueriesPerMonth} AI Copilot queries/mo', included: true),
       (
-        label:
-            '${q.maxWatchlists} watchlists · ${q.maxAlerts} price alerts',
+        label: '${q.maxAiQueriesPerMonth} AI Copilot queries/mo',
+        included: true,
+      ),
+      (
+        label: '${q.maxWatchlists} watchlists · ${q.maxAlerts} price alerts',
         included: true,
       ),
       (
@@ -831,7 +835,10 @@ class CustomerLimitations {
       (label: 'End-to-end encrypted Private Messages', included: true),
       (label: 'All core & advanced trading calculators', included: true),
       (label: 'PDF & CSV exports', included: q.allowPdfExport),
-      (label: 'Advanced backtesting & analytics', included: q.allowAdvancedBacktest),
+      (
+        label: 'Advanced backtesting & analytics',
+        included: q.allowAdvancedBacktest,
+      ),
     ],
     AppTier.enterprise => <({String label, bool included})>[
       (
@@ -839,10 +846,12 @@ class CustomerLimitations {
             '${q.maxTrades} logged trades · ${q.maxNotes} notes · ${q.maxLiveStrategies} live playbooks',
         included: true,
       ),
-      (label: '${q.maxAiQueriesPerMonth} AI Copilot queries/mo', included: true),
       (
-        label:
-            '${q.maxWatchlists} watchlists · ${q.maxAlerts} price alerts',
+        label: '${q.maxAiQueriesPerMonth} AI Copilot queries/mo',
+        included: true,
+      ),
+      (
+        label: '${q.maxWatchlists} watchlists · ${q.maxAlerts} price alerts',
         included: true,
       ),
       (
@@ -886,7 +895,9 @@ class CustomerLimitations {
           final bool compact = MediaQuery.sizeOf(dialogCtx).width < 820;
 
           final Color modalBg = theme.colors.surface;
-          final Color cardBg = theme.colors.surfaceMuted.withValues(alpha: 0.38);
+          final Color cardBg = theme.colors.surfaceMuted.withValues(
+            alpha: 0.38,
+          );
           final Color cardBorder = theme.colors.border;
           final Color dividerColor = theme.colors.border;
 
@@ -959,34 +970,11 @@ class CustomerLimitations {
                     defaultTargetPlatform == TargetPlatform.iOS);
             setDialogState(() => processingTier = tier);
             try {
-              if (isNativeMobile && !RevenueCatBilling.isConfigured) {
-                final Uri webBillingUri = Uri.parse(
-                  '${AppConstants.appSubdomainUrl}/settings_billing',
-                ).replace(
-                  queryParameters: <String, String>{
-                    'plan': tierId,
-                    'cycle': cycle,
-                  },
-                );
-                bool opened = false;
-                try {
-                  opened = await launchUrl(
-                    webBillingUri,
-                    mode: LaunchMode.inAppBrowserView,
-                  );
-                } catch (_) {
-                  opened = false;
-                }
-                if (!opened) {
-                  opened = await launchUrl(
-                    webBillingUri,
-                    mode: LaunchMode.externalApplication,
-                  );
-                }
-                if (!opened) {
-                  throw StateError(
-                    'Could not open ${AppConstants.appSubdomainUrl}.',
-                  );
+              if (isNativeMobile) {
+                if (RevenueCatBilling.isConfigured && tier == AppTier.premium) {
+                  if (ctx.mounted) Navigator.of(ctx).pop();
+                  await RevenueCatBilling.presentPaywall();
+                  return;
                 }
                 if (dialogCtx.mounted) {
                   setDialogState(() => processingTier = null);
@@ -995,9 +983,9 @@ class CustomerLimitations {
                 if (!context.mounted) return;
                 UiToast.show(
                   context,
-                  title: 'Opened AlphaJournal Web',
+                  title: 'Upgrade unavailable in this app',
                   message:
-                      'Complete your upgrade on the website; your account updates automatically.',
+                      'You can continue using the Free plan. Existing subscriptions are recognized when you sign in to the same account.',
                   intent: UiIntent.info,
                 );
                 return;
@@ -1075,7 +1063,9 @@ class CustomerLimitations {
                   if (!context.mounted) return;
                   UiToast.show(
                     context,
-                    title: verified ? 'Subscription Active' : 'Payment Received',
+                    title: verified
+                        ? 'Subscription Active'
+                        : 'Payment Received',
                     message: verified
                         ? 'You are now on ${q.planName} (${isAnnual ? 'Annual' : 'Monthly'}).'
                         : 'Your payment is being confirmed by Razorpay.',
@@ -1165,7 +1155,11 @@ class CustomerLimitations {
                     ),
                     (
                       icon: Icons.candlestick_chart_rounded,
-                      label: formatQuota(q.maxTrades, 'trade log', 'trade logs'),
+                      label: formatQuota(
+                        q.maxTrades,
+                        'trade log',
+                        'trade logs',
+                      ),
                     ),
                     (
                       icon: Icons.track_changes_rounded,
@@ -1241,7 +1235,8 @@ class CustomerLimitations {
                   items: [
                     (
                       icon: Icons.auto_awesome_rounded,
-                      label: '${q.maxAiQueriesPerMonth} AI Copilot queries / mo',
+                      label:
+                          '${q.maxAiQueriesPerMonth} AI Copilot queries / mo',
                     ),
                     (
                       icon: Icons.notifications_active_outlined,
@@ -1287,7 +1282,8 @@ class CustomerLimitations {
                   items: [
                     (
                       icon: Icons.bolt_rounded,
-                      label: '${q.maxAiQueriesPerMonth} AI Copilot queries / mo',
+                      label:
+                          '${q.maxAiQueriesPerMonth} AI Copilot queries / mo',
                     ),
                     (
                       icon: Icons.notifications_active_rounded,
@@ -1442,8 +1438,9 @@ class CustomerLimitations {
                       : (highlighted
                             ? theme.colors.primary.withValues(alpha: 0.45)
                             : cardBorder),
-                  width:
-                      isSameTier || highlighted ? 1.25 : theme.borders.hairline,
+                  width: isSameTier || highlighted
+                      ? 1.25
+                      : theme.borders.hairline,
                 ),
               ),
               child: Column(
@@ -1866,11 +1863,7 @@ class _OverlayPlanCtaButtonState extends State<_OverlayPlanCtaButton> {
         ? theme.colors.surfaceMuted
         : widget.highlighted
         ? (_hovered && enabled
-              ? Color.lerp(
-                  theme.colors.primary,
-                  const Color(0xFFD6DCE8),
-                  0.22,
-                )!
+              ? Color.lerp(theme.colors.primary, const Color(0xFFD6DCE8), 0.22)!
               : theme.colors.primary)
         : (_hovered && enabled
               ? theme.colors.surfaceHover
@@ -2297,9 +2290,7 @@ class _CustomerLimitationsBannerState extends State<CustomerLimitationsBanner> {
                   Builder(
                     builder: (BuildContext ctx) {
                       final bool stacked = ctx.uiRes.isMobile;
-                      final List<
-                        ({IconData icon, String title, String desc})
-                      >
+                      final List<({IconData icon, String title, String desc})>
                       includedItems = [
                         (
                           icon: Icons.edit_note_rounded,
@@ -2379,8 +2370,7 @@ class _CustomerLimitationsBannerState extends State<CustomerLimitationsBanner> {
                           (
                             icon: Icons.calculate_outlined,
                             title: 'Advanced Calculators',
-                            desc:
-                                'Expectancy, Kelly & multi-leg risk tools',
+                            desc: 'Expectancy, Kelly & multi-leg risk tools',
                             badge: 'Basic+',
                           ),
                         ],
@@ -2388,16 +2378,14 @@ class _CustomerLimitationsBannerState extends State<CustomerLimitationsBanner> {
                           (
                             icon: Icons.picture_as_pdf_outlined,
                             title: 'PDF & CSV Exports',
-                            desc:
-                                'Download tax-ready & audit-ready exports',
+                            desc: 'Download tax-ready & audit-ready exports',
                             badge: 'Pro',
                           ),
                         if (!backtestUnlocked)
                           (
                             icon: Icons.science_outlined,
                             title: 'Advanced Backtesting',
-                            desc:
-                                'Deep historical expectancy & drawdown stats',
+                            desc: 'Deep historical expectancy & drawdown stats',
                             badge: 'Pro',
                           ),
                       ];
@@ -2408,17 +2396,13 @@ class _CustomerLimitationsBannerState extends State<CustomerLimitationsBanner> {
                         Widget? trailing,
                       }) {
                         return Container(
-                          padding: EdgeInsets.all(
-                            ctx.sp(theme.spacing.sm) + 2,
-                          ),
+                          padding: EdgeInsets.all(ctx.sp(theme.spacing.sm) + 2),
                           decoration: BoxDecoration(
                             color: theme.colors.surfaceMuted.withValues(
                               alpha: 0.32,
                             ),
                             borderRadius: ctx.radius(theme.radii.md),
-                            border: Border.all(
-                              color: theme.colors.border,
-                            ),
+                            border: Border.all(color: theme.colors.border),
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -2455,8 +2439,7 @@ class _CustomerLimitationsBannerState extends State<CustomerLimitationsBanner> {
                       }
 
                       final Widget includedCard = buildListCard(
-                        heading:
-                            'INCLUDED IN ${quota.planName.toUpperCase()}',
+                        heading: 'INCLUDED IN ${quota.planName.toUpperCase()}',
                         trailing: UiBadge(
                           label: '${includedItems.length} active',
                           intent: UiIntent.success,
@@ -2469,21 +2452,19 @@ class _CustomerLimitationsBannerState extends State<CustomerLimitationsBanner> {
                             for (int i = 0; i < includedItems.length; i++)
                               Padding(
                                 padding: EdgeInsets.only(
-                                  bottom: i == includedItems.length - 1
-                                      ? 0
-                                      : 9,
+                                  bottom: i == includedItems.length - 1 ? 0 : 9,
                                 ),
                                 child: Row(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.start,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: <Widget>[
                                     Container(
                                       width: 26,
                                       height: 26,
                                       alignment: Alignment.center,
                                       decoration: BoxDecoration(
-                                        color: theme.colors.success
-                                            .withValues(alpha: 0.12),
+                                        color: theme.colors.success.withValues(
+                                          alpha: 0.12,
+                                        ),
                                         borderRadius: ctx.radius(
                                           theme.radii.sm,
                                         ),
@@ -2502,25 +2483,19 @@ class _CustomerLimitationsBannerState extends State<CustomerLimitationsBanner> {
                                         children: <Widget>[
                                           Text(
                                             includedItems[i].title,
-                                            style: ctx.uiText.caption
-                                                .copyWith(
-                                                  fontSize: 12.5,
-                                                  fontWeight:
-                                                      FontWeight.w600,
-                                                  color: theme
-                                                      .colors
-                                                      .foreground,
-                                                ),
+                                            style: ctx.uiText.caption.copyWith(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: theme.colors.foreground,
+                                            ),
                                           ),
                                           Text(
                                             includedItems[i].desc,
-                                            style: ctx.uiText.caption
-                                                .copyWith(
-                                                  fontSize: 11,
-                                                  color: theme
-                                                      .colors
-                                                      .foregroundMuted,
-                                                ),
+                                            style: ctx.uiText.caption.copyWith(
+                                              fontSize: 11,
+                                              color:
+                                                  theme.colors.foregroundMuted,
+                                            ),
                                           ),
                                         ],
                                       ),
@@ -2568,19 +2543,14 @@ class _CustomerLimitationsBannerState extends State<CustomerLimitationsBanner> {
                             for (int i = 0; i < upgradeItems.length; i++)
                               Padding(
                                 padding: EdgeInsets.only(
-                                  bottom: i == upgradeItems.length - 1
-                                      ? 0
-                                      : 9,
+                                  bottom: i == upgradeItems.length - 1 ? 0 : 9,
                                 ),
                                 child: InkWell(
-                                  borderRadius: ctx.radius(
-                                    theme.radii.sm,
-                                  ),
+                                  borderRadius: ctx.radius(theme.radii.sm),
                                   onTap: () =>
                                       CustomerLimitations.showPlanUpgradeDialog(
                                         ctx,
-                                        featureTitle:
-                                            upgradeItems[i].title,
+                                        featureTitle: upgradeItems[i].title,
                                         reason: upgradeItems[i].desc,
                                       ),
                                   child: Row(
@@ -2603,9 +2573,7 @@ class _CustomerLimitationsBannerState extends State<CustomerLimitationsBanner> {
                                         child: Icon(
                                           upgradeItems[i].icon,
                                           size: 14,
-                                          color: theme
-                                              .colors
-                                              .foregroundMuted,
+                                          color: theme.colors.foregroundMuted,
                                         ),
                                       ),
                                       const SizedBox(width: 10),
@@ -2619,11 +2587,9 @@ class _CustomerLimitationsBannerState extends State<CustomerLimitationsBanner> {
                                               style: ctx.uiText.caption
                                                   .copyWith(
                                                     fontSize: 12.5,
-                                                    fontWeight:
-                                                        FontWeight.w600,
-                                                    color: theme
-                                                        .colors
-                                                        .foreground,
+                                                    fontWeight: FontWeight.w600,
+                                                    color:
+                                                        theme.colors.foreground,
                                                   ),
                                             ),
                                             Text(
@@ -2643,8 +2609,7 @@ class _CustomerLimitationsBannerState extends State<CustomerLimitationsBanner> {
                                       UiBadge(
                                         label: upgradeItems[i].badge,
                                         icon: Icons.lock_outline_rounded,
-                                        intent:
-                                            upgradeItems[i].badge == 'Pro'
+                                        intent: upgradeItems[i].badge == 'Pro'
                                             ? UiIntent.primary
                                             : UiIntent.neutral,
                                         variant: UiBadgeVariant.soft,

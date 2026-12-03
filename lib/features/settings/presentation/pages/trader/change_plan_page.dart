@@ -187,66 +187,6 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
         '${b.toRadixString(16).padLeft(2, '0')}';
   }
 
-  Future<void> _openWebsiteBilling({PricingPlanModel? plan}) async {
-    final String cycle = _isAnnual ? 'annual' : 'monthly';
-    final Uri webBillingUri = Uri.parse(
-      '${AppConstants.appSubdomainUrl}/settings_billing',
-    ).replace(
-      queryParameters: plan == null
-          ? null
-          : <String, String>{'plan': plan.id, 'cycle': cycle},
-    );
-    bool launched = false;
-    try {
-      launched = await launchUrl(
-        webBillingUri,
-        mode: LaunchMode.inAppBrowserView,
-      );
-    } catch (_) {
-      launched = false;
-    }
-    if (!launched) {
-      launched = await launchUrl(
-        webBillingUri,
-        mode: LaunchMode.externalApplication,
-      );
-    }
-    if (!launched) {
-      throw StateError('Could not open ${AppConstants.appSubdomainUrl}.');
-    }
-    if (!mounted) return;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: true,
-      builder: (BuildContext ctx) => UiDialog(
-        title: 'Continue on AlphaJournal Web',
-        content: Text(
-          'Subscription checkout opens on alphajournal.in for now. After completing your upgrade on the website, tap "Refresh Plan" to sync your account.',
-          style: context.uiText.body,
-        ),
-        actions: <Widget>[
-          UiButton(
-            label: 'Close',
-            variant: UiVariant.outline,
-            onPressed: () => Navigator.of(ctx).pop(),
-          ),
-          UiButton(
-            label: 'Refresh Plan',
-            intent: UiIntent.primary,
-            onPressed: () async {
-              Navigator.of(ctx).pop();
-              await _loadData();
-              if (!mounted) return;
-              final AppTier nextTier =
-                  _subscription?.tier ?? AppSession.instance.tier.value;
-              widget.onPlanChanged?.call(nextTier);
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
   Future<void> _openBusinessCheckout(
     PricingPlanModel plan, {
     String? referralCode,
@@ -265,11 +205,21 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
     setState(() => _processingTierId = plan.id);
     final String cycle = _isAnnual ? 'annual' : 'monthly';
     try {
-      // On native Android/iOS builds without store billing configured,
-      // direct the user to AlphaJournal web billing instead of failing to
-      // open the inline web Razorpay modal inside the APK.
-      if (_isNativeMobile && !RevenueCatBilling.isConfigured) {
-        await _openWebsiteBilling(plan: plan);
+      // Native app purchases must use an enrolled store billing path. Do not
+      // send users from Android/iOS to web Razorpay checkout.
+      if (_isNativeMobile) {
+        if (RevenueCatBilling.isConfigured && plan.tier == AppTier.premium) {
+          await _openStoreOffer();
+          return;
+        }
+        if (!mounted) return;
+        UiToast.show(
+          context,
+          title: 'Upgrade unavailable in this app',
+          message:
+              'You can continue using the Free plan. Existing subscriptions are recognized when you sign in to the same account.',
+          intent: UiIntent.info,
+        );
         return;
       }
 
@@ -398,88 +348,87 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
       context: context,
       barrierDismissible: true,
       builder: (BuildContext ctx) => StatefulBuilder(
-        builder: (BuildContext dialogCtx, StateSetter setDialogState) =>
-            UiDialog(
-              title: 'Complete ${plan.name} checkout',
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  UiCallout(
-                    title: 'Finish payment in your browser',
-                    message:
-                        'After completing or cancelling payment in Razorpay, click "Verify & Return" or "Back to Plans" below.',
-                    intent: UiIntent.info,
-                  ),
-                  if (statusNote != null) ...<Widget>[
-                    SizedBox(height: context.sp(context.ui.spacing.sm)),
-                    UiCallout(
-                      title: 'Payment not completed yet',
-                      message: statusNote!,
-                      intent: UiIntent.warning,
-                    ),
-                  ],
-                ],
+        builder: (BuildContext dialogCtx, StateSetter setDialogState) => UiDialog(
+          title: 'Complete ${plan.name} checkout',
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              UiCallout(
+                title: 'Finish payment in your browser',
+                message:
+                    'After completing or cancelling payment in Razorpay, click "Verify & Return" or "Back to Plans" below.',
+                intent: UiIntent.info,
               ),
-              actions: <Widget>[
-                UiButton(
-                  label: 'Back to Plans',
-                  variant: UiVariant.outline,
-                  onPressed: () => Navigator.of(ctx).pop(),
-                ),
-                UiButton(
-                  label: 'Verify & Return',
-                  intent: UiIntent.primary,
-                  loading: verifying,
-                  onPressed: verifying
-                      ? null
-                      : () async {
-                          setDialogState(() {
-                            verifying = true;
-                            statusNote = null;
-                          });
-                          try {
-                            final verified = await _billingRepo.verifyCheckout(
-                              subscriptionId: subscriptionId,
-                            );
-                            if (verified) {
-                              if (ctx.mounted) Navigator.of(ctx).pop();
-                              if (!mounted) return;
-                              await _loadData();
-                              if (!mounted) return;
-                              widget.onPlanChanged?.call(plan.tier);
-                              UiToast.show(
-                                context,
-                                title: 'Subscription Active',
-                                message:
-                                    'You are now on AlphaJournal ${plan.name}.',
-                                intent: UiIntent.success,
-                              );
-                              closeSettingsSubpage(context);
-                              return;
-                            }
-                            if (dialogCtx.mounted) {
-                              setDialogState(() {
-                                verifying = false;
-                                statusNote =
-                                    'Razorpay has not reported a completed payment yet. If your payment failed or was cancelled, click "Back to Plans".';
-                              });
-                            }
-                          } catch (err) {
-                            if (dialogCtx.mounted) {
-                              setDialogState(() {
-                                verifying = false;
-                                statusNote = err.toString().replaceFirst(
-                                  'Bad state: ',
-                                  '',
-                                );
-                              });
-                            }
-                          }
-                        },
+              if (statusNote != null) ...<Widget>[
+                SizedBox(height: context.sp(context.ui.spacing.sm)),
+                UiCallout(
+                  title: 'Payment not completed yet',
+                  message: statusNote!,
+                  intent: UiIntent.warning,
                 ),
               ],
+            ],
+          ),
+          actions: <Widget>[
+            UiButton(
+              label: 'Back to Plans',
+              variant: UiVariant.outline,
+              onPressed: () => Navigator.of(ctx).pop(),
             ),
+            UiButton(
+              label: 'Verify & Return',
+              intent: UiIntent.primary,
+              loading: verifying,
+              onPressed: verifying
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        verifying = true;
+                        statusNote = null;
+                      });
+                      try {
+                        final verified = await _billingRepo.verifyCheckout(
+                          subscriptionId: subscriptionId,
+                        );
+                        if (verified) {
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          if (!mounted) return;
+                          await _loadData();
+                          if (!mounted) return;
+                          widget.onPlanChanged?.call(plan.tier);
+                          UiToast.show(
+                            context,
+                            title: 'Subscription Active',
+                            message:
+                                'You are now on AlphaJournal ${plan.name}.',
+                            intent: UiIntent.success,
+                          );
+                          closeSettingsSubpage(context);
+                          return;
+                        }
+                        if (dialogCtx.mounted) {
+                          setDialogState(() {
+                            verifying = false;
+                            statusNote =
+                                'Razorpay has not reported a completed payment yet. If your payment failed or was cancelled, click "Back to Plans".';
+                          });
+                        }
+                      } catch (err) {
+                        if (dialogCtx.mounted) {
+                          setDialogState(() {
+                            verifying = false;
+                            statusNote = err.toString().replaceFirst(
+                              'Bad state: ',
+                              '',
+                            );
+                          });
+                        }
+                      }
+                    },
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -655,7 +604,9 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                     ),
                     SizedBox(height: context.sp(context.ui.spacing.xs)),
                     UiToggleGroup<bool>(
-                      key: const ValueKey<String>('checkout-has-referral-toggle'),
+                      key: const ValueKey<String>(
+                        'checkout-has-referral-toggle',
+                      ),
                       size: UiSize.sm,
                       value: hasReferralCode,
                       onChanged: (bool value) {
@@ -867,9 +818,10 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                           UiToast.show(
                             context,
                             title: 'Plan update failed',
-                            message: err
-                                .toString()
-                                .replaceFirst('Bad state: ', ''),
+                            message: err.toString().replaceFirst(
+                              'Bad state: ',
+                              '',
+                            ),
                             intent: UiIntent.danger,
                           );
                         }
@@ -902,7 +854,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
           child: UiEmptyState(
             title: 'Pricing unavailable',
             message: _isNativeMobile
-                ? 'Could not load plans inside the app right now. You can manage or upgrade your subscription on the AlphaJournal website.'
+                ? 'Could not load plans inside the app right now. Please try again later.'
                 : 'The published subscription catalogue could not be loaded.',
             action: Wrap(
               alignment: WrapAlignment.center,
@@ -914,13 +866,6 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                   variant: UiVariant.outline,
                   onPressed: _loadData,
                 ),
-                if (_isNativeMobile)
-                  UiButton(
-                    label: 'Open Website',
-                    intent: UiIntent.primary,
-                    leadingIcon: Icons.open_in_new_rounded,
-                    onPressed: () => _openWebsiteBilling(),
-                  ),
               ],
             ),
           ),
@@ -1151,9 +1096,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                 label,
                 style: context.uiText.bodyStrong.copyWith(
                   fontSize: 13,
-                  color: isSelected
-                      ? colors.onPrimary
-                      : colors.foregroundMuted,
+                  color: isSelected ? colors.onPrimary : colors.foregroundMuted,
                 ),
               ),
               if (badge != null) ...<Widget>[
@@ -1430,16 +1373,21 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
         isPaidTier && BillingAvailability.isWebCheckoutDisabled;
     final bool useStoreOffer =
         RevenueCatBilling.isConfigured && plan.tier == AppTier.premium;
+    final bool mobilePurchaseUnavailable =
+        isPaidTier && _isNativeMobile && !useStoreOffer;
     final bool useRazorpayCheckout =
         isPaidTier &&
         plan.isPurchasable &&
         !webCheckoutDisabled &&
+        !_isNativeMobile &&
         (_supportsBusinessCheckout || !RevenueCatBilling.isConfigured);
 
     final String ctaLabel = webCheckoutDisabled && !selected
         ? BillingAvailability.disabledCtaLabel
         : useStoreOffer
         ? 'View store offer'
+        : mobilePurchaseUnavailable
+        ? 'Unavailable in app'
         : useRazorpayCheckout
         ? (isProcessing
               ? 'Starting checkout…'
@@ -1458,10 +1406,19 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                     ? 'Switch to Free'
                     : 'Get ${plan.name}'));
 
-    final VoidCallback? onCtaTap = selected || isProcessing || webCheckoutDisabled
+    final VoidCallback? onCtaTap =
+        selected || isProcessing || webCheckoutDisabled
         ? null
         : useStoreOffer
         ? _openStoreOffer
+        : mobilePurchaseUnavailable
+        ? () => UiToast.show(
+            context,
+            title: 'Upgrade unavailable in this app',
+            message:
+                'You can continue using the Free plan. Existing subscriptions are recognized when you sign in to the same account.',
+            intent: UiIntent.info,
+          )
         : useRazorpayCheckout
         ? () => _showCheckoutDialog(plan)
         : !plan.isPurchasable
@@ -1774,7 +1731,9 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                                     ),
                                   ),
                                   if (row.tooltip != null &&
-                                      row.tooltip!.trim().isNotEmpty) ...<Widget>[
+                                      row.tooltip!
+                                          .trim()
+                                          .isNotEmpty) ...<Widget>[
                                     SizedBox(
                                       height: context.sp(theme.spacing.xxs),
                                     ),
@@ -1949,11 +1908,7 @@ class _ChangePlanCtaButtonState extends State<_ChangePlanCtaButton> {
         ? theme.colors.surfaceMuted
         : widget.highlighted
         ? (_hovered && enabled
-              ? Color.lerp(
-                  theme.colors.primary,
-                  const Color(0xFFD6DCE8),
-                  0.22,
-                )!
+              ? Color.lerp(theme.colors.primary, const Color(0xFFD6DCE8), 0.22)!
               : theme.colors.primary)
         : (_hovered && enabled
               ? theme.colors.surfaceHover

@@ -91,38 +91,28 @@ class _SubscriptionPricingPageState extends State<SubscriptionPricingPage> {
           !plan.isCurrent &&
           SupabaseConfig.isConfigured &&
           SupabaseConfig.client?.auth.currentUser != null) {
-        if (_isNativeMobile && !RevenueCatBilling.isConfigured) {
-          final Uri webBillingUri = Uri.parse(
-            '${AppConstants.appSubdomainUrl}/settings_billing',
-          ).replace(
-            queryParameters: <String, String>{'plan': plan.id, 'cycle': cycle},
-          );
-          bool opened = false;
-          try {
-            opened = await launchUrl(
-              webBillingUri,
-              mode: LaunchMode.inAppBrowserView,
+        if (_isNativeMobile) {
+          if (!RevenueCatBilling.isConfigured || plan.tier != AppTier.premium) {
+            UiToast.show(
+              context,
+              title: 'Upgrade unavailable in this app',
+              message:
+                  'You can continue using the Free plan. Existing subscriptions are recognized when you sign in to the same account.',
+              intent: UiIntent.info,
             );
-          } catch (_) {
-            opened = false;
+            return;
           }
-          if (!opened) {
-            opened = await launchUrl(
-              webBillingUri,
-              mode: LaunchMode.externalApplication,
-            );
-          }
-          if (!opened) {
-            throw StateError('Could not open ${AppConstants.appSubdomainUrl}.');
-          }
+
+          await RevenueCatBilling.presentPaywall();
           if (!mounted) return;
-          UiToast.show(
-            context,
-            title: 'Opened AlphaJournal Web',
-            message:
-                'Complete your upgrade on the website; your account updates automatically.',
-            intent: UiIntent.info,
-          );
+          final bool hasEntitlement =
+              await RevenueCatBilling.hasProEntitlement();
+          if (!mounted) return;
+          if (!hasEntitlement) return;
+          await BillingSettingsRepositoryImpl().getSubscription();
+          if (!mounted) return;
+          widget.onSelectPlan?.call(plan, _annual);
+          widget.onContinue();
           return;
         }
 
@@ -207,7 +197,8 @@ class _SubscriptionPricingPageState extends State<SubscriptionPricingPage> {
             UiToast.show(
               context,
               title: 'Checkout cancelled',
-              message: 'Returned to AlphaJournal without charging your account.',
+              message:
+                  'Returned to AlphaJournal without charging your account.',
               intent: UiIntent.info,
             );
             return;
@@ -234,10 +225,7 @@ class _SubscriptionPricingPageState extends State<SubscriptionPricingPage> {
         );
         return;
       }
-      await _repository.selectPlan(
-        tierId: plan.id,
-        billingCycle: cycle,
-      );
+      await _repository.selectPlan(tierId: plan.id, billingCycle: cycle);
       if (!mounted) return;
       widget.onSelectPlan?.call(plan, _annual);
       widget.onContinue();
