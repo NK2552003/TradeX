@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -8,6 +9,7 @@ import 'package:alphajournal/core/data/demo_data_source.dart';
 import 'package:alphajournal/core/markdown_kit/markdown_kit.dart';
 import 'package:alphajournal/features/auth/presentation/widgets/apple_device_frames.dart';
 import 'package:alphajournal/features/settings/presentation/widgets/settings_side_sheet.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 // ---------------------------------------------------------------------------
 // Partitioned, rich Indian-market mock data so every single landing section
@@ -3698,8 +3700,8 @@ class LandingAvailableDevicesSection extends StatelessWidget {
           assetId: 'device_iphone',
           title: 'iPhone',
           subtitle: 'iOS 16 and later',
-          status: 'Coming soon',
-          isLive: false,
+          status: 'Beta on GitHub',
+          isLive: true,
           baseWidth: 152,
           baseHeight: 304,
           semanticLabel: 'AlphaJournal on iPhone',
@@ -3709,8 +3711,8 @@ class LandingAvailableDevicesSection extends StatelessWidget {
           assetId: 'device_android',
           title: 'Android',
           subtitle: 'Android 10 and later',
-          status: 'Coming soon',
-          isLive: false,
+          status: 'Beta on GitHub',
+          isLive: true,
           baseWidth: 152,
           baseHeight: 304,
           semanticLabel: 'AlphaJournal on Android',
@@ -3720,8 +3722,8 @@ class LandingAvailableDevicesSection extends StatelessWidget {
           assetId: 'device_tablet',
           title: 'Tablet',
           subtitle: 'iPad and Android tablets',
-          status: 'Coming soon',
-          isLive: false,
+          status: 'Beta on GitHub',
+          isLive: true,
           baseWidth: 288,
           baseHeight: 344,
           semanticLabel: 'AlphaJournal on Tablet',
@@ -3742,8 +3744,8 @@ class LandingAvailableDevicesSection extends StatelessWidget {
           assetId: 'device_mac',
           title: 'Mac',
           subtitle: 'macOS 13 and later',
-          status: 'Coming soon',
-          isLive: false,
+          status: 'Beta on GitHub',
+          isLive: true,
           baseWidth: 382,
           baseHeight: 254,
           semanticLabel: 'AlphaJournal on Mac',
@@ -3797,7 +3799,7 @@ class LandingAvailableDevicesSection extends StatelessWidget {
                                   maxWidth: context.sz(580),
                                 ),
                                 child: Text(
-                                  'Log a trade from your phone, study the week on a tablet, and run deep reviews on web or Mac. Your journal, notes and risk guardrails stay in sync across all of them.',
+                                  'The browser app is live. Beta installers for iPhone, Android, tablets, and Mac are available through GitHub Releases. Your journal, notes, and risk guardrails stay in sync across devices.',
                                   textAlign: TextAlign.left,
                                   style: context.uiText.body.copyWith(
                                     color: colors.foregroundMuted,
@@ -3882,7 +3884,18 @@ class LandingAvailableDevicesSection extends StatelessWidget {
                           width: _devices[i].baseWidth * scale,
                           height: _devices[i].baseHeight * scale,
                           semanticLabel: _devices[i].semanticLabel,
-                          onTap: _devices[i].isLive ? onLaunchWeb : null,
+                          onTap: !_devices[i].isLive
+                              ? null
+                              : (_devices[i].id == 'web'
+                                    ? onLaunchWeb
+                                    : () => unawaited(
+                                        launchUrl(
+                                          Uri.parse(
+                                            'https://github.com/NK2552003/TradeX/releases',
+                                          ),
+                                          mode: LaunchMode.externalApplication,
+                                        ),
+                                      )),
                         ),
                       ),
                     ],
