@@ -338,6 +338,8 @@ test('release builds silence debug logs, strip debug info/maps, and enforce CI h
   const releaseWorkflow = read('.github/workflows/release.yml');
   assert.match(releaseWorkflow, /verify_release_hygiene\.py --require-production dist/);
   assert.match(releaseWorkflow, /verify_release_hygiene\.py --require-production build\/web/);
+  assert.match(releaseWorkflow, /ALLOW_DEBUG_SIGNED_RELEASE:\s*\$\{\{\s*steps\.android-signing\.outputs\.allow_debug_fallback\s*\}\}/);
+  assert.match(releaseWorkflow, /IS_PRERELEASE:\s*\$\{\{\s*needs\.prepare\.outputs\.is_prerelease\s*\}\}/);
 
   const copilotWorkflow = read('.github/workflows/copilot.yml');
   assert.match(copilotWorkflow, /flutter build web --release --no-source-maps/);

@@ -386,16 +386,29 @@ jobs:
           channel: ${{ vars.FLUTTER_CHANNEL || env.FLUTTER_CHANNEL }}
           cache: true
 
-      - name: Configure Android release keystore (optional)
+      - name: Configure Android release keystore (optional for pre-releases)
+        id: android-signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
+          ALLOW_DEBUG_VAR: ${{ vars.ALLOW_DEBUG_SIGNED_RELEASE }}
         run: |
           if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "ANDROID_KEYSTORE_BASE64 not configured; skipping release keystore setup."
+            if [ "$IS_PRERELEASE" = "true" ] || [ "$ALLOW_DEBUG_VAR" = "true" ]; then
+              echo "::warning::ANDROID_KEYSTORE_BASE64 is not configured; enabling debug-signed pre-release fallback (packages will be marked unsigned)."
+              echo "allow_debug_fallback=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::error::ANDROID_KEYSTORE_BASE64 is required for stable Android releases."
+              echo "allow_debug_fallback=false" >> "$GITHUB_OUTPUT"
+            fi
             exit 0
+          fi
+          if [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is set, but one of ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, or ANDROID_KEY_PASSWORD is missing."
+            exit 1
           fi
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/upload-keystore.jks"
           cat > android/key.properties <<EOF
@@ -404,6 +417,7 @@ jobs:
           keyAlias=${ANDROID_KEY_ALIAS}
           storeFile=${RUNNER_TEMP}/upload-keystore.jks
           EOF
+          echo "allow_debug_fallback=false" >> "$GITHUB_OUTPUT"
 
       - name: Build and package Android APKs & AAB
         env:
@@ -415,6 +429,7 @@ jobs:
           COPILOT_API_URL: ${{ vars.COPILOT_API_URL }}
           ENVIRONMENT: production
           APP_UPDATE_CHECKS_ENABLED: 'true'
+          ALLOW_DEBUG_SIGNED_RELEASE: ${{ steps.android-signing.outputs.allow_debug_fallback }}
         run: bash scripts/release/package_android.sh --dist-dir dist
 
       - name: Clean up Android keystore material
