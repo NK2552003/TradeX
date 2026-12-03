@@ -399,44 +399,18 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
         : null;
     final Widget tabBar = _buildFloatingBar(context, theme, isMobile);
 
-    // On mobile screens, keep nothing sticky: the tab bar, banners, composer,
-    // and feed posts live in one full-height scroll view so everything scrolls
-    // naturally behind the floating frosted header and bottom dock.
+    // Match Network's shared mobile tab shell so the category bar accounts for
+    // the app header and the scroll body receives the corresponding inset.
     if (isMobile) {
-      Widget mobileScrollTop({Widget? extra}) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Padding(
-            padding: EdgeInsets.fromLTRB(
-              12,
-              6,
-              12,
-              context.sp(theme.spacing.xs),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                if (errorBanner != null) ...<Widget>[
-                  errorBanner,
-                  SizedBox(height: context.sp(theme.spacing.xs)),
-                ],
-                tabBar,
-                if (newPostsControl != null) ...<Widget>[
-                  SizedBox(height: context.sp(theme.spacing.xs)),
-                  newPostsControl,
-                ],
-              ],
-            ),
-          ),
-          ?extra,
-        ],
-      );
+      Widget mobileScrollTop({Widget? extra}) => extra ?? const SizedBox.shrink();
 
-      return TabBarView(
-        controller: _subTabController,
-        children: <Widget>[
+      return CommunityFloatingTabShell(
+        banner: errorBanner,
+        tabBar: tabBar,
+        belowTabBar: newPostsControl,
+        body: TabBarView(
+          controller: _subTabController,
+          children: <Widget>[
           _CommunityKeepAliveTab(
             builder: (_) => _buildForYouTab(
               topPadding: 0,
@@ -474,7 +448,8 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
               mobileTopHeader: mobileScrollTop(),
             ),
           ),
-        ],
+          ],
+        ),
       );
     }
 

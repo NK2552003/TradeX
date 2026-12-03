@@ -162,13 +162,21 @@ class CommunityFeedList extends StatelessWidget {
                       bottom: mobileBottomInset,
                     )
                   : (padding ?? EdgeInsets.zero));
+        // UiLazyList wraps its sliver content in SliverSafeArea, so adding the
+        // mobile media top inset here would place the same inset twice.
+        final EdgeInsetsGeometry lazyListPadding = isMobile && !useStickyFrame
+            ? EdgeInsets.only(
+                top: resolvedPad.top,
+                bottom: mobileBottomInset,
+              )
+            : innerScrollPadding;
 
         // 1. Loading skeletons
         if (effectiveLoading && posts.isEmpty) {
           Widget skeletonList = UiLazyList(
             controller: controller,
             shrinkWrap: useStickyFrame,
-            padding: innerScrollPadding,
+            padding: lazyListPadding,
             headerBuilder: (!showHeaderAboveFrame && header != null)
                 ? (_) => header!
                 : null,
@@ -362,7 +370,7 @@ class CommunityFeedList extends StatelessWidget {
         Widget list = UiLazyList(
           controller: controller,
           shrinkWrap: shrinkToContent,
-          padding: innerScrollPadding,
+          padding: lazyListPadding,
           headerBuilder: (!showHeaderAboveFrame && header != null)
               ? (_) => header!
               : null,

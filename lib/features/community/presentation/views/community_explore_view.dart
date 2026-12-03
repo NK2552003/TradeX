@@ -339,19 +339,16 @@ class _CommunityExploreViewState extends State<CommunityExploreView> {
           children: [
             for (var i = 0; i < kExploreTabs.length; i++)
               _built.contains(i)
-                  ? _tabBody(
-                      context,
-                      i,
-                      wide,
-                      mobileTopBar: isMobile ? pillBar : null,
-                    )
+                  ? _tabBody(context, i, wide, mobileTopBar: null)
                   : const SizedBox.shrink(),
           ],
         );
         if (isMobile) {
-          // Full-bleed non-sticky mobile scroll: tabs, trends, and posts flow
-          // smoothly together behind the floating translucent header.
-          return tabBody;
+          // Use the same pinned tab shell and content inset as Network.
+          return CommunityFloatingTabShell(
+            tabBar: pillBar,
+            body: tabBody,
+          );
         }
         if (!wide) {
           return CommunityFloatingTabShell(
@@ -560,8 +557,12 @@ class _CommunityExploreViewState extends State<CommunityExploreView> {
 
     final bool isMobile = context.uiRes.isMobile;
     final MediaQueryData mq = MediaQuery.of(context);
-    final double mobileTop = mq.padding.top + context.sp(theme.spacing.xs);
-    final double mobileBottom = mq.padding.bottom + context.sp(theme.spacing.xl);
+    // UiLazyList adds the shell's media top inset through SliverSafeArea.
+    // Keep only a small visual gap in list padding to avoid adding it twice.
+    final double mobileTop = context.sp(theme.spacing.xs);
+    final double mobileRefreshEdge = mq.padding.top + mobileTop;
+    final double mobileBottom =
+        mq.padding.bottom + context.sp(theme.spacing.xl);
 
     Widget buildFeedPost(CommunityPost post) => CommunityPostCard(
       key: ValueKey('explore-${spec.id}-${post.id}'),
@@ -643,7 +644,7 @@ class _CommunityExploreViewState extends State<CommunityExploreView> {
     }
 
     return RefreshIndicator(
-      edgeOffset: mobileTop,
+      edgeOffset: mobileRefreshEdge,
       onRefresh: _refresh,
       child: UiLazyList(
         key: PageStorageKey<String>('explore-list-${spec.id}-$_query'),
@@ -651,9 +652,7 @@ class _CommunityExploreViewState extends State<CommunityExploreView> {
         padding: EdgeInsets.only(top: mobileTop, bottom: mobileBottom),
         itemCount: visibleCount + (hasMorePosts ? 1 : 0),
         headerBuilder: (BuildContext ctx) => Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: ctx.sp(theme.spacing.md),
-          ),
+          padding: EdgeInsets.symmetric(horizontal: ctx.sp(theme.spacing.md)),
           child: header(ctx),
         ),
         itemBuilder: (_, i) {
