@@ -4,8 +4,10 @@ import { openTraderSkill, uploadTraderToolkit } from './trader-toolkit.ts';
 type Message = { role: 'user' | 'assistant' | 'system'; content: string };
 type ToolSource = { url: string; title: string; domain: string };
 export class OpenAiKeyInvalidError extends Error {
-  constructor() {
-    super('The OpenAI key configured in Supabase Edge Function secrets is invalid.');
+  constructor(
+    message = 'The OpenAI key configured in Supabase Edge Function secrets is invalid.',
+  ) {
+    super(message);
     this.name = 'OpenAiKeyInvalidError';
   }
 }
@@ -157,7 +159,14 @@ export async function generateResponses(
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
       const code = error.error?.code;
-      if (response.status === 401) throw new OpenAiKeyInvalidError();
+      if (response.status === 401) {
+        if (code === 'expired_secret_key') {
+          throw new OpenAiKeyInvalidError(
+            'The OpenAI API key configured in Supabase Edge Function secrets has expired. Create a new key and update OPEN_AI_KEY.',
+          );
+        }
+        throw new OpenAiKeyInvalidError();
+      }
       if (code === 'insufficient_quota') throw new OpenAiQuotaError();
       if (response.status === 429) throw new Error('OpenAI is rate limiting requests. Please retry shortly.');
       if (response.status === 403 || code === 'model_not_found') throw new Error('The OpenAI API project cannot access the configured model. Check its model permissions.');

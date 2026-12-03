@@ -5,6 +5,8 @@ import {
   timingSafeEqualString,
 } from '../_shared/security.ts';
 import { validAttachment } from '../ai-gateway/attachments.ts';
+import { generateResponses, OpenAiKeyInvalidError } from '../ai-gateway/responses.ts';
+import { resolveOpenAiKeys } from '../_shared/openai_keys.ts';
 import { normalizeHandleCandidates } from '../auth-handle-signin/index.ts';
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -99,4 +101,43 @@ Deno.test('normalizeHandleCandidates accepts @handle and bare username while rej
   for (const bad of ['', '@', 'a', 'user@example.com', '@bad handle', '@drop;table', 'x'.repeat(50)]) {
     assert(!normalizeHandleCandidates(bad).valid, `expected invalid handle to be rejected: ${bad}`);
   }
+});
+
+Deno.test('generateResponses distinguishes expired OpenAI keys and resolveOpenAiKeys prioritizes OPEN_AI_KEY', async () => {
+  const keys = resolveOpenAiKeys((name) =>
+    ({ OPEN_AI_KEY: ' "sk-proj-primary" ', OPENAI_API_KEY: 'sk-proj-backup' }[name]),
+  );
+  assert(keys.length === 2 && keys[0] === 'sk-proj-primary' && keys[1] === 'sk-proj-backup', 'expected OPEN_AI_KEY first');
+
+  const fakeFetch: typeof fetch = () =>
+    Promise.resolve(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 'expired_secret_key',
+            message: 'Your API key has expired. Create a new API key to continue.',
+          },
+        }),
+        { status: 401, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+  let caught: unknown;
+  try {
+    await generateResponses(
+      [{ role: 'user', content: 'ping' }],
+      [],
+      'auto',
+      'gpt-4o',
+      'sk-proj-expired',
+      fakeFetch,
+    );
+  } catch (err) {
+    caught = err;
+  }
+  assert(caught instanceof OpenAiKeyInvalidError, 'expected OpenAiKeyInvalidError');
+  assert(
+    caught.message.includes('has expired') && caught.message.includes('OPEN_AI_KEY'),
+    `expected expiration guidance in error message, got: ${caught.message}`,
+  );
 });

@@ -382,9 +382,10 @@ Directives:
 
       // Fallback to Gemini if OpenAI did not yield
       if (!completeText.trim() && geminiApiKey) {
+        const geminiModel = cleanEnvSecret(Deno.env.get('GEMINI_MODEL')) || 'gemini-3.5-flash-lite';
         try {
           const geminiRes = await fetch(
-            'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent',
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`,
             {
               method: 'POST',
               headers: {

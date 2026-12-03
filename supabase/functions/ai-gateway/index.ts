@@ -41,7 +41,7 @@ async function generate(
   const openAiModel = cleanEnvSecret(env('OPENAI_MODEL')) || 'gpt-4.1-mini';
   const candidates = [
     { provider: 'openrouter', key: cleanEnvSecret(env('OPENROUTER_API_KEY')), model: cleanEnvSecret(env('OPENROUTER_MODEL')) || 'openrouter/free', url: 'https://openrouter.ai/api/v1/chat/completions' },
-    { provider: 'gemini', key: cleanEnvSecret(env('GEMINI_API_KEY')), model: cleanEnvSecret(env('GEMINI_MODEL')) || 'gemini-2.5-flash', url: '' },
+    { provider: 'gemini', key: cleanEnvSecret(env('GEMINI_API_KEY')), model: cleanEnvSecret(env('GEMINI_MODEL')) || 'gemini-3.5-flash-lite', url: '' },
     ...openAiKeys.flatMap((key) => [
       { provider: 'openai', key, model: openAiModel, url: 'https://api.openai.com/v1/chat/completions' },
       { provider: 'openai', key, model: 'gpt-4o-mini', url: 'https://api.openai.com/v1/chat/completions' },

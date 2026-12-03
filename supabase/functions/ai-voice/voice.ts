@@ -85,6 +85,13 @@ async function mapOpenAiFailure(response: Response): Promise<{ status: number; m
   const payload = await response.json().catch(() => ({})) as { error?: { code?: string } };
   const code = payload?.error?.code;
   if (response.status === 401) {
+    if (code === 'expired_secret_key') {
+      return {
+        status: 502,
+        code,
+        message: 'The OpenAI API key configured in Supabase Edge Function secrets has expired. Create a new key and update OPEN_AI_KEY.',
+      };
+    }
     return { status: 502, code, message: 'The OpenAI key configured in Supabase Edge Function secrets is invalid.' };
   }
   if (code === 'insufficient_quota') {
