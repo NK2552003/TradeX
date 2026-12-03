@@ -38,6 +38,15 @@ String _formatCount(int count) {
   return '$count';
 }
 
+bool _sameProfileValue(String? first, String? second) {
+  String normalize(String? value) => (value ?? '')
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9]+'), '');
+
+  final String normalizedFirst = normalize(first);
+  return normalizedFirst.isNotEmpty && normalizedFirst == normalize(second);
+}
+
 String _monthName(int month) {
   const months = <String>[
     'January',
@@ -719,7 +728,7 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
         ? widget.topStrategy!.trim()
         : ((_liveTopStrategy?.trim().isNotEmpty == true)
               ? _liveTopStrategy
-              : widget.author?.tradingStyle);
+              : null);
 
     final String? effectiveRiskMantra =
         widget.riskMantra?.trim().isNotEmpty == true
@@ -806,13 +815,6 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
             : (localJournalStats != null && localJournalStats.total > 0
                   ? localJournalStats.winRate
                   : null));
-
-    final int effectiveDisciplineScore =
-        (localJournalStats != null && localJournalStats.total > 0)
-        ? (72 + (localJournalStats.winRate * 0.25).round()).clamp(60, 99)
-        : (effectiveWinRate != null
-              ? (72 + (effectiveWinRate * 0.25).round()).clamp(60, 99)
-              : 92);
 
     final int effectiveFollowers = _liveFollowers;
 
@@ -1564,6 +1566,10 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                               ),
                               if (effectiveStyle != null &&
                                   effectiveStyle.trim().isNotEmpty &&
+                                  !_sameProfileValue(
+                                    effectiveStyle,
+                                    effectiveStrategy,
+                                  ) &&
                                   !isAdmin &&
                                   !isAffiliate)
                                 UiBadge(
@@ -1730,30 +1736,8 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                                       icon: Icons.military_tech_outlined,
                                       text: effectiveExperience,
                                     ),
-                                  if (effectiveStyle != null &&
-                                      effectiveStyle.trim().isNotEmpty)
-                                    _MetaItem(
-                                      icon: Icons.psychology_outlined,
-                                      text: effectiveStyle,
-                                    ),
-                                  if (effectiveHold != null &&
-                                      effectiveHold.trim().isNotEmpty)
-                                    _MetaItem(
-                                      icon: Icons.bolt_rounded,
-                                      text: 'Avg Hold: $effectiveHold',
-                                    ),
-                                  if (effectiveMarket != null &&
-                                      effectiveMarket.trim().isNotEmpty)
-                                    _MetaItem(
-                                      icon: Icons.show_chart_rounded,
-                                      text: effectiveMarket,
-                                    ),
-                                  if (effectiveStrategy != null &&
-                                      effectiveStrategy.trim().isNotEmpty)
-                                    _MetaItem(
-                                      icon: Icons.menu_book_outlined,
-                                      text: 'Top: $effectiveStrategy',
-                                    ),
+                                  // These trading metrics are shown in the
+                                  // performance strip below.
                                 ],
                               ],
                             ],
@@ -1833,21 +1817,6 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                                             count: _formatCount(effectivePosts),
                                             label: 'Public Posts',
                                           ),
-                                          _SocialStat(
-                                            count: !effectivePublicStats
-                                                ? 'Private'
-                                                : (effectiveWinRate != null
-                                                      ? '${effectiveWinRate.toStringAsFixed(1)}%'
-                                                      : '--'),
-                                            label: 'Win Rate',
-                                          ),
-                                          if (!isAdmin && !isAffiliate)
-                                            _SocialStat(
-                                              count: !effectivePublicStats
-                                                  ? 'Private'
-                                                  : '$effectiveDisciplineScore/100',
-                                              label: 'Discipline Score',
-                                            ),
                                         ]),
                           ),
 

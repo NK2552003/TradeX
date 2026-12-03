@@ -403,9 +403,7 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
               'email': client.auth.currentUser?.email ?? '',
             });
             final notif = res['notification_settings'] is Map
-                ? Map<String, dynamic>.from(
-                    res['notification_settings'] as Map,
-                  )
+                ? Map<String, dynamic>.from(res['notification_settings'] as Map)
                 : null;
             _cachedNotificationSettings = notif;
             final bool resolvedStats =
@@ -637,6 +635,19 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
     return null;
   }
 
+  @visibleForTesting
+  static String buildAvatarStorageObjectPath({
+    required String userId,
+    required String fileName,
+  }) {
+    if (userId.isEmpty || fileName.isEmpty || fileName.contains('/')) {
+      throw ArgumentError(
+        'A user ID and simple avatar file name are required.',
+      );
+    }
+    return '$userId/$fileName';
+  }
+
   @override
   Future<String> uploadAvatar(Uint8List imageBytes, String contentType) async {
     String finalAvatarUrl = '';
@@ -657,15 +668,19 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
           user?.id ??
           SupabaseAuthBackendService.instance.currentUserProfile?.id ??
           '';
-      if (targetUserId.isEmpty) return finalAvatarUrl;
+      if (targetUserId.isEmpty) {
+        throw StateError('Sign in again before uploading a profile photo.');
+      }
 
       String? uploadedFileName;
       try {
         final ext = compressed.filename.contains('.')
             ? compressed.filename.split('.').last
             : 'webp';
-        final fileName =
-            '${targetUserId}_${DateTime.now().millisecondsSinceEpoch}.$ext';
+        final fileName = buildAvatarStorageObjectPath(
+          userId: targetUserId,
+          fileName: '${DateTime.now().millisecondsSinceEpoch}.$ext',
+        );
         await client.storage
             .from('avatars')
             .uploadBinary(
@@ -684,25 +699,32 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
           bucket: SupabaseStorageEgress.avatars.bucketId,
           ref: fileName,
         );
-        if (publicUrl.isNotEmpty) {
-          finalAvatarUrl = publicUrl;
+        if (publicUrl.isEmpty) {
+          throw StateError('Could not create the profile photo URL.');
         }
-      } catch (e) {
-        debugPrint(
-          '[ProfileSettingsRepository] uploadAvatar storage error: $e',
-        );
-      }
-
-      if (finalAvatarUrl.isEmpty) {
-        finalAvatarUrl =
-            'data:$effectiveMime;base64,${base64Encode(effectiveBytes)}';
+        finalAvatarUrl = publicUrl;
+      } catch (_) {
+        debugPrint('[ProfileSettingsRepository] Avatar storage upload failed.');
+        if (uploadedFileName != null) {
+          try {
+            await client.storage.from('avatars').remove(<String>[
+              uploadedFileName,
+            ]);
+          } catch (_) {}
+        }
+        rethrow;
       }
 
       try {
-        await client
+        final updatedProfile = await client
             .from('profiles')
             .update({'avatar_url': finalAvatarUrl})
-            .eq('id', targetUserId);
+            .eq('id', targetUserId)
+            .select('id')
+            .maybeSingle();
+        if (updatedProfile == null) {
+          throw StateError('Your profile could not be updated.');
+        }
         final oldPath = _extractAvatarStoragePath(
           previousAvatarUrl,
           targetUserId,
@@ -712,17 +734,13 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
             await client.storage.from('avatars').remove(<String>[oldPath]);
           } catch (_) {}
         }
-      } catch (e) {
-        debugPrint(
-          '[ProfileSettingsRepository] uploadAvatar database update error: $e',
-        );
-        if (uploadedFileName != null) {
-          try {
-            await client.storage.from('avatars').remove(<String>[
-              uploadedFileName,
-            ]);
-          } catch (_) {}
-        }
+      } catch (_) {
+        debugPrint('[ProfileSettingsRepository] Avatar profile update failed.');
+        try {
+          await client.storage.from('avatars').remove(<String>[
+            uploadedFileName,
+          ]);
+        } catch (_) {}
         rethrow;
       }
     } else {

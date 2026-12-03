@@ -439,9 +439,10 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
   Future<void> _handleImageSelection({
     required ImageSource source,
     BuildContext? dialogContext,
+    ValueChanged<String?>? onUploadStatusChanged,
   }) async {
-    if (dialogContext != null && dialogContext.mounted) {
-      Navigator.of(dialogContext).pop();
+    void notifyUploadStatus(String? status) {
+      if (dialogContext?.mounted ?? true) onUploadStatusChanged?.call(status);
     }
 
     try {
@@ -463,8 +464,8 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
               ? 'image/png'
               : (ext == 'webp' ? 'image/webp' : 'image/jpeg');
         }
-      } catch (pickerError) {
-        debugPrint('[ProfileSettingsPage] ImagePicker error: $pickerError');
+      } catch (_) {
+        debugPrint('[ProfileSettingsPage] Image picker unavailable.');
         if (source == ImageSource.gallery) {
           final FilePickerResult? result = await FilePicker.platform.pickFiles(
             type: FileType.image,
@@ -497,30 +498,25 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
         return;
       }
 
+      if (!mounted) return;
       setState(() => _saving = true);
-      if (mounted) {
-        UiToast.show(
-          context,
-          title: 'Uploading Photo',
-          message: 'Saving your profile picture...',
-          intent: UiIntent.info,
-        );
-      }
+      notifyUploadStatus('uploading');
 
       final String newUrl = await _repo.uploadAvatar(imageBytes, contentType);
 
       if (mounted) {
         final String? uid = _profile?.id;
         if (uid != null && uid.isNotEmpty) {
-          widget.communityRepository?.syncAuthorProfile(
-            uid,
-            avatarUrl: newUrl,
-          );
+          widget.communityRepository?.syncAuthorProfile(uid, avatarUrl: newUrl);
         }
         setState(() {
           _profile = _profile?.copyWith(avatarUrl: newUrl);
           _saving = false;
         });
+        notifyUploadStatus(null);
+        if (dialogContext != null && dialogContext.mounted) {
+          Navigator.of(dialogContext).pop();
+        }
         UiToast.show(
           context,
           title: 'Photo Updated',
@@ -528,14 +524,17 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
           intent: UiIntent.success,
         );
       }
-    } catch (e) {
-      debugPrint('[ProfileSettingsPage] _handleImageSelection error: $e');
+    } catch (_) {
+      debugPrint('[ProfileSettingsPage] Profile photo upload failed.');
+      notifyUploadStatus(
+        'Upload failed. Check your connection and image format, then try again.',
+      );
       if (mounted) {
         setState(() => _saving = false);
         UiToast.show(
           context,
           title: 'Upload Failed',
-          message: 'Could not update profile photo: $e',
+          message: 'Could not update the profile photo. Please try again.',
           intent: UiIntent.danger,
         );
       }
@@ -585,120 +584,159 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
 
     showDialog(
       context: context,
-      builder: (ctx) => UiDialog(
-        title: 'Update Profile Photo',
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Center(
-                child: Stack(
-                  alignment: Alignment.bottomRight,
+      builder: (_) {
+        bool uploading = false;
+        String? uploadError;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) => UiDialog(
+            title: 'Update Profile Photo',
+            content: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    UiAvatar(
-                      name: _displayNameController.text.isNotEmpty
-                          ? _displayNameController.text
-                          : (_profile?.displayName ?? ''),
-                      imageUrl: _profile?.avatarUrl,
-                      size: UiSize.xl,
+                    Center(
+                      child: Stack(
+                        alignment: Alignment.bottomRight,
+                        children: [
+                          UiAvatar(
+                            name: _displayNameController.text.isNotEmpty
+                                ? _displayNameController.text
+                                : (_profile?.displayName ?? ''),
+                            imageUrl: _profile?.avatarUrl,
+                            size: UiSize.xl,
+                          ),
+                          Container(
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: context.ui.colors.primary,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: context.ui.colors.surface,
+                                width: 2,
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.camera_alt,
+                              size: context.sz(14),
+                              color: context.ui.colors.onPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(
-                        color: context.ui.colors.primary,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: context.ui.colors.surface,
-                          width: 2,
+                    SizedBox(height: context.sp(context.ui.spacing.md)),
+                    Text(
+                      'Upload a photo from your device or capture a new one using your camera. JPG, PNG, or WEBP supported.',
+                      style: context.uiText.caption.copyWith(
+                        color: context.ui.colors.foregroundMuted,
+                        height: 1.4,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    SizedBox(height: context.sp(context.ui.spacing.lg)),
+
+                    // Primary Actions: Choose from Device / Take Photo
+                    Row(
+                      children: [
+                        Expanded(
+                          child: UiButton(
+                            label: 'Choose File',
+                            leadingIcon: Icons.photo_library_outlined,
+                            variant: UiVariant.solid,
+                            intent: UiIntent.primary,
+                            onPressed: uploading
+                                ? null
+                                : () => _handleImageSelection(
+                                    source: ImageSource.gallery,
+                                    dialogContext: ctx,
+                                    onUploadStatusChanged: (status) =>
+                                        setDialogState(() {
+                                          uploading = status == 'uploading';
+                                          uploadError = uploading
+                                              ? null
+                                              : status;
+                                        }),
+                                  ),
+                          ),
+                        ),
+                        SizedBox(width: context.sp(context.ui.spacing.sm)),
+                        Expanded(
+                          child: UiButton(
+                            label: 'Take Photo',
+                            leadingIcon: Icons.camera_alt_outlined,
+                            variant: UiVariant.outline,
+                            onPressed: uploading
+                                ? null
+                                : () => _handleImageSelection(
+                                    source: ImageSource.camera,
+                                    dialogContext: ctx,
+                                    onUploadStatusChanged: (status) =>
+                                        setDialogState(() {
+                                          uploading = status == 'uploading';
+                                          uploadError = uploading
+                                              ? null
+                                              : status;
+                                        }),
+                                  ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    SizedBox(height: context.sp(context.ui.spacing.md)),
+
+                    // Drag & Drop / Clickable dropzone
+                    UiDropzone(
+                      title: 'Drop image here',
+                      message: uploading
+                          ? 'Compressing and uploading your photo…'
+                          : 'or click to browse local files',
+                      icon: Icons.cloud_upload_outlined,
+                      uploading: uploading,
+                      error: uploadError,
+                      onPick: uploading
+                          ? null
+                          : () => _handleImageSelection(
+                              source: ImageSource.gallery,
+                              dialogContext: ctx,
+                              onUploadStatusChanged: (status) =>
+                                  setDialogState(() {
+                                    uploading = status == 'uploading';
+                                    uploadError = uploading ? null : status;
+                                  }),
+                            ),
+                    ),
+
+                    if (hasCustomAvatar) ...[
+                      SizedBox(height: context.sp(context.ui.spacing.sm)),
+                      Center(
+                        child: UiButton(
+                          label: 'Remove current photo',
+                          leadingIcon: Icons.delete_outline,
+                          variant: UiVariant.ghost,
+                          intent: UiIntent.danger,
+                          onPressed: uploading
+                              ? null
+                              : () => _handleRemovePhoto(ctx),
                         ),
                       ),
-                      child: Icon(
-                        Icons.camera_alt,
-                        size: context.sz(14),
-                        color: context.ui.colors.onPrimary,
-                      ),
-                    ),
+                    ],
                   ],
                 ),
               ),
-              SizedBox(height: context.sp(context.ui.spacing.md)),
-              Text(
-                'Upload a photo from your device or capture a new one using your camera. JPG, PNG, or WEBP supported.',
-                style: context.uiText.caption.copyWith(
-                  color: context.ui.colors.foregroundMuted,
-                  height: 1.4,
-                ),
-                textAlign: TextAlign.center,
+            ),
+            actions: [
+              UiButton(
+                label: 'Cancel',
+                variant: UiVariant.outline,
+                onPressed: uploading ? null : () => Navigator.of(ctx).pop(),
               ),
-              SizedBox(height: context.sp(context.ui.spacing.lg)),
-
-              // Primary Actions: Choose from Device / Take Photo
-              Row(
-                children: [
-                  Expanded(
-                    child: UiButton(
-                      label: 'Choose File',
-                      leadingIcon: Icons.photo_library_outlined,
-                      variant: UiVariant.solid,
-                      intent: UiIntent.primary,
-                      onPressed: () => _handleImageSelection(
-                        source: ImageSource.gallery,
-                        dialogContext: ctx,
-                      ),
-                    ),
-                  ),
-                  SizedBox(width: context.sp(context.ui.spacing.sm)),
-                  Expanded(
-                    child: UiButton(
-                      label: 'Take Photo',
-                      leadingIcon: Icons.camera_alt_outlined,
-                      variant: UiVariant.outline,
-                      onPressed: () => _handleImageSelection(
-                        source: ImageSource.camera,
-                        dialogContext: ctx,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              SizedBox(height: context.sp(context.ui.spacing.md)),
-
-              // Drag & Drop / Clickable dropzone
-              UiDropzone(
-                title: 'Drop image here',
-                message: 'or click to browse local files',
-                icon: Icons.cloud_upload_outlined,
-                onPick: () => _handleImageSelection(
-                  source: ImageSource.gallery,
-                  dialogContext: ctx,
-                ),
-              ),
-
-              if (hasCustomAvatar) ...[
-                SizedBox(height: context.sp(context.ui.spacing.sm)),
-                Center(
-                  child: UiButton(
-                    label: 'Remove current photo',
-                    leadingIcon: Icons.delete_outline,
-                    variant: UiVariant.ghost,
-                    intent: UiIntent.danger,
-                    onPressed: () => _handleRemovePhoto(ctx),
-                  ),
-                ),
-              ],
             ],
           ),
-        ),
-        actions: [
-          UiButton(
-            label: 'Cancel',
-            variant: UiVariant.outline,
-            onPressed: () => Navigator.of(ctx).pop(),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -938,12 +976,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
         : context.sp(theme.spacing.lg);
 
     return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(
-        pagePad,
-        topInset,
-        pagePad,
-        bottomInset,
-      ),
+      padding: EdgeInsets.fromLTRB(pagePad, topInset, pagePad, bottomInset),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       child: Align(
         alignment: Alignment.topCenter,

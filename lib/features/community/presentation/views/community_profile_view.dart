@@ -174,7 +174,6 @@ class _CommunityProfileViewState extends State<CommunityProfileView> {
         location: widget.author.location,
         website: widget.author.website,
         primaryMarket: widget.author.primaryMarket,
-        topStrategy: widget.author.tradingStyle,
         avgHoldDuration: widget.author.avgHoldDuration,
         riskMantra: widget.author.riskMantra,
         referralCode: widget.author.referralCode,
