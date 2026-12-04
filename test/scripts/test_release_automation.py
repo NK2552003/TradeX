@@ -325,6 +325,45 @@ class ChangelogAndPackagingTests(unittest.TestCase):
         self.assertIn("Name=AlphaJournal", desktop)
         self.assertIn("x-scheme-handler/alphajournal;", desktop)
 
+    def test_manifest_generation_is_idempotent_when_semantic_fields_match(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "app-update.json"
+            first = manifest_gen.generate_manifest(
+                platforms=manifest_gen.PLATFORMS,
+                tag="v1.0.0-beta.2",
+                changelog_path=ROOT / "CHANGELOG.md",
+                output_path=out,
+            )
+            # Backdate generated_at to prove unchanged re-runs preserve it
+            first["generated_at"] = "2026-01-01T00:00:00+00:00"
+            out.write_text(json.dumps(first, indent=2) + "\n", encoding="utf-8")
+
+            second = manifest_gen.generate_manifest(
+                platforms=manifest_gen.PLATFORMS,
+                tag="v1.0.0-beta.2",
+                changelog_path=ROOT / "CHANGELOG.md",
+                output_path=out,
+            )
+            self.assertEqual(second["generated_at"], "2026-01-01T00:00:00+00:00")
+
+            # Changing a semantic field refreshes generated_at
+            third = manifest_gen.generate_manifest(
+                platforms=manifest_gen.PLATFORMS,
+                tag="v1.0.0-beta.3",
+                changelog_path=ROOT / "CHANGELOG.md",
+                output_path=out,
+            )
+            self.assertNotEqual(third["generated_at"], "2026-01-01T00:00:00+00:00")
+
+    def test_tag_release_workflow_handles_protected_main_with_pr_fallback(self):
+        workflow = (ROOT / ".github" / "workflows" / "tag-release.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("pull-requests: write", workflow)
+        self.assertIn("should_release: ${{ steps.publish-tag.outputs.ready == 'true' }}", workflow)
+        self.assertIn('RELEASE_BRANCH="chore/release-${TAG}"', workflow)
+        self.assertIn("gh pr create", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

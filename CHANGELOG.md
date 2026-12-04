@@ -6,15 +6,16 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
-## [1.0.0-beta.1] - 2026-12-04
+## [1.0.0-beta.2] - 2026-12-04
 
 ### Added
 
 - Shared `AppFloatingTabShell` and `AppPillTabBar` primitives in `app-ui` so opened calculators on mobile screens follow the same floating capsule tab bar and full-bleed scroll inset strategy as Community Feed.
 - Google Play Store update handoff for Android mobile devices in Settings (`Application version`) and in-app update prompts, linking directly to `com.nk2552003.alphajournal` on Google Play instead of external APK downloads.
+- Standalone, publicly accessible Child Safety Standards (CSAE & CSAM) policy page served at `/help/child-safety` for Google Play policy compliance.
 - Automated Android AAB pre-flight verification in `scripts/release/package_android.sh` confirming DWARF symbol stripping, 16 KB ELF page alignment on 64-bit native libraries, upload-key signing (blocking accidental debug-signed production bundles), and R8 `mapping.txt` export for Play Console.
-- Automatic GitHub release triggering in `.github/workflows/tag-release.yml` whenever a new version in `pubspec.yaml` + `CHANGELOG.md` is pushed to `main` (dynamically derived from `pubspec.yaml` with no hardcoded versions in CI/CD), plus automatic Play Console R8 `mappingFile` upload in `.github/workflows/release.yml`.
-- Regression coverage for calculator mobile/tablet header clearance, Android Google Play update UI, avatar storage paths, and release hygiene.
+- Automatic GitHub release triggering in `.github/workflows/tag-release.yml` with PR-ruleset-safe release metadata preparation and automatic Play Console R8 `mappingFile` upload in `.github/workflows/release.yml`.
+- Regression coverage for calculator mobile/tablet header clearance, Android Google Play update UI, Child Safety Standards routing, avatar storage paths, and release hygiene.
 
 ### Changed
 
@@ -27,7 +28,8 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 - Fixed opened calculator screens overlapping the floating global header on mobile and tablet dock-shell viewports.
 - Eliminated Gradle JDK 24/25 `NativeLibraryLoader` restricted native-access warnings (`--enable-native-access=ALL-UNNAMED`), missing `CupertinoIcons` font tree-shaking warnings, obsolete Java 8 subproject option warnings, and KGP warnings across upgraded plugins.
-- Bumped Android `versionCode` to `2` (`1.0.0-beta.1+2`) so Play Console releases cleanly upgrade existing testers from `versionCode 1`.
+- Bumped Android `versionCode` to `3` (`1.0.0-beta.2+3`) so Play Console releases cleanly upgrade existing testers from earlier builds.
+- Made `scripts/generate_app_update_manifest.py` preserve `generated_at` when manifest content is unchanged and added PR fallback handling in `.github/workflows/tag-release.yml` for protected `main` branches.
 
 ## [1.0.0-beta] - 2026-12-02
 
@@ -149,6 +151,6 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 Release notes must describe user-visible impact in plain language, identify migrations/entitlement/rollout requirements, avoid secrets and private advisory details, and state any rollback, compatibility, or minimum-version requirement.
 
-[Unreleased]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta.1...HEAD
-[1.0.0-beta.1]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta...v1.0.0-beta.1
+[Unreleased]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta.2...HEAD
+[1.0.0-beta.2]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta...v1.0.0-beta.2
 [1.0.0-beta]: https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta

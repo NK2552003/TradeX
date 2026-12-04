@@ -48,6 +48,7 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
 
 concurrency:
   group: tag-release-automation
@@ -62,7 +63,7 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
       build_number: ${{ steps.version.outputs.build_number }}
-      should_release: ${{ steps.tag-check.outputs.should_release }}
+      should_release: ${{ steps.publish-tag.outputs.ready == 'true' }}
     steps:
       - name: Checkout main branch
         uses: actions/checkout@v4
@@ -175,8 +176,10 @@ jobs:
           git diff pubspec.yaml web/app-update.json CHANGELOG.md | head -n 120
 
       - name: Commit release metadata and push annotated tag
+        id: publish-tag
         if: ${{ steps.tag-check.outputs.should_release == 'true' && !inputs.dry_run }}
         env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
           BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
@@ -187,11 +190,42 @@ jobs:
           if ! git diff --quiet pubspec.yaml CHANGELOG.md web/app-update.json; then
             git add pubspec.yaml CHANGELOG.md web/app-update.json
             git commit -m "chore(release): prepare ${TAG} (${VERSION}+${BUILD_NUMBER}) [skip ci]"
-            git push origin HEAD:main
+            if ! git push origin HEAD:main; then
+              RELEASE_BRANCH="chore/release-${TAG}"
+              echo "::notice::Direct push to main is blocked by repository rules. Pushing release metadata to ${RELEASE_BRANCH} for PR merge."
+              git fetch origin "${RELEASE_BRANCH}" 2>/dev/null || true
+              git push --force-with-lease origin "HEAD:${RELEASE_BRANCH}"
+
+              PR_TITLE="chore(release): prepare ${TAG} (${VERSION}+${BUILD_NUMBER})"
+              PR_BODY="Prepares release metadata (\`pubspec.yaml\`, \`CHANGELOG.md\`, and \`web/app-update.json\`) for **AlphaJournal ${TAG}** (\`${VERSION}+${BUILD_NUMBER}\`).
+
+          Direct pushes to \`main\` are blocked by branch protection rules. Merge this pull request so the push workflow can create tag \`${TAG}\` on \`main\` and publish the multi-platform release."
+              EXISTING_PR="$(gh pr list --head "${RELEASE_BRANCH}" --base main --state open --json url --jq '.[0].url // ""' 2>/dev/null || true)"
+              PR_URL=""
+              if [[ -n "$EXISTING_PR" ]]; then
+                gh pr edit "$EXISTING_PR" --title "$PR_TITLE" --body "$PR_BODY" && PR_URL="$EXISTING_PR" || true
+              else
+                PR_URL="$(gh pr create --base main --head "${RELEASE_BRANCH}" --title "$PR_TITLE" --body "$PR_BODY" 2>/dev/null || true)"
+              fi
+              COMPARE_URL="https://github.com/${GITHUB_REPOSITORY}/compare/main...${RELEASE_BRANCH}?expand=1"
+              {
+                echo "### Release preparation PR required for \`${TAG}\`"
+                echo ""
+                echo "Direct push to \`main\` is protected by a repository ruleset."
+                if [[ -n "$PR_URL" ]]; then
+                  echo "Merge ${PR_URL} to automatically create tag \`${TAG}\` and trigger the multi-platform release."
+                else
+                  echo "Open and merge a PR from \`${RELEASE_BRANCH}\` into \`main\`: ${COMPARE_URL}"
+                fi
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
 
           git tag -a "$TAG" -m "AlphaJournal ${TAG} (${VERSION}+${BUILD_NUMBER})"
           git push origin "$TAG"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
 
   release:
     name: Build & Publish Multi-Platform Release

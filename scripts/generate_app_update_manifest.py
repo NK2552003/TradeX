@@ -205,6 +205,8 @@ def generate_manifest(
     if minimum_build_number is not None and minimum_build_number < 0:
         raise ValueError("Minimum build number must be non-negative")
 
+    target = output_path or MANIFEST
+    previous_manifest = _read_manifest(target) if target.exists() else None
     manifest = _read_manifest()
     artifacts_by_platform = _load_artifacts_by_platform(artifacts_json)
     highlights = _extract_changelog_highlights(changelog_path, version)
@@ -307,11 +309,23 @@ def generate_manifest(
         # Keep platform payloads compact; top-level `changes` is inherited by all platforms.
         release.pop("changes", None)
 
-    manifest["generated_at"] = (
-        datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    semantic_new = {k: v for k, v in manifest.items() if k != "generated_at"}
+    semantic_prev = (
+        {k: v for k, v in previous_manifest.items() if k != "generated_at"}
+        if isinstance(previous_manifest, dict)
+        else None
     )
+    if (
+        semantic_prev == semantic_new
+        and isinstance(previous_manifest.get("generated_at"), str)
+        and previous_manifest["generated_at"]
+    ):
+        manifest["generated_at"] = previous_manifest["generated_at"]
+    else:
+        manifest["generated_at"] = (
+            datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+        )
     if write:
-        target = output_path or MANIFEST
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(
             json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
