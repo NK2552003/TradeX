@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/features/copilot/copilot.dart';
@@ -33,23 +34,70 @@ class _RecordingController extends CopilotController {
   }
 }
 
-class _Picker extends FilePicker {
-  List<PlatformFile> files = [];
+final class _FakePlatformFile extends PlatformFile {
+  _FakePlatformFile({
+    required this.name,
+    required this.bytes,
+    int? size,
+  }) : _size = size ?? bytes.length;
+
   @override
-  Future<FilePickerResult?> pickFiles({
+  final String name;
+
+  final Uint8List bytes;
+  final int _size;
+
+  @override
+  Uri get uri => Uri.file('/tmp/$name');
+
+  @override
+  XFile get xFile => XFile.fromData(bytes, name: name);
+
+  @override
+  int? lengthSync() => _size;
+
+  @override
+  Future<int?> length() async => _size;
+
+  @override
+  Future<Uint8List> readAsBytes() async => bytes;
+
+  @override
+  Stream<Uint8List> readAsByteStream() => Stream<Uint8List>.value(bytes);
+}
+
+class _Picker extends FilePickerPlatform {
+  List<PlatformFile> files = [];
+
+  @override
+  Future<List<PlatformFile>> pickFiles({
     String? dialogTitle,
     String? initialDirectory,
     FileType type = FileType.any,
     List<String>? allowedExtensions,
     Function(FilePickerStatus)? onFileLoading,
-    bool allowCompression = true,
-    int compressionQuality = 30,
-    bool allowMultiple = false,
-    bool withData = false,
-    bool withReadStream = false,
-    bool lockParentWindow = false,
-    bool readSequential = false,
-  }) async => FilePickerResult(files);
+    int compressionQuality = 0,
+    AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async => files;
+
+  @override
+  Future<PlatformFile?> pickFile({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async => files.isEmpty ? null : files.first;
 }
 
 void main() {
@@ -172,10 +220,10 @@ void main() {
       tester.view.physicalSize = const Size(320, 720);
       tester.view.viewInsets = const FakeViewPadding(bottom: 300);
       addTearDown(tester.view.resetViewInsets);
-      FilePicker.platform = _Picker()
+      FilePickerPlatform.instance = _Picker()
         ..files = [
           for (var i = 0; i < 4; i++)
-            PlatformFile(
+            _FakePlatformFile(
               name: 'notes-$i.md',
               size: 5,
               bytes: Uint8List.fromList(utf8.encode('Notes')),
@@ -266,13 +314,13 @@ void main() {
       size(tester, 768);
       final picker = _Picker()
         ..files = [
-          PlatformFile(
+          _FakePlatformFile(
             name: 'notes.md',
             size: 12,
             bytes: Uint8List.fromList(utf8.encode('Trading notes')),
           ),
         ];
-      FilePicker.platform = picker;
+      FilePickerPlatform.instance = picker;
       final controller = _RecordingController();
       await tester.pumpWidget(
         MaterialApp(
@@ -478,18 +526,18 @@ void main() {
       );
       final picker = _Picker()
         ..files = [
-          PlatformFile(
+          _FakePlatformFile(
             name: 'breakout.png',
             size: pngBytes.length,
             bytes: pngBytes,
           ),
-          PlatformFile(
+          _FakePlatformFile(
             name: 'strategy.py',
             size: 14,
             bytes: Uint8List.fromList(utf8.encode('print("alpha")')),
           ),
         ];
-      FilePicker.platform = picker;
+      FilePickerPlatform.instance = picker;
       final controller = _RecordingController()..accept = true;
 
       await tester.pumpWidget(

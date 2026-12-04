@@ -439,6 +439,25 @@ export function resolvePageSeo(url, { post = null, profile = null } = {}) {
     };
   }
 
+  if (lower === '/help/child-safety' || lower === '/help/child-safety/') {
+    return {
+      title: 'Child Safety Standards & CSAE Policy — AlphaJournal',
+      description:
+        'AlphaJournal published standards prohibiting Child Sexual Abuse and Exploitation (CSAE) and CSAM, in-app reporting, legal compliance, and child safety contact.',
+      canonical: `https://${ROOT_DOMAIN}/help/child-safety`,
+      image: `https://${ROOT_DOMAIN}/icons/Icon-512.png`,
+      ogType: 'website',
+      robots: DEFAULT_ROBOTS_INDEX,
+      noindex: false,
+      hasCustomImage: false,
+      legalNoscriptHtml:
+        '<main style="max-width:760px;margin:40px auto;padding:24px;color:#F5F2EE;font-family:system-ui,-apple-system,sans-serif;line-height:1.6;">' +
+        '<h1>AlphaJournal Child Safety Standards (CSAE &amp; CSAM Policy)</h1>' +
+        '<p>AlphaJournal maintains a strict zero-tolerance policy against Child Sexual Abuse and Exploitation (CSAE) and Child Sexual Abuse Material (CSAM). Report child safety concerns in-app or by emailing <a href="mailto:alphajournalin@gmail.com" style="color:#F5F2EE;">alphajournalin@gmail.com</a>.</p>' +
+        '</main>',
+    };
+  }
+
   if (lower === '/help' || lower.startsWith('/help/')) {
     return {
       title: 'AlphaJournal Help, Security & Legal Policies',
@@ -560,6 +579,7 @@ export async function buildDynamicSitemapXml(env) {
     { loc: `https://${ROOT_DOMAIN}/help`, changefreq: 'weekly', priority: '0.6' },
     { loc: `https://${ROOT_DOMAIN}/help/privacy`, changefreq: 'monthly', priority: '0.5' },
     { loc: `https://${ROOT_DOMAIN}/help/terms`, changefreq: 'monthly', priority: '0.5' },
+    { loc: `https://${ROOT_DOMAIN}/help/child-safety`, changefreq: 'monthly', priority: '0.5' },
     { loc: `https://app.${ROOT_DOMAIN}/`, changefreq: 'daily', priority: '0.9' },
     { loc: `https://app.${ROOT_DOMAIN}/market`, changefreq: 'hourly', priority: '0.9' },
     { loc: `https://community.${ROOT_DOMAIN}/`, changefreq: 'hourly', priority: '0.9' },
@@ -671,6 +691,173 @@ function applySeoRewriter(response, seo) {
   return rewriter.transform(response);
 }
 
+export function buildChildSafetyHtml() {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Child Safety Standards &amp; CSAE Policy — AlphaJournal</title>
+  <meta name="description" content="AlphaJournal published standards prohibiting Child Sexual Abuse and Exploitation (CSAE) and CSAM, in-app reporting, legal compliance, and child safety contact." />
+  <meta name="robots" content="${DEFAULT_ROBOTS_INDEX}" />
+  <link rel="canonical" href="https://${ROOT_DOMAIN}/help/child-safety" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Child Safety Standards &amp; CSAE Policy — AlphaJournal" />
+  <meta property="og:description" content="AlphaJournal published standards prohibiting Child Sexual Abuse and Exploitation (CSAE) and CSAM, in-app reporting, legal compliance, and child safety contact." />
+  <meta property="og:url" content="https://${ROOT_DOMAIN}/help/child-safety" />
+  <meta property="og:image" content="https://${ROOT_DOMAIN}/icons/Icon-512.png" />
+  <link rel="icon" href="/favicon.ico" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0d11;
+      --surface: #131720;
+      --border: #242b38;
+      --text: #f5f2ee;
+      --muted: #b5bcc9;
+      --accent: #e5c07b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      line-height: 1.65;
+    }
+    main {
+      max-width: 800px;
+      margin: 0 auto;
+      padding: 40px 20px 64px;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 20px;
+      margin-bottom: 28px;
+    }
+    .eyebrow {
+      font-size: 0.85rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      margin: 0 0 8px;
+    }
+    h1 {
+      font-size: clamp(1.65rem, 3.5vw, 2.25rem);
+      line-height: 1.2;
+      margin: 0 0 10px;
+    }
+    .meta {
+      color: var(--muted);
+      font-size: 0.92rem;
+      margin: 0;
+    }
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px 22px;
+      margin-bottom: 18px;
+    }
+    h2 {
+      font-size: 1.15rem;
+      margin: 0 0 10px;
+      color: var(--text);
+    }
+    p, li {
+      color: var(--muted);
+      margin: 0 0 10px;
+    }
+    p:last-child, ul:last-child { margin-bottom: 0; }
+    ul {
+      padding-left: 20px;
+      margin: 0 0 10px;
+    }
+    strong { color: var(--text); }
+    a {
+      color: var(--accent);
+      text-decoration: underline;
+    }
+    footer {
+      margin-top: 28px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+      font-size: 0.92rem;
+      color: var(--muted);
+    }
+    nav a { margin-right: 16px; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">AlphaJournal Safety &amp; Trust Policy</p>
+      <h1>Child Safety Standards (CSAE &amp; CSAM Policy)</h1>
+      <p class="meta">Applies to <strong>AlphaJournal</strong> (Android package <code>com.nk2552003.alphajournal</code>, iOS, desktop, and web at <code>alphajournal.in</code>) &middot; Updated 4 December 2026</p>
+    </header>
+
+    <section>
+      <h2>1. Zero Tolerance for Child Sexual Abuse and Exploitation (CSAE)</h2>
+      <p><strong>AlphaJournal</strong> strictly prohibits Child Sexual Abuse and Exploitation (CSAE) and Child Sexual Abuse Material (CSAM) across all product surfaces, including Community posts, comments, profiles, private messages, shared records, notes, attachments, and media uploads.</p>
+      <ul>
+        <li>Creating, uploading, storing, sharing, requesting, or linking to CSAM or any sexualized depiction of minors is strictly forbidden.</li>
+        <li>Grooming, solicitation, sextortion, trafficking, or any form of sexual exploitation or endangerment of minors is strictly forbidden.</li>
+        <li>Any account or content found to violate these standards is removed immediately and permanently banned.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>2. Adults-Only Eligibility (18+)</h2>
+      <p>AlphaJournal is a financial journaling, research, and trader community platform intended strictly for adults aged <strong>18 years or older</strong>. Minors are not permitted to create accounts or participate in AlphaJournal Community or Private Messages. If we learn that an account belongs to a minor or involves child endangerment, we take prompt action to restrict and remove the account.</p>
+    </section>
+
+    <section>
+      <h2>3. In-App Reporting and User Safety Controls</h2>
+      <p>Users can report child safety concerns, harmful content, or abusive accounts directly inside the AlphaJournal app:</p>
+      <ul>
+        <li><strong>Report content:</strong> Open the options menu on any Community post, profile, or message thread and select <strong>Report</strong> to flag child safety violations, abuse, or harmful material for urgent review.</li>
+        <li><strong>Block users:</strong> Block any account directly from their profile or thread to immediately prevent further messages or interaction.</li>
+        <li><strong>Direct escalation:</strong> Urgent child safety concerns may also be sent directly to our safety contact at <a href="mailto:alphajournalin@gmail.com">alphajournalin@gmail.com</a> with the subject <strong>Child Safety Report</strong>.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>4. Enforcement, Moderation, and Evidence Preservation</h2>
+      <p>All child safety reports are prioritized for immediate review. When CSAM or CSAE is detected or reported, AlphaJournal:</p>
+      <ul>
+        <li>Immediately removes or disables access to the offending content and attachments;</li>
+        <li>Suspends and permanently terminates offending user accounts;</li>
+        <li>Preserves relevant account and incident records securely as required by applicable law to assist law enforcement investigations.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>5. Compliance with Child Safety Laws and Reporting to Authorities</h2>
+      <p>AlphaJournal complies with all applicable regional, national, and international child safety laws, including India's Protection of Children from Sexual Offences (POCSO) Act and Information Technology Act/Rules. Confirmed instances of CSAM or CSAE are reported promptly to relevant regional and national authorities, including national cybercrime reporting portals and the National Center for Missing &amp; Exploited Children (NCMEC) where applicable.</p>
+    </section>
+
+    <section>
+      <h2>6. Designated Child Safety Point of Contact</h2>
+      <p>For child safety inquiries, CSAM/CSAE prevention practices, regulatory requests, or urgent reports regarding AlphaJournal, contact our designated Child Safety Point of Contact:</p>
+      <p><strong>Email:</strong> <a href="mailto:alphajournalin@gmail.com">alphajournalin@gmail.com</a><br />
+      <strong>Organization / App:</strong> AlphaJournal (<code>com.nk2552003.alphajournal</code>)<br />
+      <strong>Website:</strong> <a href="https://${ROOT_DOMAIN}/">https://${ROOT_DOMAIN}/</a></p>
+    </section>
+
+    <footer>
+      <nav aria-label="Related policies">
+        <a href="https://${ROOT_DOMAIN}/">AlphaJournal Home</a>
+        <a href="https://${ROOT_DOMAIN}/help/privacy">Privacy Policy</a>
+        <a href="https://${ROOT_DOMAIN}/help/terms">Terms of Service</a>
+        <a href="https://${ROOT_DOMAIN}/help">Help &amp; Policies</a>
+      </nav>
+    </footer>
+  </main>
+</body>
+</html>`;
+}
+
 export function logWorkerEvent(level, event, details = {}) {
   const payload = {
     ts: new Date().toISOString(),
@@ -758,6 +945,43 @@ export default {
           ...baseSecurityHeaders,
           'Content-Type': 'application/xml; charset=utf-8',
           'Cache-Control': 'public, max-age=1800',
+        },
+      });
+    }
+
+    const lowerPath = url.pathname.toLowerCase();
+    if (
+      (lowerPath === '/child-safety' || lowerPath === '/child-safety/') &&
+      (request.method === 'GET' || request.method === 'HEAD')
+    ) {
+      return new Response(null, {
+        status: 308,
+        headers: {
+          ...baseSecurityHeaders,
+          Location: `https://${ROOT_DOMAIN}/help/child-safety`,
+        },
+      });
+    }
+
+    if (
+      (lowerPath === '/help/child-safety' || lowerPath === '/help/child-safety/') &&
+      (request.method === 'GET' || request.method === 'HEAD')
+    ) {
+      const html = buildChildSafetyHtml();
+      logWorkerEvent('info', 'worker_legal_page_served', {
+        host,
+        path: url.pathname,
+        status: 200,
+        duration_ms: Date.now() - startedAt,
+      });
+      return new Response(request.method === 'HEAD' ? null : html, {
+        status: 200,
+        headers: {
+          ...baseSecurityHeaders,
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+          'Content-Security-Policy':
+            "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'",
         },
       });
     }

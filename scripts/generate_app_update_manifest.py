@@ -16,6 +16,9 @@ PUBSPEC = ROOT / "pubspec.yaml"
 MANIFEST = ROOT / "web" / "app-update.json"
 DEFAULT_CHANGELOG = ROOT / "CHANGELOG.md"
 DEFAULT_REPO = "NK2552003/TradeX"
+ANDROID_PLAY_STORE_URL = (
+    "https://play.google.com/store/apps/details?id=com.nk2552003.alphajournal"
+)
 PLATFORMS = ("web", "android", "ios", "macos", "windows", "linux")
 
 VERSION_PATTERN = re.compile(r"^version:\s*([^\s#]+)", re.MULTILINE)
@@ -101,9 +104,7 @@ def _default_platform_summary(platform: str, is_prerelease: bool) -> str:
             return "Download the latest AlphaJournal Linux beta package (.AppImage, .deb, .rpm, or .tar.gz) from GitHub Releases."
         return "Download the latest AlphaJournal Linux package (.AppImage, .deb, .rpm, or .tar.gz)."
     if platform == "android":
-        if is_prerelease:
-            return "Download the latest AlphaJournal Android beta APK (universal or split ABI) from GitHub Releases."
-        return "Update AlphaJournal through Google Play or the latest Android APK release."
+        return "Update AlphaJournal through Google Play for the latest features and fixes."
     if platform == "ios":
         if is_prerelease:
             return "Download the latest AlphaJournal iOS beta archive (.ipa) or release notes from GitHub Releases."
@@ -282,8 +283,14 @@ def generate_manifest(
                 (item for item in platform_downloads if item.get("primary")),
                 platform_downloads[0],
             )
-            if platform != "web":
+            if platform == "android":
+                release["update_url"] = ANDROID_PLAY_STORE_URL
+            elif platform != "web":
                 release["update_url"] = primary["url"]
+        elif platform == "android":
+            if artifacts_json is not None:
+                release.pop("downloads", None)
+            release["update_url"] = ANDROID_PLAY_STORE_URL
         elif platform == "web":
             if artifacts_json is not None:
                 release.pop("downloads", None)

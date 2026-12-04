@@ -142,4 +142,95 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Update available'), findsNothing);
   });
+
+  testWidgets(
+    'AppReleaseVersionCard and update prompt direct Android mobile devices to Google Play',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      tester.view.physicalSize = const Size(420, 920);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final service = AppUpdateService(
+        client: MockClient(
+          (_) async => http.Response(
+            jsonEncode(<String, dynamic>{
+              'schema_version': 1,
+              'release_tag': 'v1.0.0-beta.2',
+              'channel': 'beta',
+              'prerelease': true,
+              'release_notes_url':
+                  'https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.2',
+              'checksums_url':
+                  'https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.2/SHA256SUMS.txt',
+              'platforms': <String, dynamic>{
+                'android': <String, dynamic>{
+                  'enabled': true,
+                  'latest_version': '1.0.0-beta.2',
+                  'latest_build_number': 3,
+                  'minimum_supported_version': '1.0.0-beta',
+                  'minimum_build_number': 1,
+                  'update_url':
+                      'https://play.google.com/store/apps/details?id=com.nk2552003.alphajournal',
+                  'summary':
+                      'Update AlphaJournal through Google Play for the latest features and fixes.',
+                  'downloads': <Map<String, dynamic>>[
+                    <String, dynamic>{
+                      'filename':
+                          'AlphaJournal-1.0.0-beta.2-android-universal.apk',
+                      'label': 'Android Universal APK',
+                      'format': 'apk',
+                      'arch': 'universal',
+                      'url':
+                          'https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.2/AlphaJournal-1.0.0-beta.2-android-universal.apk',
+                      'size_bytes': 40 * 1024 * 1024,
+                      'primary': true,
+                      'signed': false,
+                    },
+                  ],
+                },
+              },
+            }),
+            200,
+          ),
+        ),
+        manifestUri: Uri.parse('https://alphajournal.in/app-update.json'),
+        identityLoader: () async => AppBuildIdentity(
+          appName: 'AlphaJournal',
+          packageName: 'com.nk2552003.alphajournal',
+          platform: 'android',
+          version: AppSemanticVersion.parse('1.0.0-beta.1'),
+          buildNumber: 2,
+        ),
+      );
+
+      await tester.pumpWidget(wrap(AppReleaseVersionCard(service: service)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Google Play'), findsOneWidget);
+      expect(find.text('All releases'), findsNothing);
+
+      final checkButton = find.text('Check for updates');
+      await tester.ensureVisible(checkButton);
+      await tester.tap(checkButton);
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text('Update on Google Play'), findsOneWidget);
+      expect(find.text('Download APK'), findsNothing);
+      expect(find.text('Beta / unsigned installer note'), findsNothing);
+      expect(find.text('SHA-256 checksums'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      final laterButton = find.text('Later');
+      await tester.ensureVisible(laterButton);
+      await tester.tap(laterButton);
+      await tester.pumpAndSettle();
+    },
+  );
 }

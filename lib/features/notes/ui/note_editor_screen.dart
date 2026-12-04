@@ -705,22 +705,20 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// PDFs are not text-extracted — see the pubspec note on `syncfusion_flutter_pdf`.
   Future<void> _pickDocument() async {
     try {
-      final FilePickerResult? result = await FilePicker.platform.pickFiles(
+      final PlatformFile? pickedFile = await FilePicker.pickFile(
         type: FileType.custom,
         allowedExtensions: <String>['md', 'txt', 'pdf', 'png', 'jpg', 'jpeg'],
-        withData: true,
       );
-      if (result == null || result.files.isEmpty) return;
-      final PlatformFile pickedFile = result.files.first;
+      if (pickedFile == null) return;
       final String name = pickedFile.name;
-      Uint8List? bytes = pickedFile.bytes;
-      if (bytes == null && !kIsWeb) {
+      Uint8List bytes = await pickedFile.readAsBytes();
+      if (bytes.isEmpty && !kIsWeb) {
         final String? filePath = pickedFile.path;
         if (filePath != null) {
           bytes = await File(filePath).readAsBytes();
         }
       }
-      if (bytes == null) {
+      if (bytes.isEmpty) {
         throw StateError('Could not read file data.');
       }
       final String ext = p.extension(name).toLowerCase();

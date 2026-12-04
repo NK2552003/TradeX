@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+// ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 
 // ===========================================================================
@@ -394,149 +395,13 @@ class CommunityPillTabBar extends StatelessWidget {
   final bool expandTabs;
 
   @override
-  Widget build(BuildContext context) {
-    final UiTheme theme = context.ui;
-    final bool isDark = theme.brightness == Brightness.dark;
-    final bool isMobile = context.uiRes.isMobile;
-    final BorderRadius pillRadius = context.radius(theme.radii.pill);
-    return RepaintBoundary(
-      child: Container(
-        height: context.sz(44),
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-        decoration: BoxDecoration(
-          color: theme.colors.surface.withValues(alpha: isDark ? 0.94 : 0.96),
-          borderRadius: pillRadius,
-          border: Border.all(
-            color: theme.colors.border.withValues(alpha: 0.72),
-            width: theme.borders.hairline,
-          ),
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-              color: Colors.black.withValues(alpha: isDark ? 0.24 : 0.08),
-              blurRadius: 14,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: expandTabs
-                      ? Row(
-                          children: <Widget>[
-                            for (int i = 0; i < tabs.length; i++)
-                              Expanded(
-                                child: _CommunityPillTabItem(
-                                  label: tabs[i],
-                                  selected: i == selectedIndex,
-                                  isMobile: isMobile,
-                                  onTap: () => onChanged(i),
-                                ),
-                              ),
-                          ],
-                        )
-                      : SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          physics: const BouncingScrollPhysics(),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              for (int i = 0; i < tabs.length; i++)
-                                _CommunityPillTabItem(
-                                  label: tabs[i],
-                                  selected: i == selectedIndex,
-                                  isMobile: isMobile,
-                                  onTap: () => onChanged(i),
-                                ),
-                            ],
-                          ),
-                        ),
-                ),
-                if (trailing != null) ...<Widget>[
-                  Container(
-                    height: context.sz(18),
-                    width: theme.borders.hairline,
-                    color: theme.colors.border.withValues(alpha: 0.6),
-                    margin: const EdgeInsets.symmetric(horizontal: 2),
-                  ),
-                  trailing!,
-                ],
-              ],
-            ),
-      ),
-    );
-  }
-}
-
-class _CommunityPillTabItem extends StatelessWidget {
-  const _CommunityPillTabItem({
-    required this.label,
-    required this.selected,
-    required this.isMobile,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final bool isMobile;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final UiTheme theme = context.ui;
-    final BorderRadius pillRadius = context.radius(theme.radii.pill);
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: pillRadius,
-        onTap: onTap,
-        hoverColor: Colors.transparent,
-        splashColor: Colors.transparent,
-        highlightColor: Colors.transparent,
-        child: AnimatedContainer(
-          duration: theme.motion.fast,
-          height: context.sz(34),
-          alignment: Alignment.center,
-          padding: EdgeInsets.symmetric(
-            horizontal: context.sp(theme.spacing.sm) + 2,
-          ),
-          decoration: BoxDecoration(
-            color: selected
-                ? theme.colors.primary.withValues(alpha: 0.16)
-                : Colors.transparent,
-            borderRadius: pillRadius,
-            border: selected
-                ? Border.all(
-                    color: theme.colors.primary.withValues(alpha: 0.4),
-                    width: 1,
-                  )
-                : Border.all(color: Colors.transparent, width: 1),
-            boxShadow: selected
-                ? <BoxShadow>[
-                    BoxShadow(
-                      color: theme.colors.primary.withValues(alpha: 0.12),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
-          ),
-          child: Text(
-            label,
-            maxLines: 1,
-            style: (selected ? context.uiText.bodyStrong : context.uiText.body)
-                .copyWith(
-                  fontSize: context.fs(isMobile ? 12.5 : 13.5),
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  color: selected
-                      ? theme.colors.primary
-                      : theme.colors.foregroundMuted,
-                ),
-          ),
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => AppPillTabBar(
+    tabs: tabs,
+    selectedIndex: selectedIndex,
+    onChanged: onChanged,
+    trailing: trailing,
+    expandTabs: expandTabs,
+  );
 }
 
 /// Floats a frosted-glass pill tab bar over a full-bleed scrollable body so
@@ -560,50 +425,13 @@ class CommunityFloatingTabShell extends StatelessWidget {
   final Widget? belowTabBar;
 
   @override
-  Widget build(BuildContext context) {
-    final UiTheme theme = context.ui;
-    final bool isMobile = context.uiRes.isMobile;
-    final MediaQueryData media = MediaQuery.of(context);
-    final double safeTop = isMobile ? media.padding.top : 0.0;
-    final double topGap = isMobile ? 6.0 : context.sp(theme.spacing.md);
-    final double hPad = isMobile ? 12.0 : context.sp(theme.spacing.md);
-    final double barHeight = context.sz(44);
-    final double contentTopOffset =
-        safeTop + topGap + barHeight + context.sp(theme.spacing.xs);
-
-    return Stack(
-      children: <Widget>[
-        Positioned.fill(
-          child: MediaQuery(
-            data: media.copyWith(
-              padding: media.padding.copyWith(top: contentTopOffset),
-            ),
-            child: body,
-          ),
-        ),
-        Positioned(
-          top: safeTop + topGap,
-          left: hPad,
-          right: hPad,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              if (banner != null) ...<Widget>[
-                banner!,
-                SizedBox(height: context.sp(theme.spacing.xs)),
-              ],
-              tabBar,
-              if (belowTabBar != null) ...<Widget>[
-                SizedBox(height: context.sp(theme.spacing.xs)),
-                belowTabBar!,
-              ],
-            ],
-          ),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => AppFloatingTabShell(
+    tabBar: tabBar,
+    body: body,
+    banner: banner,
+    belowTabBar: belowTabBar,
+    useSafeTop: context.uiRes.isMobile,
+  );
 }
 
 /// Threads-style outlined scroll frame whose top arch stays pinned while inner

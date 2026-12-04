@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../flutter-ui/flutter_ui.dart';
 import '../cards/calculator_cards.dart';
 import '../models/app_models.dart';
+import '../shell/app_floating_tab_shell.dart';
 
 /// The layout engine behind the calculators hub and all 22 calculator screens.
 ///
@@ -338,7 +339,7 @@ class _DesktopCalculator extends StatelessWidget {
         final bool hasEmbeddedHeader =
             AppCalculatorWorkspaceScope.hasEmbeddedHeader(context);
 
-        return DecoratedBox(
+        final Widget panel = DecoratedBox(
           decoration: BoxDecoration(
             color: c.surface,
             borderRadius: embedded ? null : ctx.radius(theme.radii.lg),
@@ -369,6 +370,11 @@ class _DesktopCalculator extends StatelessWidget {
             ),
           ),
         );
+
+        if (embedded && ctx.uiRes.usesDockShell) {
+          return SafeArea(bottom: false, child: panel);
+        }
+        return panel;
       },
     );
   }
@@ -414,7 +420,12 @@ class _AnalysisColumn extends StatelessWidget {
       ],
     );
 
-    final Widget padded = Padding(padding: EdgeInsets.all(pad), child: content);
+    final double bottomPad =
+        pad + (scroll && context.uiRes.usesDockShell ? context.uiPageBottomInset : 0.0);
+    final Widget padded = Padding(
+      padding: EdgeInsets.fromLTRB(pad, pad, pad, bottomPad),
+      child: content,
+    );
     if (!scroll) return padded;
     return _ScrollPane(child: padded);
   }
@@ -483,7 +494,7 @@ class _PanelGrid extends StatelessWidget {
 
 /// One independently scrolling pane with the house thin scrollbar attached.
 class _ScrollPane extends StatefulWidget {
-  const _ScrollPane({required this.child});
+  const _ScrollPane({super.key, required this.child});
 
   final Widget child;
 
@@ -853,6 +864,8 @@ class _InputRail extends StatelessWidget {
           ),
         for (int i = 0; i < groups.length; i++)
           _group(context, groups[i], first: i == 0 && !showHeader),
+        if (scroll && context.uiRes.usesDockShell)
+          SizedBox(height: context.uiPageBottomInset),
       ],
     );
 
@@ -1042,6 +1055,8 @@ class _ReferenceRail extends StatelessWidget {
             _notesList(context, notes),
             first: !showHeader && formula == null,
           ),
+        if (scroll && context.uiRes.usesDockShell)
+          SizedBox(height: context.uiPageBottomInset),
       ],
     );
 
@@ -1116,52 +1131,95 @@ class _MobileCalculatorState extends State<_MobileCalculator> {
 
     final bool hasEmbeddedHeader =
         AppCalculatorWorkspaceScope.hasEmbeddedHeader(context);
+    final bool useFloatingTabShell =
+        widget.embedded && context.uiRes.usesDockShell;
 
     return LayoutBuilder(
       builder: (BuildContext ctx, BoxConstraints constraints) {
         final bool bounded = constraints.hasBoundedHeight;
-        final Widget pane = _pane(ctx, tables, visuals, scroll: bounded);
+        if (bounded && useFloatingTabShell) {
+          return ColoredBox(
+            color: c.surface,
+            child: AppFloatingTabShell(
+              tabBar: AppPillTabBar(
+                key: const ValueKey<String>('calculator-mobile-tabs'),
+                tabs: const <String>['Inputs', 'Output', 'Visuals', 'Method'],
+                selectedIndex: _tab,
+                expandTabs: true,
+                onChanged: (int i) => setState(() => _tab = i),
+              ),
+              body: Builder(
+                builder: (BuildContext bodyCtx) => _pane(
+                  bodyCtx,
+                  tables,
+                  visuals,
+                  scroll: true,
+                  floatingShell: true,
+                  hasEmbeddedHeader: hasEmbeddedHeader,
+                ),
+              ),
+            ),
+          );
+        }
+
+        final Widget pane = _pane(
+          ctx,
+          tables,
+          visuals,
+          scroll: bounded,
+          floatingShell: false,
+          hasEmbeddedHeader: hasEmbeddedHeader,
+        );
+
+        final Widget column = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: bounded ? MainAxisSize.max : MainAxisSize.min,
+          children: <Widget>[
+            if (!hasEmbeddedHeader) ...<Widget>[
+              _CalcHeader(
+                meta: l.meta,
+                onBack: l.onBack,
+                actions: l.actions,
+                dense: true,
+              ),
+              _rule(ctx),
+            ],
+            _ReadoutBand(headline: l.headline, compact: true, framed: false),
+            _rule(ctx),
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: ctx.sp(theme.spacing.sm),
+              ),
+              child: UiTabs(
+                index: _tab,
+                onChanged: (int i) => setState(() => _tab = i),
+                variant: UiTabsVariant.underline,
+                size: UiSize.sm,
+                density: UiDensity.compact,
+                stretch: true,
+                showPanel: false,
+                items: const <UiTabItem>[
+                  UiTabItem(label: 'Inputs'),
+                  UiTabItem(label: 'Output'),
+                  UiTabItem(label: 'Visuals'),
+                  UiTabItem(label: 'Method'),
+                ],
+              ),
+            ),
+            if (bounded) Expanded(child: pane) else pane,
+          ],
+        );
 
         return ColoredBox(
           color: c.surface,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: bounded ? MainAxisSize.max : MainAxisSize.min,
-            children: <Widget>[
-              if (!hasEmbeddedHeader) ...<Widget>[
-                _CalcHeader(
-                  meta: l.meta,
-                  onBack: l.onBack,
-                  actions: l.actions,
-                  dense: true,
-                ),
-                _rule(ctx),
-              ],
-              _ReadoutBand(headline: l.headline, compact: true, framed: false),
-              _rule(ctx),
-              Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: ctx.sp(theme.spacing.sm),
-                ),
-                child: UiTabs(
-                  index: _tab,
-                  onChanged: (int i) => setState(() => _tab = i),
-                  variant: UiTabsVariant.underline,
-                  size: UiSize.sm,
-                  density: UiDensity.compact,
-                  stretch: true,
-                  showPanel: false,
-                  items: const <UiTabItem>[
-                    UiTabItem(label: 'Inputs'),
-                    UiTabItem(label: 'Output'),
-                    UiTabItem(label: 'Visuals'),
-                    UiTabItem(label: 'Method'),
-                  ],
-                ),
-              ),
-              if (bounded) Expanded(child: pane) else pane,
-            ],
-          ),
+          child: useFloatingTabShell
+              ? Padding(
+                  padding: EdgeInsets.only(
+                    top: MediaQuery.paddingOf(ctx).top,
+                  ),
+                  child: column,
+                )
+              : column,
         );
       },
     );
@@ -1172,15 +1230,19 @@ class _MobileCalculatorState extends State<_MobileCalculator> {
     List<AppCalcPanel> tables,
     List<AppCalcPanel> visuals, {
     required bool scroll,
+    required bool floatingShell,
+    required bool hasEmbeddedHeader,
   }) {
     final theme = context.ui;
     final AppCalculatorLayout l = widget.layout;
     final double gap = context.sp(theme.spacing.sm);
+    final double bottomInset =
+        context.sp(theme.spacing.xl) + context.uiPageBottomInset;
     final EdgeInsets pad = EdgeInsets.fromLTRB(
       context.sp(theme.spacing.sm),
       context.sp(theme.spacing.md),
       context.sp(theme.spacing.sm),
-      context.sp(theme.spacing.xl) + context.uiPageBottomInset,
+      floatingShell ? 0.0 : bottomInset,
     );
 
     Widget stack(List<Widget> children, {String? emptyTitle}) {
@@ -1220,7 +1282,7 @@ class _MobileCalculatorState extends State<_MobileCalculator> {
     switch (_tab) {
       case 0:
         body = Padding(
-          padding: EdgeInsets.only(bottom: pad.bottom),
+          padding: EdgeInsets.only(bottom: floatingShell ? 0.0 : bottomInset),
           child: _InputRail(
             groups: l.inputs,
             actions: l.actions,
@@ -1247,7 +1309,7 @@ class _MobileCalculatorState extends State<_MobileCalculator> {
         break;
       default:
         body = Padding(
-          padding: EdgeInsets.only(bottom: pad.bottom),
+          padding: EdgeInsets.only(bottom: floatingShell ? 0.0 : bottomInset),
           child: _ReferenceRail(
             formula: l.formula,
             notes: l.notes,
@@ -1255,6 +1317,34 @@ class _MobileCalculatorState extends State<_MobileCalculator> {
             showHeader: false,
           ),
         );
+    }
+
+    if (floatingShell) {
+      final double topInset = MediaQuery.paddingOf(context).top;
+      return _ScrollPane(
+        key: ValueKey<String>('calc_mobile_pane_$_tab'),
+        child: Padding(
+          padding: EdgeInsets.only(top: topInset, bottom: bottomInset),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (!hasEmbeddedHeader) ...<Widget>[
+                _CalcHeader(
+                  meta: l.meta,
+                  onBack: l.onBack,
+                  actions: l.actions,
+                  dense: true,
+                ),
+                _rule(context),
+              ],
+              _ReadoutBand(headline: l.headline, compact: true, framed: false),
+              _rule(context),
+              body,
+            ],
+          ),
+        ),
+      );
     }
 
     final Widget keyed = KeyedSubtree(key: ValueKey<int>(_tab), child: body);

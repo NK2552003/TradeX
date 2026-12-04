@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker, {
+  buildChildSafetyHtml,
   buildDynamicSitemapXml,
   canonicalSubdomainHost,
   isAlphajournalHost,
@@ -230,6 +231,66 @@ test('resolves per-subdomain canonical, robots, and social metadata', () => {
   assert.equal(termsSeo.noindex, false);
   assert.match(termsSeo.legalNoscriptHtml, /AlphaJournal Terms of Service/);
   assert.match(termsSeo.legalNoscriptHtml, /alphajournalin@gmail\.com/);
+
+  const childSafetySeo = resolvePageSeo(
+    new URL('https://alphajournal.in/help/child-safety'),
+  );
+  assert.equal(
+    childSafetySeo.title,
+    'Child Safety Standards & CSAE Policy — AlphaJournal',
+  );
+  assert.equal(
+    childSafetySeo.canonical,
+    'https://alphajournal.in/help/child-safety',
+  );
+  assert.equal(childSafetySeo.noindex, false);
+  assert.match(childSafetySeo.legalNoscriptHtml, /CSAE/);
+  assert.match(childSafetySeo.legalNoscriptHtml, /alphajournalin@gmail\.com/);
+});
+
+test('serves standalone Child Safety Standards HTML page for Google Play review', async () => {
+  const html = buildChildSafetyHtml();
+  assert.match(html, /AlphaJournal/);
+  assert.match(html, /com\.nk2552003\.alphajournal/);
+  assert.match(html, /Child Sexual Abuse and Exploitation \(CSAE\)/);
+  assert.match(html, /Child Sexual Abuse Material \(CSAM\)/);
+  assert.match(html, /In-App Reporting/i);
+  assert.match(html, /authorities/i);
+  assert.match(html, /alphajournalin@gmail\.com/);
+
+  const res = await worker.fetch(
+    new Request('https://alphajournal.in/help/child-safety'),
+    {
+      ASSETS: {
+        fetch: async () => {
+          throw new Error('ASSETS should not be needed for standalone child safety page');
+        },
+      },
+    },
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Content-Type'), 'text/html; charset=utf-8');
+  assert.equal(res.headers.get('X-Frame-Options'), 'DENY');
+  const body = await res.text();
+  assert.match(body, /Child Safety Standards \(CSAE &amp; CSAM Policy\)/);
+  assert.match(body, /alphajournalin@gmail\.com/);
+
+  const headRes = await worker.fetch(
+    new Request('https://alphajournal.in/help/child-safety', { method: 'HEAD' }),
+    { ASSETS: { fetch: async () => new Response('unused') } },
+  );
+  assert.equal(headRes.status, 200);
+  assert.equal(await headRes.text(), '');
+
+  const redirectRes = await worker.fetch(
+    new Request('https://alphajournal.in/child-safety'),
+    { ASSETS: { fetch: async () => new Response('unused') } },
+  );
+  assert.equal(redirectRes.status, 308);
+  assert.equal(
+    redirectRes.headers.get('Location'),
+    'https://alphajournal.in/help/child-safety',
+  );
 });
 
 test('serves host-aware robots.txt, noindex header on admin, and dynamic sitemap.xml', async () => {
@@ -285,6 +346,7 @@ test('serves host-aware robots.txt, noindex header on admin, and dynamic sitemap
     assert.match(xml, /<loc>https:\/\/alphajournal\.in\/<\/loc>/);
     assert.match(xml, /<loc>https:\/\/alphajournal\.in\/help\/privacy<\/loc>/);
     assert.match(xml, /<loc>https:\/\/alphajournal\.in\/help\/terms<\/loc>/);
+    assert.match(xml, /<loc>https:\/\/alphajournal\.in\/help\/child-safety<\/loc>/);
     assert.match(xml, /<loc>https:\/\/community\.alphajournal\.in\/community_feed<\/loc>/);
     assert.match(
       xml,

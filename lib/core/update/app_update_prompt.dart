@@ -41,13 +41,27 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
   bool _isLaunching = false;
   String? _launchingDownload;
 
+  bool get _usesPlayStore => !kIsWeb && widget.status.current.usesPlayStore;
+
+  Uri? _resolvedTargetUri(Uri? overrideUri) {
+    if (overrideUri != null) return overrideUri;
+    if (_usesPlayStore) {
+      final updateUri = widget.status.release?.updateUri;
+      if (updateUri != null && updateUri.host == 'play.google.com') {
+        return updateUri;
+      }
+      return widget.status.current.playStoreUri;
+    }
+    return widget.status.release?.resolvedUpdateUri;
+  }
+
   Future<void> _update({Uri? overrideUri, String? downloadId}) async {
     if (_isLaunching) return;
     setState(() {
       _isLaunching = true;
       _launchingDownload = downloadId;
     });
-    final targetUri = overrideUri ?? widget.status.release?.resolvedUpdateUri;
+    final targetUri = _resolvedTargetUri(overrideUri);
     final opened = await installAppUpdate(targetUri);
     if (!mounted) return;
     if (!opened) {
@@ -57,8 +71,12 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
       });
       UiToast.error(
         context,
-        title: 'Could not start the update',
-        message: 'Open the AlphaJournal Releases page to download the build.',
+        title: _usesPlayStore
+            ? 'Could not open Google Play'
+            : 'Could not start the update',
+        message: _usesPlayStore
+            ? 'Open Google Play and search for AlphaJournal to install the update.'
+            : 'Open the AlphaJournal Releases page to download the build.',
       );
       return;
     }
@@ -86,8 +104,11 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
     final release = status.release!;
     final required = status.isRequired;
     final spacing = context.ui.spacing;
-    final primaryDownload = !kIsWeb ? release.primaryDownload : null;
-    final alternateDownloads = !kIsWeb
+    final bool usePlayStore = _usesPlayStore;
+    final primaryDownload = !kIsWeb && !usePlayStore
+        ? release.primaryDownload
+        : null;
+    final alternateDownloads = !kIsWeb && !usePlayStore
         ? release.downloads
               .where((item) => item.filename != primaryDownload?.filename)
               .toList(growable: false)
@@ -95,9 +116,11 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
 
     final primaryLabel = kIsWeb
         ? 'Reload latest version'
-        : (primaryDownload != null
-              ? 'Download ${primaryDownload.format.toUpperCase()}'
-              : 'Update now');
+        : (usePlayStore
+              ? 'Update on Google Play'
+              : (primaryDownload != null
+                    ? 'Download ${primaryDownload.format.toUpperCase()}'
+                    : 'Update now'));
 
     return UiDialog(
       title: required ? 'AlphaJournal update required' : 'Update available',
@@ -207,6 +230,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
             ),
           ],
           if (!kIsWeb &&
+              !usePlayStore &&
               (release.hasUnsignedDownloads || release.effectiveIsPrerelease)) ...<Widget>[
             UiGap.v(spacing.md),
             const UiCallout(
@@ -217,7 +241,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
             ),
           ],
           if (status.releaseNotesUri != null ||
-              status.checksumsUri != null) ...<Widget>[
+              (status.checksumsUri != null && !kIsWeb && !usePlayStore)) ...<Widget>[
             UiGap.v(spacing.sm),
             Wrap(
               spacing: context.sp(spacing.xs),
@@ -235,7 +259,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
                       'Release notes could not be opened',
                     ),
                   ),
-                if (status.checksumsUri != null && !kIsWeb)
+                if (status.checksumsUri != null && !kIsWeb && !usePlayStore)
                   UiButton(
                     label: 'SHA-256 checksums',
                     variant: UiVariant.ghost,

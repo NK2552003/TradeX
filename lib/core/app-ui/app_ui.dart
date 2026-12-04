@@ -61,6 +61,7 @@ export 'blocks/journal_note_blocks.dart';
 export 'blocks/strategy_note_blocks.dart';
 
 // Shell
+export 'shell/app_floating_tab_shell.dart';
 export 'shell/app_quiet_dock.dart'
     show
         AppMobileDockMetrics,

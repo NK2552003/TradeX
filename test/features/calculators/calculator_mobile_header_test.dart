@@ -1,0 +1,210 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/data/app_session.dart';
+import 'package:alphajournal/features/calculators/ui/calculators_screen.dart';
+import 'package:alphajournal/features/calculators/ui/position_size_screen.dart';
+
+void main() {
+  const mobilePrimary = <AppNavItem>[
+    AppNavItem(
+      id: 'workspace',
+      label: 'Writing Desk',
+      icon: Icons.edit_note_outlined,
+    ),
+    AppNavItem(
+      id: 'community',
+      label: 'Community',
+      icon: Icons.forum_outlined,
+    ),
+    AppNavItem(
+      id: 'calculators',
+      label: 'Calculators',
+      icon: Icons.calculate_outlined,
+    ),
+    AppNavItem(
+      id: 'settings',
+      label: 'Settings',
+      icon: Icons.settings_outlined,
+    ),
+  ];
+
+  Widget buildShell({
+    required Widget child,
+    String? pageTitle,
+    VoidCallback? onBack,
+    double textScale = 1.0,
+    EdgeInsets padding = EdgeInsets.zero,
+  }) {
+    return UiApp(
+      theme: UiTheme.dark(),
+      builder: (_) => MaterialApp(
+        builder: (context, inner) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(textScale),
+            padding: padding,
+          ),
+          child: inner!,
+        ),
+        home: AppShell(
+          sections: const <AppNavSection>[
+            AppNavSection(title: 'Workspace', items: mobilePrimary),
+          ],
+          mobilePrimaryItems: mobilePrimary,
+          mobileMoreItems: const <AppNavItem>[],
+          selectedId: 'calculators',
+          pageTitle: pageTitle,
+          onBack: onBack,
+          onSelect: (_) {},
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  testWidgets(
+    'Opened calculator on mobile uses floating tab shell below global header with zero overlap',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      AppSession.instance.changeTier(AppTier.premium);
+
+      String? subpageTitle;
+      VoidCallback? subpageBack;
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) => buildShell(
+            pageTitle: subpageTitle,
+            onBack: subpageBack,
+            padding: const EdgeInsets.only(top: 44, bottom: 34),
+            child: CalculatorsScreen(
+              initialCalculatorId: 'position_size',
+              initiallyOpened: true,
+              onSubpageChanged: (title, icon, onBack) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!context.mounted) return;
+                  if (subpageTitle != title || subpageBack != onBack) {
+                    setState(() {
+                      subpageTitle = title;
+                      subpageBack = onBack;
+                    });
+                  }
+                });
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PositionSizeCalculatorScreen), findsOneWidget);
+      expect(find.byType(AppFloatingTabShell), findsOneWidget);
+      expect(find.byType(AppPillTabBar), findsOneWidget);
+
+      final Rect headerRect = tester.getRect(
+        find.byKey(const ValueKey<String>('app-header-surface')),
+      );
+      final Rect tabBarRect = tester.getRect(
+        find.byKey(const ValueKey<String>('calculator-mobile-tabs')),
+      );
+      final Rect readoutRect = tester.getRect(find.text('QUANTITY TO TRADE'));
+
+      // Floating pill tab bar must sit cleanly below the floating global header.
+      expect(tabBarRect.top, greaterThanOrEqualTo(headerRect.bottom));
+      // Scrollable readout content must start cleanly below the floating pill tab bar.
+      expect(readoutRect.top, greaterThanOrEqualTo(tabBarRect.bottom));
+
+      // No BackdropFilter inside AppPillTabBar to keep scrolling GPU-smooth.
+      expect(
+        find.descendant(
+          of: find.byType(AppPillTabBar),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+      );
+
+      // Switching tabs keeps readout below the floating pill tab bar without overflow.
+      for (final label in const <String>['Output', 'Visuals', 'Method', 'Inputs']) {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+        final Rect updatedReadout = tester.getRect(
+          find.text('QUANTITY TO TRADE'),
+        );
+        expect(updatedReadout.top, greaterThanOrEqualTo(tabBarRect.bottom));
+      }
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Opened calculator fits 320px mobile width at 1.5x text scale without overlap or overflow',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(320, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      AppSession.instance.changeTier(AppTier.premium);
+
+      await tester.pumpWidget(
+        buildShell(
+          pageTitle: 'Position Size',
+          textScale: 1.5,
+          padding: const EdgeInsets.only(top: 24, bottom: 16),
+          child: CalculatorsScreen(
+            initialCalculatorId: 'position_size',
+            initiallyOpened: true,
+            onSubpageChanged: (_, _, _) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final Rect headerRect = tester.getRect(
+        find.byKey(const ValueKey<String>('app-header-surface')),
+      );
+      final Rect tabBarRect = tester.getRect(
+        find.byKey(const ValueKey<String>('calculator-mobile-tabs')),
+      );
+      expect(tabBarRect.top, greaterThanOrEqualTo(headerRect.bottom));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Opened calculator on tablet dock shell clears floating global header',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(768, 1024);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      AppSession.instance.changeTier(AppTier.premium);
+
+      await tester.pumpWidget(
+        buildShell(
+          pageTitle: 'Position Size',
+          padding: const EdgeInsets.only(top: 24, bottom: 20),
+          child: CalculatorsScreen(
+            initialCalculatorId: 'position_size',
+            initiallyOpened: true,
+            onSubpageChanged: (_, _, _) {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final Rect headerRect = tester.getRect(
+        find.byKey(const ValueKey<String>('app-header-surface')),
+      );
+      final Rect readoutRect = tester.getRect(find.text('QUANTITY TO TRADE'));
+      expect(readoutRect.top, greaterThanOrEqualTo(headerRect.bottom));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+}

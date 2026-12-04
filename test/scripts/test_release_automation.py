@@ -155,7 +155,7 @@ class ChecksumsAndArtifactsTests(unittest.TestCase):
             )
             self.assertEqual(
                 manifest["platforms"]["android"]["update_url"],
-                "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta/AlphaJournal-1.0.0-beta-android-universal.apk",
+                "https://play.google.com/store/apps/details?id=com.nk2552003.alphajournal",
             )
             self.assertEqual(
                 manifest["platforms"]["web"]["update_url"],

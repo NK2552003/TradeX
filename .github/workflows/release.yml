@@ -26,6 +26,25 @@ on:
         description: Sync generated app-update.json back to web/app-update.json on main
         type: boolean
         default: true
+      upload_to_play_store:
+        description: Upload the signed Android App Bundle to a testing track (never production)
+        type: boolean
+        default: false
+      play_store_track:
+        description: Play testing track to receive the Android App Bundle
+        type: choice
+        options:
+          - internal
+          - alpha
+          - beta
+        default: internal
+      play_store_status:
+        description: Play Console release status (use draft if app is not yet published)
+        type: choice
+        options:
+          - completed
+          - draft
+        default: completed
   workflow_call:
     inputs:
       tag:
@@ -395,9 +414,13 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           IS_PRERELEASE: ${{ needs.prepare.outputs.is_prerelease }}
           ALLOW_DEBUG_VAR: ${{ vars.ALLOW_DEBUG_SIGNED_RELEASE }}
+          UPLOAD_TO_PLAY_STORE: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_to_play_store }}
         run: |
           if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
-            if [ "$IS_PRERELEASE" = "true" ] || [ "$ALLOW_DEBUG_VAR" = "true" ]; then
+            if [ "$UPLOAD_TO_PLAY_STORE" = "true" ]; then
+              echo "::error::A real Android upload keystore is required when uploading to Google Play."
+              exit 1
+            elif [ "$IS_PRERELEASE" = "true" ] || [ "$ALLOW_DEBUG_VAR" = "true" ]; then
               echo "::warning::ANDROID_KEYSTORE_BASE64 is not configured; enabling debug-signed pre-release fallback (packages will be marked unsigned)."
               echo "allow_debug_fallback=true" >> "$GITHUB_OUTPUT"
             else
@@ -451,6 +474,62 @@ jobs:
           path: build/release-symbols/*
           retention-days: 90
           if-no-files-found: ignore
+
+  upload-android-to-play-testing:
+    name: Upload Android AAB to Play testing
+    needs: [prepare, build-android]
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.upload_to_play_store }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Download Android release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android
+          path: dist
+
+      - name: Download Android split debug symbols & R8 mapping
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: symbols-android
+          path: symbols-archive
+
+      - name: Extract R8 deobfuscation mapping for Play Console
+        id: play-mapping
+        run: |
+          mkdir -p symbols
+          for archive in symbols-archive/*.tar.gz; do
+            [ -f "$archive" ] || continue
+            tar -xzf "$archive" -C symbols
+          done
+          if [ -f symbols/mapping.txt ]; then
+            echo "mapping_file=symbols/mapping.txt" >> "$GITHUB_OUTPUT"
+          else
+            echo "mapping_file=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Require Play service account credentials
+        env:
+          PLAY_STORE_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          if [ -z "$PLAY_STORE_SERVICE_ACCOUNT_JSON" ]; then
+            echo "::error::Set the PLAY_STORE_SERVICE_ACCOUNT_JSON GitHub Actions secret before requesting a Play upload."
+            exit 1
+          fi
+
+      - name: Upload signed AAB to selected Play testing track
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+          packageName: com.nk2552003.alphajournal
+          releaseFiles: dist/*.aab
+          mappingFile: ${{ steps.play-mapping.outputs.mapping_file }}
+          tracks: ${{ inputs.play_store_track }}
+          status: ${{ inputs.play_store_status || 'completed' }}
+          releaseName: ${{ needs.prepare.outputs.tag }}
 
   build-web:
     name: Build Web (Static Bundle)

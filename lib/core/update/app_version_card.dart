@@ -65,14 +65,21 @@ class _AppReleaseVersionCardState extends State<AppReleaseVersionCard> {
     }
   }
 
-  Future<void> _openReleases() async {
-    final uri = _lastStatus?.releaseNotesUri ?? _releasesUri;
+  Future<void> _openReleases(AppBuildIdentity identity) async {
+    final bool usePlayStore = identity.usesPlayStore;
+    final uri = usePlayStore
+        ? identity.playStoreUri
+        : (_lastStatus?.releaseNotesUri ?? _releasesUri);
     final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!opened && mounted) {
       UiToast.warning(
         context,
-        title: 'Could not open releases',
-        message: 'Visit github.com/NK2552003/TradeX/releases in your browser.',
+        title: usePlayStore
+            ? 'Could not open Google Play'
+            : 'Could not open releases',
+        message: usePlayStore
+            ? 'Open Google Play and search for AlphaJournal to update.'
+            : 'Visit github.com/NK2552003/TradeX/releases in your browser.',
       );
     }
   }
@@ -172,11 +179,15 @@ class _AppReleaseVersionCardState extends State<AppReleaseVersionCard> {
                 runSpacing: context.sp(spacing.xs),
                 children: <Widget>[
                   UiButton(
-                    label: 'All releases',
-                    leadingIcon: Icons.open_in_new_rounded,
+                    label: identity.usesPlayStore
+                        ? 'Google Play'
+                        : 'All releases',
+                    leadingIcon: identity.usesPlayStore
+                        ? Icons.shop_outlined
+                        : Icons.open_in_new_rounded,
                     variant: UiVariant.ghost,
                     expandOnMobile: false,
-                    onPressed: _openReleases,
+                    onPressed: () => _openReleases(identity),
                   ),
                   UiButton(
                     label: 'Check for updates',

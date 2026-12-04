@@ -1,6 +1,12 @@
 name: Tag & Release Automation
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'pubspec.yaml'
+      - 'CHANGELOG.md'
   workflow_dispatch:
     inputs:
       version_mode:
@@ -56,6 +62,7 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       version: ${{ steps.version.outputs.version }}
       build_number: ${{ steps.version.outputs.build_number }}
+      should_release: ${{ steps.tag-check.outputs.should_release }}
     steps:
       - name: Checkout main branch
         uses: actions/checkout@v4
@@ -73,47 +80,62 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.47.9'
-          channel: stable
+          flutter-version: ${{ vars.FLUTTER_VERSION || '3.47.9' }}
+          channel: ${{ vars.FLUTTER_CHANNEL || 'stable' }}
           cache: true
 
       - name: Compute and apply target version
         id: version
         env:
+          EVENT_NAME: ${{ github.event_name }}
           VERSION_MODE: ${{ inputs.version_mode }}
           EXPLICIT_VERSION: ${{ inputs.explicit_version }}
           PREID: ${{ inputs.prerelease_id }}
           BUILD_NUM: ${{ inputs.build_number }}
         run: |
+          EFFECTIVE_MODE="${VERSION_MODE}"
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            EFFECTIVE_MODE="current"
+          fi
+
           BUILD_ARGS=()
           if [[ -n "$BUILD_NUM" ]]; then
             BUILD_ARGS+=(--build-number "$BUILD_NUM")
           fi
 
-          if [[ "$VERSION_MODE" == "explicit" ]]; then
+          if [[ "$EFFECTIVE_MODE" == "explicit" ]]; then
             if [[ -z "$EXPLICIT_VERSION" ]]; then
               echo "ERROR: explicit_version is required when version_mode=explicit" >&2
               exit 1
             fi
             python3 scripts/release/version_manager.py set "$EXPLICIT_VERSION" "${BUILD_ARGS[@]}"
-          elif [[ "$VERSION_MODE" == "current" ]]; then
-            echo "Keeping current pubspec.yaml version"
+          elif [[ "$EFFECTIVE_MODE" == "current" ]]; then
+            echo "Using current pubspec.yaml version"
           else
-            python3 scripts/release/version_manager.py bump "$VERSION_MODE" --preid "$PREID" "${BUILD_ARGS[@]}"
+            python3 scripts/release/version_manager.py bump "$EFFECTIVE_MODE" --preid "$PREID" "${BUILD_ARGS[@]}"
           fi
 
           python3 scripts/release/version_manager.py show --format github-output >> "$GITHUB_OUTPUT"
 
       - name: Ensure tag does not already exist
+        id: tag-check
         env:
+          EVENT_NAME: ${{ github.event_name }}
           TAG: ${{ steps.version.outputs.tag }}
         run: |
           if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            if [[ "$EVENT_NAME" == "push" ]]; then
+              echo "Tag ${TAG} already exists; skipping automatic release for this push."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "ERROR: Tag ${TAG} already exists. Choose a newer version or run release.yml directly." >&2
             exit 1
           fi
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
 
       - name: Promote CHANGELOG.md and sync web/app-update.json
+        if: ${{ steps.tag-check.outputs.should_release == 'true' }}
         env:
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
@@ -134,6 +156,7 @@ jobs:
           python3 scripts/generate_app_update_manifest.py --all-platforms --check
 
       - name: Run quality and security gates before tagging
+        if: ${{ steps.tag-check.outputs.should_release == 'true' }}
         run: |
           flutter pub get
           dart analyze lib/main.dart lib/app.dart lib/core/update lib/core/config/env_config.dart lib/features/settings/presentation/pages/shared/help_about_page.dart
@@ -143,7 +166,7 @@ jobs:
           for f in scripts/release/*.sh; do bash -n "$f"; done
 
       - name: Preview release diff (dry run)
-        if: ${{ inputs.dry_run }}
+        if: ${{ steps.tag-check.outputs.should_release == 'true' && inputs.dry_run }}
         env:
           TAG: ${{ steps.version.outputs.tag }}
         run: |
@@ -152,7 +175,7 @@ jobs:
           git diff pubspec.yaml web/app-update.json CHANGELOG.md | head -n 120
 
       - name: Commit release metadata and push annotated tag
-        if: ${{ !inputs.dry_run }}
+        if: ${{ steps.tag-check.outputs.should_release == 'true' && !inputs.dry_run }}
         env:
           TAG: ${{ steps.version.outputs.tag }}
           VERSION: ${{ steps.version.outputs.version }}
@@ -163,7 +186,7 @@ jobs:
 
           if ! git diff --quiet pubspec.yaml CHANGELOG.md web/app-update.json; then
             git add pubspec.yaml CHANGELOG.md web/app-update.json
-            git commit -m "chore(release): prepare ${TAG} (${VERSION}+${BUILD_NUMBER})"
+            git commit -m "chore(release): prepare ${TAG} (${VERSION}+${BUILD_NUMBER}) [skip ci]"
             git push origin HEAD:main
           fi
 
@@ -173,7 +196,7 @@ jobs:
   release:
     name: Build & Publish Multi-Platform Release
     needs: tag
-    if: ${{ !inputs.dry_run }}
+    if: ${{ needs.tag.outputs.should_release == 'true' && !inputs.dry_run }}
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.tag.outputs.tag }}

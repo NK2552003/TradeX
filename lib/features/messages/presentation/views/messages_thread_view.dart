@@ -208,14 +208,12 @@ class _MessagesThreadViewState extends State<MessagesThreadView> {
         );
         return;
       } else if (kind == MessageAttachmentKind.document) {
-        final FilePickerResult? result = await FilePicker.platform.pickFiles(
-          withData: true,
-        );
-        if (result == null || result.files.isEmpty || !mounted) return;
+        final PlatformFile? pickedFile = await FilePicker.pickFile();
+        if (pickedFile == null || !mounted) return;
 
-        final PlatformFile pickedFile = result.files.first;
-        final Uint8List? bytes = pickedFile.bytes;
-        if (bytes == null) {
+        final Uint8List bytes = await pickedFile.readAsBytes();
+        if (!mounted) return;
+        if (bytes.isEmpty) {
           throw StateError('Could not read file data');
         }
 

@@ -131,6 +131,17 @@ class AppBuildIdentity {
     required this.buildNumber,
   });
 
+  static const String defaultAndroidPackageName = 'com.nk2552003.alphajournal';
+
+  static Uri playStoreUriForPackage(String packageName) {
+    final id = packageName.trim().isEmpty
+        ? defaultAndroidPackageName
+        : packageName.trim();
+    return Uri.https('play.google.com', '/store/apps/details', <String, String>{
+      'id': id,
+    });
+  }
+
   final String appName;
   final String packageName;
   final String platform;
@@ -141,6 +152,9 @@ class AppBuildIdentity {
   String get channel => version.channel;
   String get channelDisplay => version.channelDisplay;
   bool get isPrerelease => version.isPrerelease;
+  bool get isAndroid => platform == 'android';
+  bool get usesPlayStore => isAndroid;
+  Uri get playStoreUri => playStoreUriForPackage(packageName);
 }
 
 @immutable

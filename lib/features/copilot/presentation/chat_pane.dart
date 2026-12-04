@@ -348,22 +348,21 @@ class _CopilotChatPaneState extends State<CopilotChatPane> {
     if (_attaching || controller.generating) return;
     setState(() => _attaching = true);
     try {
-      final picked = await FilePicker.platform.pickFiles(
-        withData: true,
-        allowMultiple: true,
+      final picked = await FilePicker.pickFiles(
         type: FileType.custom,
         allowedExtensions: _supportedExtensions,
       );
-      if (!mounted || picked == null) return;
+      if (!mounted || picked.isEmpty) return;
       final additions = <_DraftAttachment>[];
-      for (final file in picked.files) {
+      for (final file in picked) {
+        final fileSize = file.lengthSync() ?? await file.length() ?? 0;
         if (_attachments.length + additions.length >= _maxAttachments ||
-            file.size > _maxFileBytes) {
+            fileSize > _maxFileBytes) {
           throw const FormatException(
             'Attach up to four files, each under 6 MB.',
           );
         }
-        final bytes = file.bytes ?? await file.xFile.readAsBytes();
+        final bytes = await file.readAsBytes();
         if (!mounted) return;
         additions.add(
           await _buildDraftFromBytes(
@@ -402,22 +401,21 @@ class _CopilotChatPaneState extends State<CopilotChatPane> {
       }
       if (!mounted) return;
       if (images.isEmpty) {
-        final picked = await FilePicker.platform.pickFiles(
-          withData: true,
-          allowMultiple: true,
+        final picked = await FilePicker.pickFiles(
           type: FileType.custom,
           allowedExtensions: _imageExtensions,
         );
-        if (!mounted || picked == null) return;
+        if (!mounted || picked.isEmpty) return;
         final additions = <_DraftAttachment>[];
-        for (final file in picked.files) {
+        for (final file in picked) {
+          final fileSize = file.lengthSync() ?? await file.length() ?? 0;
           if (_attachments.length + additions.length >= _maxAttachments ||
-              file.size > _maxFileBytes) {
+              fileSize > _maxFileBytes) {
             throw const FormatException(
               'Attach up to four files, each under 6 MB.',
             );
           }
-          final bytes = file.bytes ?? await file.xFile.readAsBytes();
+          final bytes = await file.readAsBytes();
           if (!mounted) return;
           additions.add(
             await _buildDraftFromBytes(

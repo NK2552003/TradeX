@@ -39,7 +39,7 @@ Every release tag builds and attaches installers/archives for all supported syst
 | **macOS** | `AlphaJournal-<ver>-macos-<arch>.dmg`, `.zip` | `scripts/release/package_macos.sh` | Local unsigned / ad-hoc signed for beta (`xattr -cr /Applications/AlphaJournal.app` if Gatekeeper prompts); supports optional `MACOS_SIGN_IDENTITY` + `MACOS_CERT_P12_BASE64` |
 | **Windows** | `AlphaJournal-<ver>-windows-x64-setup.exe`, `-portable.zip`, `.msix` | `scripts/release/package_windows.ps1` + `packaging/windows/alphajournal.iss` | Inno Setup 6 installer (`alphajournal://` handler, Start Menu/Desktop), portable ZIP, optional MSIX via `makeappx.exe`, optional Authenticode via `WINDOWS_CERT_PFX_BASE64` |
 | **Linux** | `AlphaJournal-<ver>-linux-x64.AppImage`, `.deb`, `.rpm`, `.tar.gz` | `scripts/release/package_linux.sh` + `packaging/linux/*` | Universal AppImage, Debian/Ubuntu `.deb`, Fedora/RHEL/openSUSE `.rpm`, portable tarball with `install-user.sh` |
-| **Android** | `AlphaJournal-<ver>-android-universal.apk`, `-arm64-v8a.apk`, `-armeabi-v7a.apk`, `-x86_64.apk`, `.aab` | `scripts/release/package_android.sh` | Universal APK, split-per-ABI APKs, Play App Bundle; optional release keystore via `ANDROID_KEYSTORE_BASE64` |
+| **Android** | `AlphaJournal-<ver>-android-universal.apk`, `-arm64-v8a.apk`, `-armeabi-v7a.apk`, `-x86_64.apk`, `.aab` | `scripts/release/package_android.sh` | Universal APK and split APKs for direct testing; signed Play App Bundle for Google Play |
 | **Web** | `AlphaJournal-<ver>-web.tar.gz`, `.zip` | `scripts/release/package_web.sh` | Static bundle + optional Cloudflare Pages deploy when `CLOUDFLARE_API_TOKEN` & `CLOUDFLARE_ACCOUNT_ID` are configured |
 | **iOS** | `AlphaJournal-<ver>-ios-unsigned.ipa` | `scripts/release/package_ios.sh` | Best-effort unsigned archive (`--no-codesign`) for re-signing/QA |
 | **Verification & Updates** | `SHA256SUMS.txt`, `release-artifacts.json`, `app-update.json` | `scripts/release/generate_checksums.py`, `scripts/generate_app_update_manifest.py` | Checksums, machine-readable artifact index, and in-app updater manifest |
@@ -104,6 +104,11 @@ All beta builds work with zero signing secrets. Add these secrets later to enabl
 
 - **Public Client Config**: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_PUBLISHABLE_KEY`, `REVENUECAT_ANDROID_API_KEY`, `REVENUECAT_IOS_API_KEY`, `RAZORPAY_KEY_ID` (never add AI provider secrets or `service_role` keys!)
 - **Android Play Signing**: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`
+- **Google Play testing upload**: `PLAY_STORE_SERVICE_ACCOUNT_JSON` (service account JSON with app-level release permission in Play Console)
 - **macOS Developer ID Signing**: `MACOS_CERT_P12_BASE64`, `MACOS_CERT_PASSWORD`, `MACOS_SIGN_IDENTITY`
 - **Windows Authenticode Signing**: `WINDOWS_CERT_PFX_BASE64`, `WINDOWS_CERT_PASSWORD`
 - **Cloudflare Pages Web Deploy**: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`
+
+To send a build to Play testing, run **Actions → Release Multi-Platform Builds → Run workflow**, enable `upload_to_play_store`, and select `internal` or `alpha` (closed testing). Production is intentionally not an automated target; promote a reviewed testing release from Play Console.
+
+Before the first automated upload, create the Play Console app with package name `com.nk2552003.alphajournal`, enroll in Play App Signing, and upload the first signed AAB manually to a testing track. Then configure the upload keystore secrets above and add a Google Play service account JSON as `PLAY_STORE_SERVICE_ACCOUNT_JSON`. The automated workflow uploads only the AAB; it does not upload APKs or publish to production.

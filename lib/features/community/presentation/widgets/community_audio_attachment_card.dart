@@ -1420,17 +1420,15 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
           });
           await Future<void>.delayed(Duration.zero);
           try {
-            final res = await FilePicker.platform.pickFiles(
+            final PlatformFile? file = await FilePicker.pickFile(
               type: FileType.image,
-              withData: true,
             );
-            if (res == null || res.files.isEmpty) {
+            if (file == null) {
               setDialogState(() => pickingCover = false);
               return;
             }
-            final file = res.files.first;
-            final bytes = file.bytes;
-            if (bytes == null || bytes.isEmpty) {
+            final bytes = await file.readAsBytes();
+            if (bytes.isEmpty) {
               setDialogState(() {
                 pickingCover = false;
                 errorText = 'Could not read album artwork image bytes.';
@@ -1466,7 +1464,7 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
           });
           await Future<void>.delayed(Duration.zero);
           try {
-            final res = await FilePicker.platform.pickFiles(
+            final PlatformFile? file = await FilePicker.pickFile(
               type: FileType.custom,
               allowedExtensions: const <String>[
                 'mp3',
@@ -1477,15 +1475,13 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
                 'webm',
                 'flac',
               ],
-              withData: true,
             );
-            if (res == null || res.files.isEmpty) {
+            if (file == null) {
               setDialogState(() => picking = false);
               return;
             }
-            final file = res.files.first;
-            final bytes = file.bytes;
-            if (bytes == null || bytes.isEmpty) {
+            final bytes = await file.readAsBytes();
+            if (bytes.isEmpty) {
               setDialogState(() {
                 picking = false;
                 errorText =

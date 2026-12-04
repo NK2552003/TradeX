@@ -467,13 +467,11 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
       } catch (_) {
         debugPrint('[ProfileSettingsPage] Image picker unavailable.');
         if (source == ImageSource.gallery) {
-          final FilePickerResult? result = await FilePicker.platform.pickFiles(
+          final PlatformFile? file = await FilePicker.pickFile(
             type: FileType.image,
-            withData: true,
           );
-          if (result != null && result.files.isNotEmpty) {
-            final PlatformFile file = result.files.first;
-            imageBytes = file.bytes;
+          if (file != null) {
+            imageBytes = await file.readAsBytes();
             final String ext = (file.extension ?? '').toLowerCase();
             contentType = ext == 'png'
                 ? 'image/png'
