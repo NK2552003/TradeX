@@ -25,13 +25,16 @@ class SupabaseAuthBackendService implements AuthRepository {
       SupabaseAuthBackendService._internal();
   factory SupabaseAuthBackendService() => instance;
 
-  static const String _profileColumns =
+  static const String _publicProfileColumns =
       'id, handle, display_name, role, status, '
       'referral_code, bio, avatar_url, experience_level, '
       'trading_style, location, website, avg_hold_duration, primary_market, '
       'top_strategy, risk_mantra, public_stats, public_journals, '
-      'notification_settings, subscription_tier, followers_count, '
+      'subscription_tier, followers_count, '
       'following_count, posts_count, win_rate, verified, created_at, updated_at';
+
+  static const String _profileColumns =
+      '$_publicProfileColumns, notification_settings';
 
   static const String _affiliateProfileColumns =
       'id, affiliate_code, tier, commission_rate, total_referrals, '
@@ -274,16 +277,29 @@ class SupabaseAuthBackendService implements AuthRepository {
         dateOfBirth: dateOfBirth,
       );
 
-      // 6. Fetch automatically populated user profile from 'profiles' table
-      final profileData = await client
-          .from('profiles')
-          .select(_profileColumns)
-          .eq('id', user.id)
-          .maybeSingle();
+      final bool hasActiveSession = authResponse.session != null;
+
+      // 6. Fetch automatically populated user profile from 'profiles' table.
+      // When email verification is pending (session == null), the client is still
+      // anon and must never select authenticated-only columns (e.g.
+      // notification_settings) or attempt a direct profiles upsert.
+      Map<String, dynamic>? profileData;
+      try {
+        profileData = await client
+            .from('profiles')
+            .select(hasActiveSession ? _profileColumns : _publicProfileColumns)
+            .eq('id', user.id)
+            .maybeSingle();
+      } catch (e) {
+        debugPrint(
+          '[SupabaseAuthBackendService] Post-signup profile fetch skipped: $e',
+        );
+      }
 
       UserProfileModel userProfile;
       if (profileData != null) {
         userProfile = UserProfileModel.fromJson(profileData).copyWith(
+          email: cleanEmail,
           termsAcceptedAt: consentTimestamp,
           termsVersion: resolvedTermsVersion,
           privacyPolicyAcceptedAt: consentTimestamp,
@@ -307,10 +323,12 @@ class SupabaseAuthBackendService implements AuthRepository {
           privacyPolicyVersion: resolvedPrivacyVersion,
           createdAt: DateTime.now(),
         );
-        try {
-          await client.from('profiles').upsert(userProfile.toJson());
-        } catch (e) {
-          debugPrint('[SupabaseAuthBackendService] Profile upsert error: $e');
+        if (hasActiveSession) {
+          try {
+            await client.from('profiles').upsert(userProfile.toJson());
+          } catch (e) {
+            debugPrint('[SupabaseAuthBackendService] Profile upsert error: $e');
+          }
         }
       }
 
@@ -768,9 +786,13 @@ class SupabaseAuthBackendService implements AuthRepository {
           : null;
     }
     try {
-      final res = await SupabaseConfig.client!
+      final client = SupabaseConfig.client!;
+      final cols = client.auth.currentSession != null
+          ? _profileColumns
+          : _publicProfileColumns;
+      final res = await client
           .from('profiles')
-          .select(_profileColumns)
+          .select(cols)
           .eq('id', userId)
           .maybeSingle();
       if (res != null) {

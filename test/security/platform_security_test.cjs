@@ -264,3 +264,26 @@ test('release builds silence debug logs, strip debug info/maps, and enforce CI h
     /verify_release_hygiene\.py --scrub-web --require-production build\/web/,
   );
 });
+
+test('email signup without active session never selects authenticated-only profile columns or upserts as anon', () => {
+  const authService = read(
+    'lib/features/auth/data/services/supabase_auth_backend_service.dart',
+  );
+  const publicColsMatch = authService.match(
+    /static const String _publicProfileColumns =([\s\S]*?);/,
+  );
+  assert.ok(publicColsMatch, '_publicProfileColumns must be defined');
+  assert.doesNotMatch(
+    publicColsMatch[1],
+    /notification_settings/,
+    '_publicProfileColumns must not include authenticated-only notification_settings',
+  );
+  assert.match(
+    authService,
+    /select\(hasActiveSession \? _profileColumns : _publicProfileColumns\)/,
+  );
+  assert.match(
+    authService,
+    /if \(hasActiveSession\)\s*\{\s*try\s*\{\s*await client\.from\('profiles'\)\.upsert/,
+  );
+});
