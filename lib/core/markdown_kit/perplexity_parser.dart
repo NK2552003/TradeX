@@ -212,7 +212,12 @@ class PerplexityBlockTags {
     'event_schedule',
     'earnings_calendar',
     'schedule',
+    'scenario',
     'scenarios',
+    'scenario_matrix',
+    'scenarios_matrix',
+    'scenario_tree',
+    'cases',
     'probabilities',
     'poll',
     'distribution',
@@ -371,7 +376,12 @@ class PerplexityBlockTags {
       'event_schedule' ||
       'earnings_calendar' ||
       'schedule' => 'Calendar & Schedule',
+      'scenario' ||
       'scenarios' ||
+      'scenario_matrix' ||
+      'scenarios_matrix' ||
+      'scenario_tree' ||
+      'cases' ||
       'probabilities' ||
       'poll' ||
       'distribution' ||
@@ -787,7 +797,7 @@ class PerplexityAnswerParser {
         .replaceAll('\u201D', '"')
         .replaceAll('\u2018', "'")
         .replaceAll('\u2019', "'")
-        .replaceAll(RegExp(r',\s*([\]}])'), r'$1')
+        .replaceAllMapped(RegExp(r',\s*([\]}])'), (Match m) => m.group(1)!)
         .replaceAll(RegExp(r'\bundefined\b'), 'null')
         .replaceAll(RegExp(r'\bNaN\b'), 'null');
 
@@ -899,7 +909,10 @@ class PerplexityAnswerParser {
             decoded['evidence'] is List);
     if (hasTable || hasFormat) return 'research_panel';
     if (decoded.containsKey('scenarios') ||
+        decoded.containsKey('scenario') ||
         decoded.containsKey('cases') ||
+        (decoded.containsKey('bull') && decoded.containsKey('bear')) ||
+        (decoded.containsKey('upside') && decoded.containsKey('downside')) ||
         (decoded.containsKey('entry') && decoded.containsKey('stopLoss')) ||
         decoded.containsKey('leftItems') ||
         decoded.containsKey('rightItems') ||

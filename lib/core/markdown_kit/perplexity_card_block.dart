@@ -257,7 +257,12 @@ class PerplexityCardBlock extends StatelessWidget {
       case 'earnings_calendar':
       case 'schedule':
         return PerplexityScheduleCard(data: data, onOpenRef: onOpenRef);
+      case 'scenario':
       case 'scenarios':
+      case 'scenario_matrix':
+      case 'scenarios_matrix':
+      case 'scenario_tree':
+      case 'cases':
       case 'probabilities':
       case 'poll':
       case 'distribution':
@@ -396,7 +401,11 @@ class PerplexityCardBlock extends StatelessWidget {
         data.containsKey('quadrants')) {
       return 'compare';
     }
-    if (data.containsKey('scenarios') || data.containsKey('cases')) {
+    if (data.containsKey('scenarios') ||
+        data.containsKey('scenario') ||
+        data.containsKey('cases') ||
+        (data.containsKey('bull') && data.containsKey('bear')) ||
+        (data.containsKey('upside') && data.containsKey('downside'))) {
       return 'scenarios';
     }
     if (data.containsKey('equityCurve') || data.containsKey('profitFactor')) {

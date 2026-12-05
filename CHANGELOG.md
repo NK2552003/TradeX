@@ -6,6 +6,24 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [1.0.0-beta.3] - 2026-12-05
+
+### Added
+
+- Right-side calendar date picker icon button (`UiIconButton` + year-first `showDatePicker`) on the Date of Birth (18+) input in both `SignupPage` and `OAuthLegalOnboardingPage`, while preserving full manual `DD/MM/YYYY` entry.
+- Regression tests for singular `scenario` / `scenario_matrix` / `scenario_tree` / `bull`-`bear` JSON card rendering (`test/core/markdown_kit_scenario_rendering_test.dart`), mobile DOB calendar picker & manual input (`test/features/auth/dob_picker_widget_test.dart`), and anon email-signup security boundaries.
+
+### Changed
+
+- Bumped application version to `1.0.0-beta.3+4` (Android Google Play `versionCode: 4`) and synchronized `web/app-update.json` across all target platforms.
+- Separated confidential backend infrastructure, database migrations, operational scripts, and internal docs into the private `alphajournal-private` repository while keeping the public Flutter client, Cloudflare Worker routing, and GitHub Releases pipeline in `NK2552003/TradeX`.
+
+### Fixed
+
+- Fixed email + password signup failing with `"Authentication service is unavailable. Please try again later."` when email verification is pending (`session == null`), caused by selecting authenticated-only `notification_settings` from `profiles` as `anon` after security hardening.
+- Fixed AI outputs and saved Notes rendering raw JSON instead of interactive Scenario Matrix cards when payloads use the singular `scenario` tag/key, `scenario_matrix` / `scenario_tree` tags, `bull`/`base`/`bear` maps, or trailing-comma JSON (fixed `replaceAllMapped` in `PerplexityAnswerParser.parseFlexibleJson`).
+- Fixed Date of Birth input usability on mobile keyboards (switching from `TextInputType.datetime` to `TextInputType.text` so `/` is always reachable) and resolved a mobile header `RenderFlex` overflow on `OAuthLegalOnboardingPage`.
+
 ## [1.0.0-beta.2] - 2026-12-04
 
 ### Added

@@ -845,6 +845,109 @@ class _PerplexityScenarioMatrixCardState
     extends State<PerplexityScenarioMatrixCard> {
   int _selected = 0;
 
+  static List<Map<String, dynamic>> _extractScenarios(
+    Map<String, dynamic> data,
+  ) {
+    final List<Map<String, dynamic>> fromList =
+        PerplexityCardDataUtils.mapList(data, [
+          'scenarios',
+          'scenario',
+          'cases',
+          'options',
+          'items',
+        ]);
+    if (fromList.isNotEmpty) return fromList;
+
+    // Handle map-shaped `scenario` / `scenarios` / `cases` payloads such as
+    // {"scenario": {"bull": {...}, "base": {...}, "bear": {...}}} or a single
+    // scenario object {"scenario": {"name": "Bull", "summary": "..."}}.
+    for (final String key in const <String>['scenarios', 'scenario', 'cases']) {
+      final dynamic raw = data[key];
+      if (raw is Map) {
+        final Map<String, dynamic> map = Map<String, dynamic>.from(raw);
+        final bool isSingleScenario =
+            map.containsKey('name') ||
+            map.containsKey('title') ||
+            map.containsKey('summary') ||
+            map.containsKey('thesis') ||
+            map.containsKey('target') ||
+            map.containsKey('probability');
+        if (isSingleScenario) {
+          return <Map<String, dynamic>>[map];
+        }
+        final List<Map<String, dynamic>> named = _scenariosFromNamedMap(map);
+        if (named.isNotEmpty) return named;
+      }
+    }
+
+    // Handle top-level named cases like {"bull": {...}, "base": {...}, "bear": {...}}.
+    final List<Map<String, dynamic>> topLevel = _scenariosFromNamedMap(data);
+    if (topLevel.isNotEmpty) return topLevel;
+
+    // Fallback when a single scenario object uses top-level `scenario` as its label.
+    if (data['scenario'] is String && (data['scenario'] as String).trim().isNotEmpty) {
+      return <Map<String, dynamic>>[data];
+    }
+    return const <Map<String, dynamic>>[];
+  }
+
+  static List<Map<String, dynamic>> _scenariosFromNamedMap(
+    Map<String, dynamic> source,
+  ) {
+    const List<String> knownKeys = <String>[
+      'bull',
+      'bullCase',
+      'bull_case',
+      'upside',
+      'base',
+      'baseCase',
+      'base_case',
+      'neutral',
+      'bear',
+      'bearCase',
+      'bear_case',
+      'downside',
+    ];
+    final List<Map<String, dynamic>> out = <Map<String, dynamic>>[];
+    for (final String k in knownKeys) {
+      final dynamic v = source[k];
+      if (v is Map) {
+        final Map<String, dynamic> entry = Map<String, dynamic>.from(v);
+        entry.putIfAbsent('name', () => _humanizeCaseKey(k));
+        out.add(entry);
+      } else if (v is String && v.trim().isNotEmpty) {
+        out.add(<String, dynamic>{
+          'name': _humanizeCaseKey(k),
+          'summary': v.trim(),
+        });
+      }
+    }
+    if (out.isNotEmpty) return out;
+
+    for (final MapEntry<String, dynamic> e in source.entries) {
+      if (e.value is Map) {
+        final Map<String, dynamic> entry = Map<String, dynamic>.from(
+          e.value as Map,
+        );
+        entry.putIfAbsent('name', () => _humanizeCaseKey(e.key));
+        out.add(entry);
+      }
+    }
+    return out;
+  }
+
+  static String _humanizeCaseKey(String key) {
+    final String cleaned = key
+        .replaceAllMapped(RegExp(r'([a-z])([A-Z])'), (m) => '${m[1]} ${m[2]}')
+        .replaceAll('_', ' ')
+        .trim();
+    if (cleaned.isEmpty) return 'Case';
+    return cleaned
+        .split(RegExp(r'\s+'))
+        .map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
+        .join(' ');
+  }
+
   @override
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
@@ -855,13 +958,7 @@ class _PerplexityScenarioMatrixCardState
       'subtitle',
       'horizon',
     ]);
-    final List<Map<String, dynamic>> scenarios =
-        PerplexityCardDataUtils.mapList(widget.data, [
-          'scenarios',
-          'cases',
-          'options',
-          'items',
-        ]);
+    final List<Map<String, dynamic>> scenarios = _extractScenarios(widget.data);
     if (scenarios.isEmpty) return const SizedBox.shrink();
 
     final int idx = _selected.clamp(0, scenarios.length - 1);
@@ -876,7 +973,13 @@ class _PerplexityScenarioMatrixCardState
         'votes',
       ]);
       final String label =
-          PerplexityCardDataUtils.str(s, ['name', 'title', 'case', 'label']) ??
+          PerplexityCardDataUtils.str(s, [
+            'name',
+            'title',
+            'case',
+            'label',
+            'scenario',
+          ]) ??
           'Case';
       if (prob != null && prob > 0) {
         weights.add(
@@ -891,6 +994,7 @@ class _PerplexityScenarioMatrixCardState
           'title',
           'case',
           'label',
+          'scenario',
         ]) ??
         'Scenario';
     final String? target = PerplexityCardDataUtils.str(active, [
@@ -909,15 +1013,23 @@ class _PerplexityScenarioMatrixCardState
       'summary',
       'thesis',
       'description',
+      'rationale',
+      'notes',
     ]);
     final List<String> triggers = PerplexityCardDataUtils.strList(active, [
       'triggers',
       'drivers',
       'catalysts',
+      'assumptions',
       'bullets',
     ]);
     final UiIntent activeIntent = PerplexityCardDataUtils.parseIntent(
-      PerplexityCardDataUtils.str(active, ['intent', 'bias', 'name']),
+      PerplexityCardDataUtils.str(active, [
+        'intent',
+        'bias',
+        'name',
+        'scenario',
+      ]),
       isPositive: upside == null ? null : !upside.trimLeft().startsWith('-'),
     );
 
@@ -950,6 +1062,7 @@ class _PerplexityScenarioMatrixCardState
                         'title',
                         'case',
                         'label',
+                        'scenario',
                       ]) ??
                       'Case',
               ],

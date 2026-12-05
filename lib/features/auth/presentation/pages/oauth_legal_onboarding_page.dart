@@ -149,6 +149,37 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
     }
   }
 
+  Future<void> _pickDateOfBirth() async {
+    final DateTime now = DateTime.now();
+    final DateTime firstDate = DateTime(1900, 1, 1);
+    final DateTime maxAdultDate = DateTime(now.year - 18, now.month, now.day);
+    final DateTime? existing = LegalConsentConstants.parseDateOfBirth(
+      _dobController.text,
+    );
+    DateTime initialDate =
+        existing ?? DateTime(now.year - 25, now.month, now.day);
+    if (initialDate.isBefore(firstDate)) initialDate = firstDate;
+    if (initialDate.isAfter(maxAdultDate)) initialDate = maxAdultDate;
+
+    final DateTime? picked = await showDatePicker(
+      context: context,
+      initialDate: initialDate,
+      firstDate: firstDate,
+      lastDate: maxAdultDate,
+      initialDatePickerMode: DatePickerMode.year,
+      helpText: 'Select Date of Birth (18+ required)',
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _dobController.text = UiDatePicker.format(picked);
+      if (_errorText != null &&
+          (_errorText!.contains('Date of Birth') ||
+              _errorText!.contains('18 or older'))) {
+        _errorText = null;
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.ui;
@@ -176,17 +207,25 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Row(
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: context.sp(theme.spacing.sm),
+                          runSpacing: context.sp(theme.spacing.xs),
                           children: [
-                            const AppLogoMark(size: 22),
-                            SizedBox(width: context.sp(theme.spacing.xs)),
-                            Text(
-                              'AlphaJournal',
-                              style: context.uiText.bodyStrong.copyWith(
-                                fontSize: 16,
-                              ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const AppLogoMark(size: 22),
+                                SizedBox(width: context.sp(theme.spacing.xs)),
+                                Text(
+                                  'AlphaJournal',
+                                  style: context.uiText.bodyStrong.copyWith(
+                                    fontSize: 16,
+                                  ),
+                                ),
+                              ],
                             ),
-                            const Spacer(),
                             const UiBadge(
                               label: 'Google Account',
                               intent: UiIntent.primary,
@@ -224,7 +263,7 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
                           label: 'Date of Birth (18+ required)',
                           required: true,
                           helper:
-                              'Google Sign-In does not share your birthday by default. Required under DPDP Act, 2023 Section 9 (DD/MM/YYYY).',
+                              'Google Sign-In does not share your birthday by default. Type DD/MM/YYYY or tap the calendar icon (DPDP Act, 2023 Section 9).',
                           child: UiInput(
                             key: const ValueKey<String>(
                               'oauth-onboarding-dob-input',
@@ -232,7 +271,16 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
                             controller: _dobController,
                             hintText: 'DD/MM/YYYY (e.g. 15/08/1998)',
                             leadingIcon: Icons.cake_outlined,
-                            keyboardType: TextInputType.datetime,
+                            keyboardType: TextInputType.text,
+                            suffix: UiIconButton(
+                              key: const ValueKey<String>(
+                                'oauth-onboarding-dob-calendar-button',
+                              ),
+                              icon: Icons.calendar_month_outlined,
+                              tooltip: 'Select date of birth',
+                              size: UiSize.sm,
+                              onPressed: _pickDateOfBirth,
+                            ),
                           ),
                         ),
                         SizedBox(height: context.sp(theme.spacing.md)),

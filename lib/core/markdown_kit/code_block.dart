@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -146,22 +145,18 @@ class RichCodeBlockBuilder extends MarkdownElementBuilder {
 bool isResearchPanelJson(String raw) {
   final String trimmed = raw.trim();
   if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return false;
-  try {
-    final dynamic decoded = jsonDecode(trimmed);
-    if (decoded is! Map) return false;
-    final bool hasTable =
-        decoded['columns'] is List &&
-        (decoded['columns'] as List).isNotEmpty &&
-        decoded['rows'] is List;
-    final bool hasFormat =
-        decoded['format'] is String &&
-        (decoded['summary'] is String ||
-            decoded['rows'] is List ||
-            decoded['evidence'] is List);
-    return hasTable || hasFormat;
-  } catch (_) {
-    return false;
-  }
+  final dynamic decoded = PerplexityAnswerParser.parseFlexibleJson(trimmed);
+  if (decoded is! Map) return false;
+  final bool hasTable =
+      decoded['columns'] is List &&
+      (decoded['columns'] as List).isNotEmpty &&
+      decoded['rows'] is List;
+  final bool hasFormat =
+      decoded['format'] is String &&
+      (decoded['summary'] is String ||
+          decoded['rows'] is List ||
+          decoded['evidence'] is List);
+  return hasTable || hasFormat;
 }
 
 /// Returns true when [raw] is a JSON object matching [ResearchPanel] or a
@@ -171,44 +166,43 @@ bool isStructuredPerplexityJson(String raw) {
   if (isResearchPanelJson(raw)) return true;
   final String trimmed = raw.trim();
   if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return false;
-  try {
-    final dynamic decoded = jsonDecode(trimmed);
-    if (decoded is! Map) return false;
-    return decoded.containsKey('scenarios') ||
-        decoded.containsKey('cases') ||
-        (decoded.containsKey('entry') && decoded.containsKey('stopLoss')) ||
-        decoded.containsKey('leftItems') ||
-        decoded.containsKey('rightItems') ||
-        decoded.containsKey('entities') ||
-        decoded.containsKey('quadrants') ||
-        decoded.containsKey('equityCurve') ||
-        decoded.containsKey('profitFactor') ||
-        decoded.containsKey('holdings') ||
-        decoded.containsKey('allocations') ||
-        (decoded.containsKey('accountSize') &&
-            decoded.containsKey('riskPct')) ||
-        decoded.containsKey('indicators') ||
-        decoded.containsKey('releases') ||
-        decoded.containsKey('targetMean') ||
-        decoded.containsKey('upgrades') ||
-        decoded.containsKey('putCallRatio') ||
-        decoded.containsKey('fearGreed') ||
-        decoded.containsKey('formula') ||
-        decoded.containsKey('equation') ||
-        decoded.containsKey('marketCap') ||
-        decoded.containsKey('peRatio') ||
-        (decoded.containsKey('symbol') && decoded.containsKey('price')) ||
-        decoded.containsKey('netWorth') ||
-        decoded.containsKey('bio') ||
-        decoded.containsKey('articles') ||
-        decoded.containsKey('filingType') ||
-        decoded.containsKey('videoUrl') ||
-        decoded.containsKey('videos') ||
-        decoded.containsKey('facts') ||
-        decoded.containsKey('quote');
-  } catch (_) {
-    return false;
-  }
+  final dynamic decoded = PerplexityAnswerParser.parseFlexibleJson(trimmed);
+  if (decoded is! Map) return false;
+  return decoded.containsKey('scenarios') ||
+      decoded.containsKey('scenario') ||
+      decoded.containsKey('cases') ||
+      (decoded.containsKey('bull') && decoded.containsKey('bear')) ||
+      (decoded.containsKey('upside') && decoded.containsKey('downside')) ||
+      (decoded.containsKey('entry') && decoded.containsKey('stopLoss')) ||
+      decoded.containsKey('leftItems') ||
+      decoded.containsKey('rightItems') ||
+      decoded.containsKey('entities') ||
+      decoded.containsKey('quadrants') ||
+      decoded.containsKey('equityCurve') ||
+      decoded.containsKey('profitFactor') ||
+      decoded.containsKey('holdings') ||
+      decoded.containsKey('allocations') ||
+      (decoded.containsKey('accountSize') &&
+          decoded.containsKey('riskPct')) ||
+      decoded.containsKey('indicators') ||
+      decoded.containsKey('releases') ||
+      decoded.containsKey('targetMean') ||
+      decoded.containsKey('upgrades') ||
+      decoded.containsKey('putCallRatio') ||
+      decoded.containsKey('fearGreed') ||
+      decoded.containsKey('formula') ||
+      decoded.containsKey('equation') ||
+      decoded.containsKey('marketCap') ||
+      decoded.containsKey('peRatio') ||
+      (decoded.containsKey('symbol') && decoded.containsKey('price')) ||
+      decoded.containsKey('netWorth') ||
+      decoded.containsKey('bio') ||
+      decoded.containsKey('articles') ||
+      decoded.containsKey('filingType') ||
+      decoded.containsKey('videoUrl') ||
+      decoded.containsKey('videos') ||
+      decoded.containsKey('facts') ||
+      decoded.containsKey('quote');
 }
 
 /// Maps the shorthand/alias people actually type after a fence (```html,
