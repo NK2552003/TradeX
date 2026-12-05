@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-05T12:24:16+00:00",
+  "generated_at": "2026-12-05T12:34:28+00:00",
   "release_notes_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.3",
   "platforms": {
     "web": {
@@ -35,7 +35,7 @@
       "latest_build_number": 4,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.2",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.3",
       "summary": "Download the latest AlphaJournal iOS beta archive (.ipa) or release notes from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
@@ -48,7 +48,7 @@
       "latest_build_number": 4,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.2",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.3",
       "summary": "Download the latest AlphaJournal macOS beta disk image (.dmg) or portable .zip from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
@@ -61,7 +61,7 @@
       "latest_build_number": 4,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.2",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.3",
       "summary": "Download the latest AlphaJournal Windows beta installer (.exe), portable .zip, or .msix from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
@@ -74,7 +74,7 @@
       "latest_build_number": 4,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.2",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.3",
       "summary": "Download the latest AlphaJournal Linux beta package (.AppImage, .deb, .rpm, or .tar.gz) from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
@@ -88,11 +88,11 @@
   "web_release_notes_url": "https://alphajournal.in/help/release-notes",
   "checksums_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.3/SHA256SUMS.txt",
   "changes": [
-    "Shared AppFloatingTabShell and AppPillTabBar primitives in app-ui so opened calculators on mobile screens follow the same floating capsule tab bar and full-bleed scroll inset...",
-    "Google Play Store update handoff for Android mobile devices in Settings (Application version) and in-app update prompts, linking directly to com.nk2552003.alphajournal on...",
-    "Standalone, publicly accessible Child Safety Standards (CSAE & CSAM) policy page served at /help/child-safety for Google Play policy compliance.",
-    "Automated Android AAB pre-flight verification in scripts/release/package_android.sh confirming DWARF symbol stripping, 16 KB ELF page alignment on 64-bit native libraries...",
-    "Automatic GitHub release triggering in .github/workflows/tag-release.yml with PR-ruleset-safe release metadata preparation and automatic Play Console R8 mappingFile upload in...",
-    "Regression coverage for calculator mobile/tablet header clearance, Android Google Play update UI, Child Safety Standards routing, avatar storage paths, and release hygiene."
+    "Right-side calendar date picker icon button (UiIconButton + year-first showDatePicker) on the Date of Birth (18+) input in both SignupPage and OAuthLegalOnboardingPage, while...",
+    "Regression tests for singular scenario / scenario_matrix / scenario_tree / bull-bear JSON card rendering (test/core/markdown_kit_scenario_rendering_test.dart), mobile DOB...",
+    "Bumped application version to 1.0.0-beta.3+4 (Android Google Play versionCode: 4) and synchronized web/app-update.json across all target platforms.",
+    "Separated confidential backend infrastructure, database migrations, operational scripts, and internal docs into the private alphajournal-private repository while keeping the...",
+    "Fixed email + password signup failing with \"Authentication service is unavailable. Please try again later.\" when email verification is pending (session == null), caused by...",
+    "Fixed AI outputs and saved Notes rendering raw JSON instead of interactive Scenario Matrix cards when payloads use the singular scenario tag/key, scenario_matrix /..."
   ]
 }
