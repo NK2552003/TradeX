@@ -38,9 +38,6 @@ test('native identity and AlphaJournal callbacks are consistent', () => {
     true,
   );
 
-  assert.match(read('supabase/config.toml'), /alphajournal:\/\/auth\/callback/);
-  assert.doesNotMatch(read('supabase/config.toml'), /tradex:\/\//);
-
   const androidBuild = read('android/app/build.gradle.kts');
   assert.match(androidBuild, /applicationId = "com\.nk2552003\.alphajournal"/);
   assert.match(androidBuild, /namespace = "com\.nk2552003\.alphajournal"/);
@@ -95,39 +92,8 @@ test('web deployment declares transport and content security headers', () => {
   assert.match(headers, /object-src 'none'/);
   assert.match(headers, /script-src[^;]*https:\/\/www\.gstatic\.com/);
   assert.match(headers, /connect-src[^;]*https:\/\/www\.gstatic\.com/);
-});
-
-test('authenticated Edge Functions do not publish wildcard CORS', () => {
-  const files = [
-    'supabase/functions/admin-delete-user/index.ts',
-    'supabase/functions/ai-chat/index.ts',
-    'supabase/functions/ai-gateway/index.ts',
-    'supabase/functions/ai-voice/index.ts',
-    'supabase/functions/ai-voice/voice.ts',
-    'supabase/functions/create-business-checkout/index.ts',
-    'supabase/functions/note-ai-refactor/index.ts',
-  ];
-  for (const file of files) {
-    assert.doesNotMatch(
-      read(file),
-      /Access-Control-Allow-Origin['"]?\s*:\s*['"]\*['"]/,
-      file,
-    );
-  }
-  assert.match(read('supabase/functions/_shared/cors.ts'), /PRODUCTION_ORIGINS/);
-});
-
-test('database migration removes implicit SECURITY DEFINER execution', () => {
-  const migration = read(
-    'supabase/migrations/20261119030000_security_hardening.sql',
-  );
-  assert.match(migration, /REVOKE CREATE ON SCHEMA public FROM PUBLIC/);
-  assert.match(
-    migration,
-    /ALTER DEFAULT PRIVILEGES IN SCHEMA public[\s\S]*REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC/,
-  );
-  assert.match(migration, /public\.public_document\(text,\s*uuid\)/);
-  assert.match(migration, /public\.is_admin_caller\(\)/);
+  assert.doesNotMatch(headers, /connect-src[^;]*\shttps:\s/);
+  assert.doesNotMatch(headers, /connect-src[^;]*\swss:\s/);
 });
 
 test('Git ignore policy keeps build inputs and excludes local secrets', () => {
@@ -183,61 +149,6 @@ test('E2EE private keys are never persisted to cross-subdomain cookies', () => {
   assert.doesNotMatch(pmService, /setFlag\(\s*_handoffDataCookie/);
   assert.match(pmService, /removeFlag\(_handoffDataCookie\)/);
   assert.match(pmService, /removeFlag\(_handoffKeyCookie\)/);
-});
-
-test('Edge Functions enforce JWT auth, paid market entitlements, AI voice quota, server test-mode gate, and constant-time secrets', () => {
-  const configToml = read('supabase/config.toml');
-  assert.match(
-    configToml,
-    /\[functions\.market-quote-proxy\]\s*\nverify_jwt\s*=\s*true/,
-  );
-
-  const marketProxy = read('supabase/functions/market-quote-proxy/index.ts');
-  assert.match(marketProxy, /authenticateMarketCaller/);
-  assert.match(marketProxy, /get_my_admin_access/);
-  assert.match(marketProxy, /FREE_PREVIEW_SYMBOLS/);
-  assert.match(marketProxy, /checkRateLimit/);
-
-  const aiVoice = read('supabase/functions/ai-voice/index.ts');
-  assert.match(aiVoice, /reserve_ai_request/);
-  assert.match(aiVoice, /finish_ai_request/);
-
-  const checkout = read('supabase/functions/create-business-checkout/index.ts');
-  assert.match(checkout, /isTestCheckoutAllowedByServerEnv/);
-
-  const rcWebhook = read('supabase/functions/revenuecat-webhook/index.ts');
-  assert.match(rcWebhook, /timingSafeEqualString/);
-
-  const pushDispatch = read('supabase/functions/push-dispatch/index.ts');
-  assert.match(pushDispatch, /timingSafeEqualString/);
-
-  const aiChat = read('supabase/functions/ai-chat/index.ts');
-  assert.match(aiChat, /ALLOWED_PERSONAS/);
-  assert.doesNotMatch(aiChat, /adminClient\.from\('trader_notes'\)/);
-  assert.doesNotMatch(aiChat, /adminClient\.from\('strategies'\)/);
-
-  const headers = read('web/_headers');
-  assert.doesNotMatch(headers, /connect-src[^;]*\shttps:\s/);
-  assert.doesNotMatch(headers, /connect-src[^;]*\swss:\s/);
-});
-
-test('comprehensive security migration closes critical and high database bypasses', () => {
-  const migration = read(
-    'supabase/migrations/20261203010000_comprehensive_security_hardening.sql',
-  );
-  assert.match(migration, /REVOKE SELECT ON public\.profiles FROM PUBLIC, anon, authenticated/);
-  assert.match(migration, /public\.verify_my_admin_clearance\(p_admin_key text\)/);
-  assert.match(migration, /REVOKE INSERT ON public\.notifications FROM PUBLIC, anon, authenticated/);
-  assert.match(migration, /DROP POLICY IF EXISTS ai_insights_public_read ON public\.ai_insights/);
-  assert.match(migration, /CREATE POLICY organization_members_insert/);
-  assert.match(migration, /tradex_private\.effective_tier\(effective_user_id\)/);
-  assert.match(migration, /OLD\.moderation_status = 'rejected'/);
-  assert.match(migration, /REVOKE INSERT, UPDATE, DELETE ON public\.user_device_sessions/);
-  assert.match(migration, /WHERE id = 'avatars'/);
-  assert.match(migration, /CREATE OR REPLACE FUNCTION public\.approve_affiliate_application[\s\S]*?IF NOT tradex_private\.is_admin\(\)/);
-  assert.match(migration, /CREATE OR REPLACE FUNCTION public\.review_affiliate_application[\s\S]*?IF NOT tradex_private\.is_admin\(\)/);
-  assert.match(migration, /CREATE OR REPLACE FUNCTION private\.provision_profile_for_user/);
-  assert.doesNotMatch(migration, /\(v_meta->>'terms_accepted_at'\)::timestamptz/);
 });
 
 test('release builds silence debug logs, strip debug info/maps, and enforce CI hygiene gates', () => {

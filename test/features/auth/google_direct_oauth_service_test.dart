@@ -69,7 +69,7 @@ void main() {
         'http://alphajournal.in',
         'https://evil-alphajournal.in',
         'https://preview.alphajournal.pages.dev',
-        'https://ylxwgkhtwrizdmuhlhxs.supabase.co',
+        'https://example.supabase.co',
         'javascript:alert(1)',
       ]) {
         expect(
