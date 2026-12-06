@@ -48,6 +48,9 @@ if [[ ! -d "$WEB_DIR" ]]; then
   exit 1
 fi
 
+echo "==> Stamping first-party web runtime script URLs with build identifier"
+python3 scripts/release/stamp_web_assets.py "$WEB_DIR"
+
 echo "==> Scrubbing source maps, WASM symbols, debug artifacts, and OS metadata from $WEB_DIR"
 python3 scripts/release/verify_release_hygiene.py --scrub-web "$WEB_DIR"
 

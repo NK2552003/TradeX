@@ -175,11 +175,63 @@ class StaleCacheStore {
         return false;
       }
       final SharedPreferences prefs = await SharedPreferences.getInstance();
-      return await prefs.setString(key, encoded);
+      try {
+        return await prefs.setString(key, encoded);
+      } catch (writeError) {
+        if (!kIsWeb) rethrow;
+        // Browser localStorage shares a ~5 MB origin quota. Evict the oldest
+        // SWR entries (never auth, theme, or consent preferences) and retry once.
+        final int evicted = await _evictOldestEntries(
+          prefs,
+          excludeKey: key,
+          maxEvictions: 3,
+        );
+        if (evicted == 0) rethrow;
+        return await prefs.setString(key, encoded);
+      }
     } catch (e) {
       debugPrint('[StaleCacheStore] write($namespace) warning: $e');
       return false;
     }
+  }
+
+  /// Evicts up to [maxEvictions] oldest `aj_swr_v1:*` entries to reclaim space
+  /// when browser `localStorage` reaches quota.
+  static Future<int> _evictOldestEntries(
+    SharedPreferences prefs, {
+    String? excludeKey,
+    int maxEvictions = 3,
+  }) async {
+    final List<({String key, int cachedAtMs})> candidates =
+        <({String key, int cachedAtMs})>[];
+    for (final String k in prefs.getKeys()) {
+      if (!k.startsWith(keyPrefix) || k == excludeKey) continue;
+      int cachedAtMs = 0;
+      try {
+        final String? raw = prefs.getString(k);
+        if (raw != null && raw.isNotEmpty) {
+          final Object? decoded = jsonDecode(raw);
+          if (decoded is Map) {
+            final DateTime? ts = DateTime.tryParse(
+              decoded['cached_at']?.toString() ?? '',
+            )?.toUtc();
+            cachedAtMs = ts?.millisecondsSinceEpoch ?? 0;
+          }
+        }
+      } catch (_) {
+        cachedAtMs = 0;
+      }
+      candidates.add((key: k, cachedAtMs: cachedAtMs));
+    }
+    candidates.sort((a, b) => a.cachedAtMs.compareTo(b.cachedAtMs));
+    int removed = 0;
+    for (final candidate in candidates.take(maxEvictions)) {
+      try {
+        await prefs.remove(candidate.key);
+        removed++;
+      } catch (_) {}
+    }
+    return removed;
   }
 
   /// Removes a single cached namespace for [actor].

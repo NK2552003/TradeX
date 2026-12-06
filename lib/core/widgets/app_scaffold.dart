@@ -33,6 +33,7 @@ import 'package:alphajournal/core/notifications/notification_router.dart';
 import 'package:alphajournal/core/notifications/notification_target.dart';
 import 'package:alphajournal/core/notifications/push_service.dart';
 import 'package:alphajournal/core/security/private_messaging_gate.dart';
+import 'package:alphajournal/core/update/app_update_launcher.dart';
 import 'package:alphajournal/features/admin_console/presentation/pages/admin_analytics_page.dart'
     deferred as deferred_admin_analytics;
 import 'package:alphajournal/features/admin_console/presentation/pages/admin_audit_log_page.dart'
@@ -3244,8 +3245,19 @@ class _DeferredFeatureView extends StatefulWidget {
 }
 
 class _DeferredFeatureViewState extends State<_DeferredFeatureView> {
+  static const Duration _webLoadTimeout = Duration(seconds: 15);
   bool _isLoaded = false;
   bool _hasError = false;
+  bool _isReloading = false;
+  bool _isChunkMismatch = false;
+
+  static bool _looksLikeChunkMismatch(Object error) {
+    if (error is DeferredLoadException) return true;
+    final String text = error.toString().toLowerCase();
+    return text.contains('deferredloadexception') ||
+        text.contains('.part.js') ||
+        (text.contains('loading') && text.contains('failed'));
+  }
 
   @override
   void initState() {
@@ -3266,22 +3278,34 @@ class _DeferredFeatureViewState extends State<_DeferredFeatureView> {
     if (_DeferredFeatureView._loaded.contains(targetId)) {
       _isLoaded = true;
       _hasError = false;
+      _isReloading = false;
+      _isChunkMismatch = false;
       return;
     }
     _isLoaded = false;
     _hasError = false;
+    _isReloading = false;
+    _isChunkMismatch = false;
     final Future<void> loadFuture = _DeferredFeatureView._inFlight.putIfAbsent(
       targetId,
-      () => Future<void>.sync(() => Zone.root.run(widget.loadLibrary)).then(
-        (_) {
-          _DeferredFeatureView._loaded.add(targetId);
-          _DeferredFeatureView._inFlight.remove(targetId);
-        },
-        onError: (Object error, StackTrace stackTrace) {
-          _DeferredFeatureView._inFlight.remove(targetId);
-          Error.throwWithStackTrace(error, stackTrace);
-        },
-      ),
+      () {
+        Future<void> raw = Future<void>.sync(
+          () => Zone.root.run(widget.loadLibrary),
+        );
+        if (kIsWeb) {
+          raw = raw.timeout(_webLoadTimeout);
+        }
+        return raw.then(
+          (_) {
+            _DeferredFeatureView._loaded.add(targetId);
+            _DeferredFeatureView._inFlight.remove(targetId);
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            _DeferredFeatureView._inFlight.remove(targetId);
+            Error.throwWithStackTrace(error, stackTrace);
+          },
+        );
+      },
     );
     // Drive completion via this State directly instead of swapping out a
     // FutureBuilder wrapper on the next parent rebuild, which would unmount
@@ -3293,12 +3317,34 @@ class _DeferredFeatureViewState extends State<_DeferredFeatureView> {
         setState(() {
           _isLoaded = true;
           _hasError = false;
+          _isReloading = false;
+          _isChunkMismatch = false;
         });
       },
-      onError: (Object _, StackTrace _) {
+      onError: (Object error, StackTrace _) {
         if (!mounted || widget.libraryId != targetId) return;
+        final bool chunkError = kIsWeb && _looksLikeChunkMismatch(error);
+        if (chunkError) {
+          setState(() {
+            _isReloading = true;
+            _isChunkMismatch = true;
+          });
+          unawaited(
+            reloadOnceForDeferredChunk().then((bool triggered) {
+              if (!mounted || widget.libraryId != targetId || triggered) return;
+              setState(() {
+                _isReloading = false;
+                _hasError = true;
+                _isChunkMismatch = true;
+              });
+            }),
+          );
+          return;
+        }
         setState(() {
           _hasError = true;
+          _isReloading = false;
+          _isChunkMismatch = false;
         });
       },
     );
@@ -3309,7 +3355,44 @@ class _DeferredFeatureViewState extends State<_DeferredFeatureView> {
     if (_isLoaded || _DeferredFeatureView._loaded.contains(widget.libraryId)) {
       return widget.builder(context);
     }
+    if (_isReloading) {
+      return widget.placeholder ?? UiSkeleton.page();
+    }
     if (_hasError) {
+      if (kIsWeb) {
+        return UiEmptyState(
+          icon: Icons.cloud_off_rounded,
+          title: _isChunkMismatch
+              ? 'New version available'
+              : 'Unable to load section',
+          message: _isChunkMismatch
+              ? 'AlphaJournal was recently updated. Reload to open the latest version of this section.'
+              : 'Check your connection and retry, or reload the app if this section was updated.',
+          action: Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            alignment: WrapAlignment.center,
+            children: <Widget>[
+              UiButton(
+                label: 'Reload latest version',
+                variant: UiVariant.solid,
+                intent: UiIntent.primary,
+                onPressed: () {
+                  unawaited(installAppUpdate(null));
+                },
+              ),
+              UiButton(
+                label: 'Retry',
+                variant: UiVariant.outline,
+                onPressed: () {
+                  _DeferredFeatureView._inFlight.remove(widget.libraryId);
+                  setState(_ensureLoaded);
+                },
+              ),
+            ],
+          ),
+        );
+      }
       return UiEmptyState(
         icon: Icons.cloud_off_rounded,
         title: 'Unable to load section',

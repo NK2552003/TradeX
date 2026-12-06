@@ -94,6 +94,25 @@ test('web deployment declares transport and content security headers', () => {
   assert.match(headers, /connect-src[^;]*https:\/\/www\.gstatic\.com/);
   assert.doesNotMatch(headers, /connect-src[^;]*\shttps:\s/);
   assert.doesNotMatch(headers, /connect-src[^;]*\swss:\s/);
+  // Unhashed Flutter Web assets must never be cached as immutable or 24h stale.
+  assert.doesNotMatch(headers, /\bimmutable\b/i);
+  assert.doesNotMatch(headers, /stale-while-revalidate=86400/i);
+  assert.match(
+    headers,
+    /\/assets\/AssetManifest\.bin\.json\s+Cache-Control:\s*no-cache, no-store, must-revalidate/,
+  );
+  assert.match(
+    headers,
+    /\/assets\/FontManifest\.json\s+Cache-Control:\s*no-cache, no-store, must-revalidate/,
+  );
+  assert.match(
+    headers,
+    /\/assets\/assets\/config\/client\.env\s+Cache-Control:\s*no-cache, no-store, must-revalidate/,
+  );
+  assert.match(
+    headers,
+    /\/manifest\.json\s+Cache-Control:\s*no-cache, no-store, must-revalidate/,
+  );
 });
 
 test('Git ignore policy keeps build inputs and excludes local secrets', () => {

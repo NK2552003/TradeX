@@ -35,7 +35,17 @@ test('Flutter runtime files always revalidate across deployments', async () => {
     '/assets/AssetManifest.bin.json',
     '/assets/FontManifest.json',
     '/assets/fonts/MaterialIcons-Regular.otf',
+    '/assets/assets/fonts/NotoSans-Regular.ttf',
+    '/assets/packages/cupertino_icons/assets/CupertinoIcons.ttf',
     '/assets/assets/config/client.env',
+    '/assets/assets/legal/cookie_notice.json',
+    '/assets/shaders/ink_sparkle.frag',
+    '/canvaskit/canvaskit.wasm',
+    '/app-update.json',
+    '/app_update.js',
+    '/app_install.js',
+    '/adsense.js',
+    '/keyboard_viewport.js',
     '/nav_transition.js',
     '/push-sw.js',
     '/push_notifications.js',
@@ -57,6 +67,72 @@ test('Flutter runtime files always revalidate across deployments', async () => {
     assert.match(response.headers.get('Cache-Control'), /must-revalidate/);
     assert.doesNotMatch(response.headers.get('Cache-Control'), /604800/);
   }
+});
+
+test('missing runtime chunks return 404 instead of SPA HTML fallback', async () => {
+  for (const pathname of [
+    '/main.dart.js_99.part.js',
+    '/assets/missing.json',
+    '/canvaskit/missing.wasm',
+  ]) {
+    const response = await worker.fetch(
+      new Request(`https://app.alphajournal.in${pathname}`),
+      {
+        ASSETS: {
+          fetch: async () =>
+            new Response('<!doctype html><html></html>', {
+              status: 200,
+              headers: { 'content-type': 'text/html; charset=utf-8' },
+            }),
+        },
+      },
+    );
+    assert.equal(response.status, 404, pathname);
+    assert.equal(
+      response.headers.get('Cache-Control'),
+      'no-cache, no-store, must-revalidate',
+    );
+  }
+});
+
+test('SPA deep routes force no-store HTML and emit one-time per-origin cache clear header', async () => {
+  const htmlAssets = {
+    ASSETS: {
+      fetch: async () =>
+        new Response('<!doctype html><html><head><title>AJ</title></head></html>', {
+          status: 200,
+          headers: {
+            'content-type': 'text/html; charset=utf-8',
+            'Cache-Control': 'public, max-age=14400',
+          },
+        }),
+    },
+  };
+
+  const first = await worker.fetch(
+    new Request('https://app.alphajournal.in/workspace'),
+    htmlAssets,
+  );
+  assert.equal(
+    first.headers.get('Cache-Control'),
+    'no-cache, no-store, must-revalidate',
+  );
+  assert.equal(first.headers.get('Clear-Site-Data'), '"cache"');
+  const setCookie = first.headers.get('Set-Cookie') || '';
+  assert.match(setCookie, /^aj_cache_gen=2; Path=\/;/);
+  assert.doesNotMatch(setCookie, /Domain=/i);
+
+  const returning = await worker.fetch(
+    new Request('https://app.alphajournal.in/workspace', {
+      headers: { cookie: 'aj_cache_gen=1; aj_cache_gen=2' },
+    }),
+    htmlAssets,
+  );
+  assert.equal(
+    returning.headers.get('Cache-Control'),
+    'no-cache, no-store, must-revalidate',
+  );
+  assert.equal(returning.headers.get('Clear-Site-Data'), null);
 });
 
 test('recognizes apex and subdomains', () => {

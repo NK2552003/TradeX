@@ -61,8 +61,23 @@
     // document guarantees the SDK cannot follow a paid/private route or a
     // withdrawn choice. The router gets the current task to update the URL.
     if (reload && (sdkStarted || cmpStarted) && !reloadScheduled) {
-      reloadScheduled = true;
-      win.setTimeout(() => win.location.reload(), 0);
+      let allowReload = true;
+      try {
+        if (win.sessionStorage) {
+          const reloadKey = 'aj_ads_reload_ts_v1';
+          const lastTs = Number(win.sessionStorage.getItem(reloadKey)) || 0;
+          const now = Date.now();
+          if (lastTs > 0 && now - lastTs < 10000) {
+            allowReload = false;
+          } else {
+            win.sessionStorage.setItem(reloadKey, String(now));
+          }
+        }
+      } catch (_) {}
+      if (allowReload) {
+        reloadScheduled = true;
+        win.setTimeout(() => win.location.reload(), 0);
+      }
     }
   }
 

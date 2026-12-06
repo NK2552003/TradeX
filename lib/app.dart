@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -93,10 +95,14 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
         path: '/r/:code',
         redirect: (context, state) async {
           final code = state.pathParameters['code']!;
-          await AffiliateAttribution.capture(
-            code,
-            state.uri.queryParameters['utm_campaign'],
-          );
+          try {
+            await AffiliateAttribution.capture(
+              code,
+              state.uri.queryParameters['utm_campaign'],
+            ).timeout(const Duration(seconds: 4));
+          } catch (_) {
+            // Never stall referral navigation when localStorage/network fails.
+          }
           return Uri(
             path: '/auth/signup',
             queryParameters: {
@@ -219,16 +225,9 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
         );
         return NoTransitionPage(
           key: ValueKey('redirect-$targetUrl'),
-          child: Builder(
-            builder: (context) => Scaffold(
-              backgroundColor: context.ui.colors.background,
-              body: RecordOpeningBanner(
-                title: 'Opening ${targetSurface.displayName}...',
-                subtitle: targetSurface.tagline,
-                badgeLabel: targetSurface.badgeLabel,
-                icon: Icons.swap_horiz_rounded,
-              ),
-            ),
+          child: _CrossOriginRedirectView(
+            targetUrl: targetUrl,
+            targetSurface: targetSurface,
           ),
         );
       }
@@ -732,6 +731,72 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _CrossOriginRedirectView extends StatefulWidget {
+  const _CrossOriginRedirectView({
+    required this.targetUrl,
+    required this.targetSurface,
+  });
+
+  final String targetUrl;
+  final CustomerSubdomain targetSurface;
+
+  @override
+  State<_CrossOriginRedirectView> createState() =>
+      _CrossOriginRedirectViewState();
+}
+
+class _CrossOriginRedirectViewState extends State<_CrossOriginRedirectView> {
+  Timer? _fallbackTimer;
+  bool _showManualContinue = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _fallbackTimer = Timer(const Duration(milliseconds: 2500), () {
+      if (!mounted) return;
+      finishWebStartup();
+      setState(() => _showManualContinue = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _fallbackTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final surface = widget.targetSurface;
+    return Scaffold(
+      backgroundColor: context.ui.colors.background,
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            RecordOpeningBanner(
+              title: 'Opening ${surface.displayName}...',
+              subtitle: surface.tagline,
+              badgeLabel: surface.badgeLabel,
+              icon: Icons.swap_horiz_rounded,
+            ),
+            if (_showManualContinue) ...[
+              const SizedBox(height: 16),
+              UiButton(
+                label: 'Continue to ${surface.displayName}',
+                variant: UiVariant.solid,
+                intent: UiIntent.primary,
+                onPressed: () =>
+                    CrossSubdomainState.navigateExternal(widget.targetUrl),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

@@ -11,6 +11,30 @@ extension type _JsNavTransition._(JSObject _) implements JSObject {
   external void syncTheme(String mode, String density, bool isLight);
 }
 
+String _readDocumentCookie() {
+  try {
+    return web.document.cookie;
+  } catch (_) {
+    return '';
+  }
+}
+
+void _writeDocumentCookie(String directive) {
+  try {
+    web.document.cookie = directive;
+  } catch (_) {
+    // Strict-privacy browsers or sandboxed frames may throw SecurityError.
+  }
+}
+
+bool _isCookieEnabled() {
+  try {
+    return web.window.navigator.cookieEnabled;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Web Supabase [LocalStorage] that persists the session in chunked cookies on
 /// `.alphajournal.in` (as well as `window.localStorage`) so users signed in on
 /// any subdomain (`alphajournal.in`, `app.`, `community.`, `affiliate.`,
@@ -41,7 +65,7 @@ class CrossSubdomainLocalStorage extends LocalStorage {
   String? _readRawSync() {
     if (_isProdDomain) {
       final cookies = SubdomainCookieCodec.parseCookieString(
-        web.document.cookie,
+        _readDocumentCookie(),
       );
       if (cookies[_signedOutCookie] == '1') {
         try {
@@ -82,44 +106,56 @@ class CrossSubdomainLocalStorage extends LocalStorage {
     // Always clear any prior signed-out marker (both host-only and root-domain)
     // before storing chunks so large OAuth sessions are never invalidated on
     // the next read by a stale marker.
-    web.document.cookie = SubdomainCookieCodec.formatDeleteCookie(
-      _signedOutCookie,
-      secure: secure,
+    _writeDocumentCookie(
+      SubdomainCookieCodec.formatDeleteCookie(
+        _signedOutCookie,
+        secure: secure,
+      ),
     );
-    web.document.cookie = SubdomainCookieCodec.formatDeleteCookie(
-      _signedOutCookie,
-      domain: domain,
-      secure: secure,
+    _writeDocumentCookie(
+      SubdomainCookieCodec.formatDeleteCookie(
+        _signedOutCookie,
+        domain: domain,
+        secure: secure,
+      ),
     );
-    web.document.cookie = SubdomainCookieCodec.formatDeleteCookie(
-      '$_cookieBase.n',
-      secure: secure,
+    _writeDocumentCookie(
+      SubdomainCookieCodec.formatDeleteCookie(
+        '$_cookieBase.n',
+        secure: secure,
+      ),
     );
     final chunks = SubdomainCookieCodec.splitForCookies(value);
     if (chunks.isEmpty || chunks.length > SubdomainCookieCodec.maxChunks) {
       return;
     }
     for (var i = 0; i < chunks.length; i++) {
-      web.document.cookie = SubdomainCookieCodec.formatSetCookie(
-        '$_cookieBase.$i',
-        chunks[i],
+      _writeDocumentCookie(
+        SubdomainCookieCodec.formatSetCookie(
+          '$_cookieBase.$i',
+          chunks[i],
+          domain: domain,
+          maxAgeSeconds: _sessionCookieMaxAgeSeconds,
+          secure: secure,
+        ),
+      );
+    }
+    _writeDocumentCookie(
+      SubdomainCookieCodec.formatSetCookie(
+        '$_cookieBase.n',
+        '${chunks.length}',
         domain: domain,
         maxAgeSeconds: _sessionCookieMaxAgeSeconds,
         secure: secure,
-      );
-    }
-    web.document.cookie = SubdomainCookieCodec.formatSetCookie(
-      '$_cookieBase.n',
-      '${chunks.length}',
-      domain: domain,
-      maxAgeSeconds: _sessionCookieMaxAgeSeconds,
-      secure: secure,
+      ),
     );
     for (var i = chunks.length; i < SubdomainCookieCodec.maxChunks; i++) {
-      web.document.cookie = SubdomainCookieCodec.formatDeleteCookie(
-        '$_cookieBase.$i',
-        domain: domain,
-        secure: secure,
+      _writeDocumentCookie(
+        SubdomainCookieCodec.formatDeleteCookie(
+          '$_cookieBase.$i',
+          domain: domain,
+          secure: secure,
+        ),
       );
     }
   }
@@ -127,23 +163,29 @@ class CrossSubdomainLocalStorage extends LocalStorage {
   void _clearCookieChunks() {
     const domain = '.${SubdomainCookieCodec.rootDomain}';
     final secure = _isSecureContext;
-    web.document.cookie = SubdomainCookieCodec.formatSetCookie(
-      _signedOutCookie,
-      '1',
-      domain: domain,
-      maxAgeSeconds: _sessionCookieMaxAgeSeconds,
-      secure: secure,
+    _writeDocumentCookie(
+      SubdomainCookieCodec.formatSetCookie(
+        _signedOutCookie,
+        '1',
+        domain: domain,
+        maxAgeSeconds: _sessionCookieMaxAgeSeconds,
+        secure: secure,
+      ),
     );
-    web.document.cookie = SubdomainCookieCodec.formatDeleteCookie(
-      '$_cookieBase.n',
-      domain: domain,
-      secure: secure,
-    );
-    for (var i = 0; i < SubdomainCookieCodec.maxChunks; i++) {
-      web.document.cookie = SubdomainCookieCodec.formatDeleteCookie(
-        '$_cookieBase.$i',
+    _writeDocumentCookie(
+      SubdomainCookieCodec.formatDeleteCookie(
+        '$_cookieBase.n',
         domain: domain,
         secure: secure,
+      ),
+    );
+    for (var i = 0; i < SubdomainCookieCodec.maxChunks; i++) {
+      _writeDocumentCookie(
+        SubdomainCookieCodec.formatDeleteCookie(
+          '$_cookieBase.$i',
+          domain: domain,
+          secure: secure,
+        ),
       );
     }
   }
@@ -176,13 +218,13 @@ class CrossSubdomainLocalStorage extends LocalStorage {
 }
 
 String? getSharedFlag(String key) {
-  final cookies = SubdomainCookieCodec.parseCookieString(web.document.cookie);
+  final cookies = SubdomainCookieCodec.parseCookieString(_readDocumentCookie());
   final fromCookie = cookies[key];
   if (fromCookie != null && fromCookie.isNotEmpty) return fromCookie;
   final isProd = SubdomainCookieCodec.isProductionDomain(
     web.window.location.hostname,
   );
-  if (isProd && web.window.navigator.cookieEnabled) {
+  if (isProd && _isCookieEnabled()) {
     // On production *.alphajournal.in hosts, cookies are authoritative so a flag
     // cleared on one subdomain cannot be resurrected by another origin's stale
     // localStorage entry.
@@ -225,7 +267,7 @@ void setSharedFlag(String key, String value, {int maxAgeDays = 30}) {
       key == 'ax_chart_range' ||
       key == 'ax_chart_style' ||
       key == 'ax_chart_colors';
-  if (!isProd || !web.window.navigator.cookieEnabled || isAppearancePref) {
+  if (!isProd || !_isCookieEnabled() || isAppearancePref) {
     try {
       web.window.localStorage.setItem(key, value);
     } catch (_) {}
@@ -235,16 +277,17 @@ void setSharedFlag(String key, String value, {int maxAgeDays = 30}) {
   }
   final secure = web.window.location.protocol == 'https:';
   // Expire any host-only cookie first so it cannot shadow `.alphajournal.in`.
-  web.document.cookie = SubdomainCookieCodec.formatDeleteCookie(
-    key,
-    secure: secure,
+  _writeDocumentCookie(
+    SubdomainCookieCodec.formatDeleteCookie(key, secure: secure),
   );
-  web.document.cookie = SubdomainCookieCodec.formatSetCookie(
-    key,
-    value,
-    domain: '.${SubdomainCookieCodec.rootDomain}',
-    maxAgeSeconds: 60 * 60 * 24 * maxAgeDays,
-    secure: secure,
+  _writeDocumentCookie(
+    SubdomainCookieCodec.formatSetCookie(
+      key,
+      value,
+      domain: '.${SubdomainCookieCodec.rootDomain}',
+      maxAgeSeconds: 60 * 60 * 24 * maxAgeDays,
+      secure: secure,
+    ),
   );
 }
 
@@ -256,14 +299,15 @@ void removeSharedFlag(String key) {
     return;
   }
   final secure = web.window.location.protocol == 'https:';
-  web.document.cookie = SubdomainCookieCodec.formatDeleteCookie(
-    key,
-    secure: secure,
+  _writeDocumentCookie(
+    SubdomainCookieCodec.formatDeleteCookie(key, secure: secure),
   );
-  web.document.cookie = SubdomainCookieCodec.formatDeleteCookie(
-    key,
-    domain: '.${SubdomainCookieCodec.rootDomain}',
-    secure: secure,
+  _writeDocumentCookie(
+    SubdomainCookieCodec.formatDeleteCookie(
+      key,
+      domain: '.${SubdomainCookieCodec.rootDomain}',
+      secure: secure,
+    ),
   );
 }
 
@@ -329,23 +373,26 @@ void navigateBrowserUrl(String url) {
   final bool useSilentNavigation = silentValue != '0';
   if (SubdomainCookieCodec.isProductionDomain(web.window.location.hostname)) {
     final secure = web.window.location.protocol == 'https:';
-    web.document.cookie = SubdomainCookieCodec.formatDeleteCookie(
-      'ax_silent_nav',
-      secure: secure,
+    _writeDocumentCookie(
+      SubdomainCookieCodec.formatDeleteCookie('ax_silent_nav', secure: secure),
     );
     if (useSilentNavigation) {
-      web.document.cookie = SubdomainCookieCodec.formatSetCookie(
-        'ax_silent_nav',
-        silentValue,
-        domain: '.${SubdomainCookieCodec.rootDomain}',
-        maxAgeSeconds: 20,
-        secure: secure,
+      _writeDocumentCookie(
+        SubdomainCookieCodec.formatSetCookie(
+          'ax_silent_nav',
+          silentValue,
+          domain: '.${SubdomainCookieCodec.rootDomain}',
+          maxAgeSeconds: 20,
+          secure: secure,
+        ),
       );
     } else {
-      web.document.cookie = SubdomainCookieCodec.formatDeleteCookie(
-        'ax_silent_nav',
-        domain: '.${SubdomainCookieCodec.rootDomain}',
-        secure: secure,
+      _writeDocumentCookie(
+        SubdomainCookieCodec.formatDeleteCookie(
+          'ax_silent_nav',
+          domain: '.${SubdomainCookieCodec.rootDomain}',
+          secure: secure,
+        ),
       );
     }
   }

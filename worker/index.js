@@ -16,8 +16,20 @@ const STATIC_EXT = /\.[a-zA-Z0-9]{1,8}$/;
 const ASSET_PREFIXES = ['/assets/', '/canvaskit/', '/icons/', '/.well-known/'];
 const NEUTRAL_PREFIXES = ['/auth/', '/r/', '/join/', '/open/', '/help'];
 const FLUTTER_RUNTIME_PATH = /^\/main\.dart\.js(?:_\d+\.part\.js)?$/;
-const FLUTTER_FONT_PATH = /^\/assets\/fonts\/.+\.(?:otf|ttf|woff2?)$/i;
+const FLUTTER_FONT_PATH =
+  /^\/assets\/(?:fonts\/|assets\/fonts\/|packages\/.+\/).+\.(?:otf|ttf|woff2?)$/i;
+const FLUTTER_ENGINE_ASSET_PATH =
+  /^(?:\/canvaskit\/.+|\/[^/]+\.wasm|\/assets\/shaders\/.+)$/i;
+const REVALIDATED_RUNTIME_PATHS = new Set([
+  '/adsense.js',
+  '/app_install.js',
+  '/keyboard_viewport.js',
+  '/assets/assets/legal/cookie_notice.json',
+  '/assets/assets/legal/publication_library.json',
+]);
 const FRESH_RUNTIME_PATHS = new Set([
+  '/app-update.json',
+  '/app_update.js',
   '/assets/AssetManifest.bin',
   '/assets/AssetManifest.bin.json',
   '/assets/AssetManifest.json',
@@ -33,6 +45,11 @@ const FRESH_RUNTIME_PATHS = new Set([
   '/razorpay_checkout.js',
   '/version.json',
 ]);
+// Host-only generation cookie so each *.alphajournal.in origin receives a
+// one-time Clear-Site-Data: "cache" header (never "cookies" or "storage") to
+// evict legacy 1-year `immutable` disk-cache entries from prior deploys.
+const CACHE_GEN_COOKIE = 'aj_cache_gen';
+const CACHE_GEN_VALUE = '2';
 
 const COMMUNITY_PREFIXES = ['/community', '/p/', '/post/', '/posts/'];
 const AFFILIATE_SEGMENTS = new Set([
@@ -120,7 +137,9 @@ export function isAlphajournalHost(hostname) {
 export function runtimeCacheControl(pathname) {
   if (
     FLUTTER_RUNTIME_PATH.test(pathname) ||
-    FLUTTER_FONT_PATH.test(pathname)
+    FLUTTER_FONT_PATH.test(pathname) ||
+    FLUTTER_ENGINE_ASSET_PATH.test(pathname) ||
+    REVALIDATED_RUNTIME_PATHS.has(pathname)
   ) {
     return 'no-cache, max-age=0, must-revalidate';
   }
@@ -128,6 +147,21 @@ export function runtimeCacheControl(pathname) {
     return 'no-cache, no-store, must-revalidate';
   }
   return null;
+}
+
+export function hasCookieValue(cookieHeader, name, expectedValue) {
+  if (!cookieHeader || typeof cookieHeader !== 'string') return false;
+  const prefix = `${name}=`;
+  for (const part of cookieHeader.split(';')) {
+    const trimmed = part.trim();
+    if (
+      trimmed.startsWith(prefix) &&
+      trimmed.slice(prefix.length).trim() === expectedValue
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function withRuntimeCacheHeaders(response, pathname) {
@@ -993,6 +1027,23 @@ export default {
       url.pathname,
     );
     const ct = page.headers.get('content-type') || '';
+    const isRuntimeAssetRequest =
+      FLUTTER_RUNTIME_PATH.test(url.pathname) ||
+      FLUTTER_ENGINE_ASSET_PATH.test(url.pathname) ||
+      REVALIDATED_RUNTIME_PATHS.has(url.pathname) ||
+      FRESH_RUNTIME_PATHS.has(url.pathname) ||
+      lowerPath.startsWith('/assets/') ||
+      lowerPath.startsWith('/canvaskit/');
+    if (isRuntimeAssetRequest && ct.includes('text/html')) {
+      return new Response('Not Found', {
+        status: 404,
+        headers: {
+          ...baseSecurityHeaders,
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+        },
+      });
+    }
     if (!ct.includes('text/html') && !POST_PATH.test(url.pathname) && !HANDLE_PATH.test(url.pathname)) {
       return page;
     }
@@ -1012,13 +1063,24 @@ export default {
 
     const seo = resolvePageSeo(url, { post, profile });
     const headers = new Headers(page.headers);
-    if (!headers.has('Cache-Control')) {
-      headers.set(
-        'Cache-Control',
-        post || profile ? 'public, max-age=300' : 'no-cache, no-store, must-revalidate',
+    headers.set(
+      'Cache-Control',
+      post || profile
+        ? 'no-cache, max-age=0, must-revalidate'
+        : 'no-cache, no-store, must-revalidate',
+    );
+    if (
+      request.method === 'GET' &&
+      page.status === 200 &&
+      url.protocol === 'https:' &&
+      isAlphajournalHost(host) &&
+      !hasCookieValue(request.headers.get('cookie'), CACHE_GEN_COOKIE, CACHE_GEN_VALUE)
+    ) {
+      headers.set('Clear-Site-Data', '"cache"');
+      headers.append(
+        'Set-Cookie',
+        `${CACHE_GEN_COOKIE}=${CACHE_GEN_VALUE}; Path=/; Max-Age=31536000; SameSite=Lax; Secure`,
       );
-    } else if (post || profile) {
-      headers.set('Cache-Control', 'public, max-age=300');
     }
     if (seo.noindex) {
       headers.set('X-Robots-Tag', NOINDEX_ROBOTS);

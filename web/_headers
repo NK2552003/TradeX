@@ -41,14 +41,20 @@
 /push_notifications.js
   Cache-Control: no-cache, no-store, must-revalidate
 
+/manifest.json
+  Cache-Control: no-cache, no-store, must-revalidate
+
 /app_install.js
-  Cache-Control: public, max-age=300, stale-while-revalidate=86400
+  Cache-Control: no-cache, max-age=0, must-revalidate
 
 /app_update.js
   Cache-Control: no-cache, no-store, must-revalidate
 
 /adsense.js
-  Cache-Control: public, max-age=300, stale-while-revalidate=86400
+  Cache-Control: no-cache, max-age=0, must-revalidate
+
+/keyboard_viewport.js
+  Cache-Control: no-cache, max-age=0, must-revalidate
 
 /nav_transition.js
   Cache-Control: no-cache, max-age=0, must-revalidate
@@ -65,19 +71,43 @@
   Cache-Control: public, max-age=3600
 
 /assets/*
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=0, must-revalidate
+
+/assets/AssetManifest.bin
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/assets/AssetManifest.bin.json
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/assets/AssetManifest.json
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/assets/FontManifest.json
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/assets/assets/config/client.env
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/assets/assets/legal/*
+  Cache-Control: no-cache, max-age=0, must-revalidate
 
 /assets/fonts/*
   Cache-Control: no-cache, max-age=0, must-revalidate
 
+/assets/assets/fonts/*
+  Cache-Control: no-cache, max-age=0, must-revalidate
+
+/assets/packages/*
+  Cache-Control: no-cache, max-age=0, must-revalidate
+
 /canvaskit/*
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=0, must-revalidate
 
 /icons/*
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=86400, must-revalidate
 
 /*.wasm
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=0, must-revalidate
 
 /*.woff2
-  Cache-Control: public, max-age=31536000, immutable
+  Cache-Control: public, max-age=0, must-revalidate

@@ -17,7 +17,7 @@ class AppUpdateService {
     Uri? fallbackManifestUri,
     this.identityLoader,
     DateTime Function()? now,
-    this.minimumCheckInterval = const Duration(hours: 6),
+    Duration? minimumCheckInterval,
   }) : _client = client ?? http.Client(),
        _ownsClient = client == null,
        manifestUri = manifestUri ?? Uri.parse(EnvConfig.appUpdateManifestUrl),
@@ -26,7 +26,10 @@ class AppUpdateService {
            (manifestUri == null
                ? Uri.tryParse(EnvConfig.appUpdateFallbackManifestUrl)
                : null),
-       _now = now ?? DateTime.now;
+       _now = now ?? DateTime.now,
+       minimumCheckInterval =
+           minimumCheckInterval ??
+           (kIsWeb ? const Duration(minutes: 30) : const Duration(hours: 6));
 
   static final AppUpdateService instance = AppUpdateService();
 

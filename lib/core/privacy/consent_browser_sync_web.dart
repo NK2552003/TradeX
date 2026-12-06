@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:js_interop';
 
 @JS('globalThis.addEventListener')
@@ -15,18 +16,27 @@ extension type _StorageChange(JSObject _) implements JSObject {
 
 /// Attached once by the application-scoped controller, never by a dialog.
 void watchConsentStorage(void Function() refresh) {
+  Timer? debounceTimer;
+  void scheduleRefresh() {
+    debounceTimer?.cancel();
+    debounceTimer = Timer(const Duration(milliseconds: 500), refresh);
+  }
+
   _listen(
     'storage'.toJS,
     ((JSObject event) {
       final key = _StorageChange(event).key?.toDart;
-      if (key == null || key.endsWith('alphajournal_consent_v1')) refresh();
+      if (key == null || key.endsWith('alphajournal_consent_v1')) {
+        debounceTimer?.cancel();
+        refresh();
+      }
     }).toJS,
   );
-  _listen('focus'.toJS, ((JSObject _) => refresh()).toJS);
+  _listen('focus'.toJS, ((JSObject _) => scheduleRefresh()).toJS);
   _listenDoc(
     'visibilitychange'.toJS,
     ((JSObject _) {
-      if (_visibilityState.toDart == 'visible') refresh();
+      if (_visibilityState.toDart == 'visible') scheduleRefresh();
     }).toJS,
   );
 }

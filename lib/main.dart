@@ -11,6 +11,7 @@ import 'package:alphajournal/app.dart';
 import 'package:alphajournal/core/app-ui/theme/app_theme_controller.dart';
 import 'package:alphajournal/core/config/env_config.dart';
 import 'package:alphajournal/core/config/legacy_brand_storage_migration.dart';
+import 'package:alphajournal/core/config/startup_ready.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/core/billing/revenuecat_billing.dart';
 import 'package:alphajournal/features/auth/data/services/google_direct_oauth_service.dart';
@@ -20,6 +21,22 @@ void _debugLog(String message, [Object? error, StackTrace? stackTrace]) {
   final details = error == null ? '' : ': $error';
   final trace = stackTrace == null ? '' : '\n$stackTrace';
   debugPrint('$message$details$trace');
+}
+
+Future<T> _boundWebStartup<T>(
+  Future<T> future, [
+  Duration limit = const Duration(seconds: 6),
+]) => kIsWeb ? future.timeout(limit) : future;
+
+bool _isBenignWebStartupError(Object error) {
+  final String typeName = error.runtimeType.toString();
+  if (typeName.contains('JavaScriptObject') ||
+      typeName.contains('NetworkImageLoadException')) {
+    return true;
+  }
+  final String text = error.toString().toLowerCase();
+  return text.contains('networkimageloadexception') ||
+      text.contains('renderflex overflowed');
 }
 
 Future<void> main() async {
@@ -46,21 +63,21 @@ Future<void> main() async {
       debugRepaintRainbowEnabled = false;
 
       try {
-        await LegacyBrandStorageMigration.run();
+        await _boundWebStartup(LegacyBrandStorageMigration.run());
       } catch (e) {
         _debugLog('[main] Legacy AlphaJournal storage migration skipped', e);
       }
 
       // 1. Safely load environment variables (.env file)
       try {
-        await EnvConfig.init();
+        await _boundWebStartup(EnvConfig.init());
       } catch (e) {
         _debugLog('[main] EnvConfig.init caught error', e);
       }
 
       // 2. Safely initialize Supabase configuration
       try {
-        await SupabaseConfig.initialize();
+        await _boundWebStartup(SupabaseConfig.initialize());
       } catch (e) {
         _debugLog('[main] SupabaseConfig.initialize caught error', e);
       }
@@ -71,14 +88,16 @@ Future<void> main() async {
       // and flush session cookies before any cross-subdomain navigation.
       if (kIsWeb && SupabaseConfig.isConfigured) {
         try {
-          final directResult = await GoogleDirectOAuthService.instance
-              .consumeWebCallbackIfPresent(
-                uri: initialWebUri ?? Uri.base,
-                client: SupabaseConfig.client,
-              );
+          final directResult = await _boundWebStartup(
+            GoogleDirectOAuthService.instance.consumeWebCallbackIfPresent(
+              uri: initialWebUri ?? Uri.base,
+              client: SupabaseConfig.client,
+            ),
+            const Duration(seconds: 10),
+          );
           if (directResult.authenticated ||
               SupabaseConfig.client?.auth.currentSession != null) {
-            await SupabaseConfig.persistActiveSession();
+            await _boundWebStartup(SupabaseConfig.persistActiveSession());
           }
         } catch (e) {
           _debugLog('[main] Direct Google OIDC callback check warning', e);
@@ -137,6 +156,11 @@ Future<void> main() async {
       WidgetsBinding.instance.platformDispatcher.onError =
           (Object error, StackTrace stack) {
             if (kReleaseMode) {
+              if (kIsWeb &&
+                  !isWebStartupFinished &&
+                  !_isBenignWebStartupError(error)) {
+                reportWebStartupError('ERR_DART_ASYNC');
+              }
               return true;
             }
             final String typeName = error.runtimeType.toString();
@@ -149,6 +173,13 @@ Future<void> main() async {
 
       // 5. Custom ErrorWidget to avoid blank white screens if a render error occurs
       ErrorWidget.builder = (FlutterErrorDetails details) {
+        if (kIsWeb && !isWebStartupFinished) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!isWebStartupFinished) {
+              reportWebStartupError('ERR_DART_RENDER');
+            }
+          });
+        }
         return Material(
           color: const Color(0xFF151312),
           child: Center(
@@ -196,7 +227,9 @@ Future<void> main() async {
       AppZoom initialZoom = AppZoom.system;
       AppTextSize initialTextSize = AppTextSize.system;
       try {
-        final preferences = await SharedPreferences.getInstance();
+        final preferences = await _boundWebStartup(
+          SharedPreferences.getInstance(),
+        );
         initialThemeMode = switch (preferences
             .getString('ax_theme_mode')
             ?.trim()) {
@@ -227,6 +260,12 @@ Future<void> main() async {
       );
     },
     (error, stackTrace) {
+      if (kReleaseMode &&
+          kIsWeb &&
+          !isWebStartupFinished &&
+          !_isBenignWebStartupError(error)) {
+        reportWebStartupError('ERR_DART_BOOT');
+      }
       _debugLog('[main] Unhandled Zone Error', error, stackTrace);
     },
   );

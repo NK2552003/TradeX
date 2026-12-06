@@ -249,21 +249,29 @@ class _BrowserExperienceGateState extends State<BrowserExperienceGate> {
         !BrowserInstall.instance.installed &&
         installEligible;
 
-    if (!showCookiePopover && !showInstallToast) {
-      return widget.child;
+    final bool hasOverlay = showCookiePopover || showInstallToast;
+    double safeTop = 0;
+    double safeBottom = 0;
+    bool narrowInstall = false;
+    bool narrowCookie = false;
+    double installMaxWidth = 560;
+    double cookieMaxWidth = 520;
+    if (hasOverlay) {
+      final MediaQueryData mq = MediaQuery.of(context);
+      final double viewportWidth = mq.size.width;
+      safeTop = mq.viewPadding.top;
+      safeBottom = mq.viewPadding.bottom;
+      narrowInstall = viewportWidth < 560;
+      narrowCookie = viewportWidth < 640;
+      installMaxWidth =
+          (viewportWidth - (narrowInstall ? 24 : 32)).clamp(260.0, 560.0);
+      cookieMaxWidth =
+          (viewportWidth - (narrowCookie ? 24 : 40)).clamp(260.0, 520.0);
     }
 
-    final MediaQueryData mq = MediaQuery.of(context);
-    final double viewportWidth = mq.size.width;
-    final double safeTop = mq.viewPadding.top;
-    final double safeBottom = mq.viewPadding.bottom;
-    final bool narrowInstall = viewportWidth < 560;
-    final bool narrowCookie = viewportWidth < 640;
-    final double installMaxWidth =
-        (viewportWidth - (narrowInstall ? 24 : 32)).clamp(260.0, 560.0);
-    final double cookieMaxWidth =
-        (viewportWidth - (narrowCookie ? 24 : 40)).clamp(260.0, 520.0);
-
+    // Always keep the same Stack shape on web so showing/dismissing the cookie
+    // popover or install toast never unmounts and remounts `widget.child`
+    // (AuthWrapper / AppScaffold / AccountAccessGate) mid-startup.
     return Stack(
       fit: StackFit.passthrough,
       children: <Widget>[

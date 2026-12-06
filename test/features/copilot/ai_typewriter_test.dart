@@ -348,7 +348,7 @@ Summary text.
 }''';
 
       for (final body in <String>[
-        '```scenario_tree\n$jsonBody\n```',
+        '```research_panel\n$jsonBody\n```',
         '```json\n$jsonBody\n```',
         jsonBody,
       ]) {

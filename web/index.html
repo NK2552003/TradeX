@@ -346,8 +346,11 @@
     .startup-recovery p { margin: 0; color: var(--muted); line-height: 1.5; }
     .startup-recovery button,
     .startup-recovery a.startup-primary-btn {
-      display: inline-block;
-      margin-top: 20px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 44px;
+      margin-top: 12px;
       padding: 11px 18px;
       border: 0;
       border-radius: 999px;
@@ -355,7 +358,37 @@
       color: var(--bg);
       cursor: pointer;
       text-decoration: none;
-      font: 600 14px/1 "Noto Sans", system-ui, sans-serif;
+      font: 600 14px/1.2 "Noto Sans", system-ui, sans-serif;
+    }
+    .startup-recovery-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+      margin-top: 18px;
+    }
+    .startup-recovery-actions button {
+      margin-top: 0;
+    }
+    .startup-recovery button.startup-secondary-btn {
+      background: transparent;
+      color: var(--fg);
+      border: 1px solid color-mix(in srgb, var(--fg) 28%, transparent);
+    }
+    .startup-recovery button.startup-text-btn {
+      background: transparent;
+      color: var(--muted);
+      font: 500 13px/1.4 "Noto Sans", system-ui, sans-serif;
+      text-decoration: underline;
+      padding: 8px 12px;
+      margin-top: 10px;
+    }
+    .startup-recovery .startup-code {
+      margin-top: 12px;
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      opacity: 0.72;
     }
     .startup-recovery a.startup-secondary-link {
       display: inline-block;
@@ -363,6 +396,40 @@
       color: var(--muted);
       font: 500 13px/1.4 "Noto Sans", system-ui, sans-serif;
       text-decoration: underline;
+    }
+    .startup-hint {
+      position: fixed;
+      left: 50%;
+      bottom: max(24px, env(safe-area-inset-bottom, 24px));
+      transform: translateX(-50%);
+      max-width: calc(100vw - 32px);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px 12px;
+      padding: 10px 14px;
+      border-radius: 16px;
+      border: 1px solid color-mix(in srgb, var(--fg) 18%, transparent);
+      background: color-mix(in srgb, var(--bg) 90%, var(--fg) 10%);
+      font: 500 13px/1.35 "Noto Sans", system-ui, sans-serif;
+      color: var(--muted);
+      text-align: center;
+    }
+    .startup-hint button {
+      min-height: 44px;
+      padding: 8px 14px;
+      border-radius: 999px;
+      border: 1px solid color-mix(in srgb, var(--fg) 26%, transparent);
+      background: transparent;
+      color: var(--fg);
+      cursor: pointer;
+      font: 600 13px/1 "Noto Sans", system-ui, sans-serif;
+    }
+    .startup-hint button.startup-hint-primary {
+      background: var(--fg);
+      color: var(--bg);
+      border-color: transparent;
     }
     @keyframes aj-pulse { from { opacity: 0.4; } to { opacity: 1; } }
     @media (prefers-reduced-motion: reduce) {
@@ -448,54 +515,223 @@
         word.replaceChildren(fragment);
       }
 
-      const startupReloadKey = 'aj_startup_reload_v1';
+      const buildId =
+        (typeof window.alphajournalUpdate?.getBuildId === 'function' &&
+          window.alphajournalUpdate.getBuildId()) ||
+        'default';
+      const startupReloadKey = 'aj_startup_reload_v2:' + buildId;
+      const legacyReloadKey = 'aj_startup_reload_v1';
       const workerCleanupKey = 'aj_flutter_worker_cleanup_v1';
+      const chunkReloadKey = 'aj_chunk_reload_v1:' + buildId;
+      const windowNameMarker = '__aj_reloaded:' + buildId + '__';
+      const firstPartyScriptRe =
+        /\/(?:flutter_bootstrap|main\.dart(?:\.js_\d+\.part)?|nav_transition|app_update|app_install|adsense|keyboard_viewport|push_notifications|razorpay_checkout|canvaskit|skwasm(?:_heavy)?|wimp)\.js(?:\?|$)/i;
+      const fatalRejectionRe =
+        /(?:webassembly|wasm|canvaskit|skwasm|part\.js|deferredloadexception|failed to fetch dynamically imported module|importing a module script failed|loading script|flutterloader)/i;
+      let startupHintTimer;
       let startupWatchdog;
       let startupReady = false;
+      let recoveryShown = false;
+
+      function sanitizeCode(raw) {
+        const clean = String(raw || 'ERR_TIMEOUT')
+          .toUpperCase()
+          .replace(/[^A-Z0-9_]/g, '')
+          .slice(0, 24);
+        return clean || 'ERR_TIMEOUT';
+      }
 
       function clearRecoveryFlag(name) {
         try { sessionStorage.removeItem(name); } catch (_) {}
+        if (name === startupReloadKey) {
+          try {
+            if (typeof window.name === 'string' && window.name.includes(windowNameMarker)) {
+              window.name = window.name.replace(windowNameMarker, '');
+            }
+          } catch (_) {}
+        }
       }
 
       function hasRecoveryFlag(name) {
-        try { return sessionStorage.getItem(name) === '1'; } catch (_) { return false; }
+        try {
+          if (sessionStorage.getItem(name) === '1') return true;
+        } catch (_) {
+          if (name === startupReloadKey) {
+            try {
+              return typeof window.name === 'string' && window.name.includes(windowNameMarker);
+            } catch (_) {}
+          }
+        }
+        return false;
       }
 
       function setRecoveryFlag(name) {
-        try { sessionStorage.setItem(name, '1'); } catch (_) {}
+        try {
+          sessionStorage.setItem(name, '1');
+          return true;
+        } catch (_) {
+          if (name === startupReloadKey) {
+            try {
+              const current = typeof window.name === 'string' ? window.name : '';
+              if (!current.includes(windowNameMarker)) {
+                window.name = current + windowNameMarker;
+              }
+              return true;
+            } catch (_) {}
+          }
+          return false;
+        }
       }
 
-      function showStartupRecovery() {
-        const splash = document.getElementById('splash-loader');
-        if (!splash) return;
-        splash.innerHTML =
-          '<section class="startup-recovery" role="alert">' +
-          '<h2>Update could not finish loading</h2>' +
-          '<p>Your session is safe. Reload to fetch the current app release.</p>' +
-          '<button type="button" id="startup-retry">Reload app</button>' +
-          '</section>';
-        document.getElementById('startup-retry')?.addEventListener('click', function() {
-          clearRecoveryFlag(startupReloadKey);
-          window.location.reload();
-        });
+      function isActiveOAuthCallback() {
+        try {
+          if (typeof window.alphajournalUpdate?.isOAuthCallbackUrl === 'function') {
+            return window.alphajournalUpdate.isOAuthCallbackUrl(window.location.href);
+          }
+        } catch (_) {}
+        return false;
       }
 
-      function recoverStartup() {
-        if (startupReady || !document.getElementById('splash-loader')) return;
-        if (!hasRecoveryFlag(startupReloadKey)) {
-          setRecoveryFlag(startupReloadKey);
-          window.location.reload();
+      function triggerCacheBustedReload() {
+        if (typeof window.alphajournalUpdate?.reload === 'function') {
+          void window.alphajournalUpdate.reload();
           return;
         }
-        showStartupRecovery();
+        try {
+          const target = new URL(window.location.href);
+          target.searchParams.set('app_version_refresh', Date.now().toString());
+          window.location.replace(target.toString());
+        } catch (_) {
+          window.location.reload();
+        }
+      }
+
+      function triggerResetReload(includeSession) {
+        if (typeof window.alphajournalUpdate?.resetCachedDataAndReload === 'function') {
+          void window.alphajournalUpdate.resetCachedDataAndReload({ includeSession: Boolean(includeSession) });
+          return;
+        }
+        triggerCacheBustedReload();
+      }
+
+      function showSlowStartupHint() {
+        if (startupReady || recoveryShown) return;
+        const splash = document.getElementById('splash-loader');
+        if (!splash || document.getElementById('startup-hint')) return;
+        const bar = document.createElement('div');
+        bar.id = 'startup-hint';
+        bar.className = 'startup-hint';
+        bar.setAttribute('role', 'status');
+        const label = document.createElement('span');
+        label.textContent = 'Taking longer than usual to load.';
+        const reloadBtn = document.createElement('button');
+        reloadBtn.type = 'button';
+        reloadBtn.className = 'startup-hint-primary';
+        reloadBtn.textContent = 'Reload app';
+        reloadBtn.addEventListener('click', function() {
+          clearRecoveryFlag(startupReloadKey);
+          triggerCacheBustedReload();
+        });
+        const resetBtn = document.createElement('button');
+        resetBtn.type = 'button';
+        resetBtn.textContent = 'Reset cached data';
+        resetBtn.addEventListener('click', function() {
+          clearRecoveryFlag(startupReloadKey);
+          triggerResetReload(false);
+        });
+        bar.append(label, reloadBtn, resetBtn);
+        splash.appendChild(bar);
+      }
+
+      function showStartupRecovery(reasonCode) {
+        const splash = document.getElementById('splash-loader');
+        if (!splash || startupReady) return;
+        recoveryShown = true;
+        clearTimeout(startupHintTimer);
+        clearTimeout(startupWatchdog);
+
+        const safeCode = sanitizeCode(reasonCode);
+        const card = document.createElement('section');
+        card.className = 'startup-recovery';
+        card.setAttribute('role', 'alert');
+
+        const title = document.createElement('h2');
+        title.textContent = 'Update could not finish loading';
+        const body = document.createElement('p');
+        body.textContent =
+          'Your session and privacy choices are safe. Reload to fetch the latest AlphaJournal release, or reset cached data if this persists.';
+
+        const actions = document.createElement('div');
+        actions.className = 'startup-recovery-actions';
+
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.id = 'startup-retry';
+        retryBtn.textContent = 'Reload app';
+        retryBtn.addEventListener('click', function() {
+          clearRecoveryFlag(startupReloadKey);
+          triggerCacheBustedReload();
+        });
+
+        const softResetBtn = document.createElement('button');
+        softResetBtn.type = 'button';
+        softResetBtn.id = 'startup-reset-cache';
+        softResetBtn.className = 'startup-secondary-btn';
+        softResetBtn.textContent = 'Reset cached data';
+        softResetBtn.addEventListener('click', function() {
+          clearRecoveryFlag(startupReloadKey);
+          triggerResetReload(false);
+        });
+        actions.append(retryBtn, softResetBtn);
+
+        const fullResetBtn = document.createElement('button');
+        fullResetBtn.type = 'button';
+        fullResetBtn.id = 'startup-reset-full';
+        fullResetBtn.className = 'startup-text-btn';
+        fullResetBtn.textContent = 'Full reset & sign in again';
+        fullResetBtn.addEventListener('click', function() {
+          clearRecoveryFlag(startupReloadKey);
+          triggerResetReload(true);
+        });
+
+        const codeNote = document.createElement('p');
+        codeNote.className = 'startup-code';
+        codeNote.textContent = 'Code: ' + safeCode;
+
+        card.append(title, body, actions, fullResetBtn, codeNote);
+        splash.replaceChildren(card);
+      }
+
+      function recoverStartup(reasonCode) {
+        if (startupReady || recoveryShown || !document.getElementById('splash-loader')) return;
+        const safeCode = sanitizeCode(reasonCode);
+        if (
+          !isActiveOAuthCallback() &&
+          !hasRecoveryFlag(startupReloadKey) &&
+          setRecoveryFlag(startupReloadKey)
+        ) {
+          recoveryShown = true;
+          clearTimeout(startupHintTimer);
+          clearTimeout(startupWatchdog);
+          triggerCacheBustedReload();
+          return;
+        }
+        showStartupRecovery(safeCode);
       }
 
       function hideSplash() {
         if (startupReady) return;
         startupReady = true;
+        clearTimeout(startupHintTimer);
         clearTimeout(startupWatchdog);
         clearRecoveryFlag(startupReloadKey);
+        clearRecoveryFlag(legacyReloadKey);
         clearRecoveryFlag(workerCleanupKey);
+        clearRecoveryFlag(chunkReloadKey);
+        clearRecoveryFlag('aj_chunk_reload_v1');
+        try {
+          window.alphajournalUpdate?.clearRefreshQueryParam?.();
+        } catch (_) {}
         const splash = document.getElementById('splash-loader');
         if (!splash) return;
         const removeSplash = () => splash.remove();
@@ -517,6 +753,9 @@
       // Flutter calls this after authentication AND account access resolve.
       // A first frame or a timer alone can expose intermediate loading screens.
       window.alphajournalReady = hideSplash;
+      window.alphajournalStartupError = function(code) {
+        recoverStartup(code || 'ERR_DART_BOOT');
+      };
       if (window.__ajNativeAuthHandoff && typeof window.__ajGetNativeReturnUrl === 'function') {
         const nativeUrl = window.__ajGetNativeReturnUrl();
         const splash = document.getElementById('splash-loader');
@@ -546,14 +785,45 @@
           }, 80);
         }
       } else {
-        startupWatchdog = setTimeout(recoverStartup, 30000);
+        startupHintTimer = setTimeout(showSlowStartupHint, 12000);
+        startupWatchdog = setTimeout(function() {
+          recoverStartup('ERR_TIMEOUT');
+        }, 20000);
         window.addEventListener('error', function(event) {
-          const target = event.target;
-          if (target?.tagName === 'SCRIPT' &&
-              /(?:flutter_bootstrap|main\.dart)\.js/.test(target.src || '')) {
-            recoverStartup();
+          if (startupReady) return;
+          const target = event && event.target;
+          if (target && target.tagName === 'SCRIPT') {
+            const src = String(target.src || '');
+            if (firstPartyScriptRe.test(src)) {
+              recoverStartup('ERR_SCRIPT');
+            }
+            return;
+          }
+          if (target === window) {
+            const file = String((event && event.filename) || '');
+            const message = String((event && event.message) || '');
+            if (!file && !event.error && /^script error\.?$/i.test(message)) {
+              return;
+            }
+            const isOwnOrEngine =
+              !file ||
+              file.indexOf(window.location.origin) === 0 ||
+              file.indexOf('https://www.gstatic.com/flutter-canvaskit') === 0;
+            if (isOwnOrEngine && (event.error || message)) {
+              recoverStartup('ERR_RUNTIME');
+            }
           }
         }, true);
+        window.addEventListener('unhandledrejection', function(event) {
+          if (startupReady) return;
+          const reason = event && event.reason;
+          const text = String(
+            (reason && (reason.message || reason.name)) || reason || '',
+          );
+          if (fatalRejectionRe.test(text)) {
+            recoverStartup(/wasm|canvaskit|skwasm/i.test(text) ? 'ERR_WASM' : 'ERR_LOADER');
+          }
+        });
       }
     })();
   </script>

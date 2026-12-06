@@ -849,7 +849,7 @@ test('production subdomain navigation shows compact subdomain splash until the d
 
   window.alphajournalReady();
   window.alphajournalReady();
-  assert.deepEqual(clearedTimers, [1]);
+  assert.deepEqual(clearedTimers, [1, 2]);
   assert.equal(recoveryFlags.size, 0);
   assert.equal(frames.length, 1);
   frames.shift()();

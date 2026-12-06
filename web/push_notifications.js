@@ -2,15 +2,29 @@
 (() => {
   const supported = () => window.isSecureContext && 'serviceWorker' in navigator &&
     'PushManager' in window && 'Notification' in window;
-  const registration = () => navigator.serviceWorker.register('push-sw.js', {scope: './push/'});
+  const registration = () => navigator.serviceWorker.register('/push-sw.js', {scope: '/push/'});
   const active = async () => {
     const reg = await registration();
     if (!reg.active) await new Promise((resolve, reject) => {
       const worker = reg.installing || reg.waiting;
       if (!worker) return reject(new Error('Notification worker unavailable.'));
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        reject(new Error('Notification worker activation timed out.'));
+      }, 10000);
+      const finish = (fn, arg) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn(arg);
+      };
+      if (worker.state === 'activated') return finish(resolve);
+      if (worker.state === 'redundant') return finish(reject, new Error('Notification worker failed.'));
       worker.addEventListener('statechange', () => {
-        if (worker.state === 'activated') resolve();
-        if (worker.state === 'redundant') reject(new Error('Notification worker failed.'));
+        if (worker.state === 'activated') finish(resolve);
+        if (worker.state === 'redundant') finish(reject, new Error('Notification worker failed.'));
       });
     });
     return reg;

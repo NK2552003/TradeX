@@ -102,6 +102,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
   String _initialAppDestination = 'community';
   String? _oauthErrorNotice;
   int _restoreGeneration = 0;
+  bool _restoreInFlight = false;
+  String? _restoringUserId;
   StreamSubscription<AuthState>? _authSubscription;
   Timer? _restoreTimeoutTimer;
 
@@ -216,11 +218,19 @@ class _AuthWrapperState extends State<AuthWrapper> {
               _sessionState.stage == AuthStage.authenticated) {
             if (mounted) setState(() => _isAuthLoading = true);
           }
-          if ((event == AuthChangeEvent.signedIn &&
-                  (_sessionState.stage != AuthStage.authenticated ||
-                      changedAccount)) ||
-              (event == AuthChangeEvent.userUpdated &&
-                  _sessionState.stage == AuthStage.authenticated)) {
+          final String? eventUserId = data.session?.user.id;
+          final bool duplicateInFlightSignIn =
+              event == AuthChangeEvent.signedIn &&
+              _restoreInFlight &&
+              eventUserId != null &&
+              eventUserId.isNotEmpty &&
+              eventUserId == _restoringUserId;
+          if (!duplicateInFlightSignIn &&
+              ((event == AuthChangeEvent.signedIn &&
+                      (_sessionState.stage != AuthStage.authenticated ||
+                          changedAccount)) ||
+                  (event == AuthChangeEvent.userUpdated &&
+                      _sessionState.stage == AuthStage.authenticated))) {
             unawaited(_restoreActiveSession());
           }
           if (event == AuthChangeEvent.signedOut &&
@@ -371,6 +381,11 @@ class _AuthWrapperState extends State<AuthWrapper> {
 
   Future<void> _restoreActiveSession() async {
     final int gen = ++_restoreGeneration;
+    _restoreInFlight = true;
+    _restoringUserId = SupabaseConfig.isConfigured
+        ? SupabaseConfig.client?.auth.currentUser?.id ??
+              SupabaseConfig.client?.auth.currentSession?.user.id
+        : null;
     final restoreTimeout = Timer(_sessionRestoreTimeout, () {
       if (!mounted || gen != _restoreGeneration) return;
       debugPrint(
@@ -378,6 +393,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
         '${_sessionRestoreTimeout.inSeconds}s; returning to sign in.',
       );
       _restoreGeneration++;
+      _restoreInFlight = false;
+      _restoringUserId = null;
       _resolveTo(AuthStage.login);
     });
     _restoreTimeoutTimer?.cancel();
@@ -696,6 +713,10 @@ class _AuthWrapperState extends State<AuthWrapper> {
       if (identical(_restoreTimeoutTimer, restoreTimeout)) {
         _restoreTimeoutTimer = null;
       }
+      if (gen == _restoreGeneration) {
+        _restoreInFlight = false;
+        _restoringUserId = null;
+      }
     }
   }
 
@@ -743,6 +764,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
 
   void _resetToLoggedOutState({UserRole? preservedRole}) {
     _restoreGeneration++;
+    _restoreInFlight = false;
+    _restoringUserId = null;
     _authenticatedProfile = null;
     _authenticatedAffProfile = null;
     _authenticatedRole = null;
