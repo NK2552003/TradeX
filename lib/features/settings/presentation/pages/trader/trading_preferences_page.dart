@@ -135,20 +135,22 @@ class _TradingPreferencesPageState extends State<TradingPreferencesPage> {
             intent: UiIntent.primary,
             onPressed: () async {
               final lbl = labelController.text.trim();
+              final desc = descController.text.trim();
               if (lbl.isEmpty) return;
               Navigator.of(ctx).pop();
               final updated = await _repo.addChecklistItem(
                 lbl,
-                description: descController.text.trim().isNotEmpty
-                    ? descController.text.trim()
-                    : null,
+                description: desc.isNotEmpty ? desc : null,
               );
               if (mounted) setState(() => _checklist = updated);
             },
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      labelController.dispose();
+      descController.dispose();
+    });
   }
 
   @override

@@ -214,7 +214,7 @@ class _PositionSizeCalculatorScreenState
                 UiBadge(
                   label: _isLive
                       ? 'Live LTP: ₹${AppTokens.price(_entry)}'
-                      : 'Preset LTP: ₹${AppTokens.price(_entry)}',
+                      : 'Preset LTP: ${AppTokens.price(_entry)}',
                   intent: _isLive ? UiIntent.success : UiIntent.neutral,
                   variant: UiBadgeVariant.soft,
                   size: UiSize.xs,

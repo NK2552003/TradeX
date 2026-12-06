@@ -65,6 +65,21 @@ class PrivacyRepositoryImpl implements PrivacyRepository {
 
   Uint8List? _cachedArchiveBytes;
   String? _cachedArchiveFilename;
+  String? _cachedArchiveUserId;
+
+  /// Clears all user-scoped in-memory privacy state and cached GDPR export
+  /// bytes on sign-out or account switch so data never leaks across accounts.
+  void clearCachedState() {
+    _cachedArchiveBytes = null;
+    _cachedArchiveFilename = null;
+    _cachedArchiveUserId = null;
+    _setSettings(
+      const PrivacySettingsModel(
+        publicJournals: true,
+        publicStatsEnabled: true,
+      ),
+    );
+  }
 
   void _setSettings(PrivacySettingsModel next) {
     _settings = next;
@@ -390,15 +405,17 @@ class PrivacyRepositoryImpl implements PrivacyRepository {
   Future<({Uint8List bytes, String filename})> buildDataExportArchive({
     bool forceRebuild = false,
   }) async {
+    final client = SupabaseConfig.client;
+    final user = client?.auth.currentUser;
+    final userId = user?.id ?? _resolveUserId();
     if (!forceRebuild &&
+        userId.isNotEmpty &&
+        _cachedArchiveUserId == userId &&
         _cachedArchiveBytes != null &&
         _cachedArchiveFilename != null) {
       return (bytes: _cachedArchiveBytes!, filename: _cachedArchiveFilename!);
     }
 
-    final client = SupabaseConfig.client;
-    final user = client?.auth.currentUser;
-    final userId = user?.id ?? _resolveUserId();
     final now = DateTime.now().toUtc();
 
     Map<String, dynamic> profileData = ProfileSettingsRepositoryImpl
@@ -518,6 +535,7 @@ class PrivacyRepositoryImpl implements PrivacyRepository {
     final filename = 'alphajournal_export_${slug}_$stamp.zip';
     _cachedArchiveBytes = bytes;
     _cachedArchiveFilename = filename;
+    _cachedArchiveUserId = userId.isNotEmpty ? userId : null;
     return (bytes: bytes, filename: filename);
   }
 

@@ -40,12 +40,13 @@ class UiDrawer extends StatelessWidget {
   }) {
     final theme = context.ui;
     final bool mobile = context.uiRes.isMobile;
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
     return showGeneralDialog<T>(
       context: context,
       barrierDismissible: true,
       barrierLabel: title,
       barrierColor: theme.colors.overlay,
-      transitionDuration: theme.motion.normal,
+      transitionDuration: reduceMotion ? Duration.zero : theme.motion.normal,
       pageBuilder: (BuildContext ctx, _, _) => SafeArea(
         top: true,
         bottom: !mobile,
@@ -98,21 +99,23 @@ class UiDrawer extends StatelessWidget {
           ),
         ),
       ),
-      transitionBuilder:
-          (
-            BuildContext ctx,
-            Animation<double> anim,
-            _,
-            Widget child,
-          ) => SlideTransition(
-            position: Tween<Offset>(
-              begin: mobile
-                  ? const Offset(0, 1)
-                  : Offset(fromRight ? 1 : -1, 0),
-              end: Offset.zero,
-            ).animate(CurvedAnimation(parent: anim, curve: theme.motion.curve)),
-            child: child,
-          ),
+      transitionBuilder: (
+        BuildContext ctx,
+        Animation<double> anim,
+        _,
+        Widget child,
+      ) {
+        if (MediaQuery.disableAnimationsOf(ctx)) return child;
+        return SlideTransition(
+          position: Tween<Offset>(
+            begin: mobile
+                ? const Offset(0, 1)
+                : Offset(fromRight ? 1 : -1, 0),
+            end: Offset.zero,
+          ).animate(CurvedAnimation(parent: anim, curve: theme.motion.curve)),
+          child: child,
+        );
+      },
     );
   }
 

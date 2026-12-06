@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show Rect;
 
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -18,6 +19,7 @@ Future<bool> downloadBytesFileImpl(
     ShareParams(
       files: <XFile>[XFile(file.path, mimeType: mimeType, name: safeName)],
       subject: safeName,
+      sharePositionOrigin: const Rect.fromLTWH(0, 0, 1, 1),
     ),
   );
   return true;

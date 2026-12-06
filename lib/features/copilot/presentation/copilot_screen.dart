@@ -28,6 +28,8 @@ class CopilotScreen extends StatefulWidget {
     this.searchQuery,
     this.openRequest,
     this.embedInScaffold = true,
+    this.useGlobalHeaderActions = false,
+    this.onHeaderStateChanged,
     this.initialPrompt,
     this.autoSendInitialPrompt = false,
     this.contextCard,
@@ -42,6 +44,14 @@ class CopilotScreen extends StatefulWidget {
   final String? searchQuery;
   final AppLinkOpenRequest? openRequest;
   final bool embedInScaffold;
+
+  /// When true on mobile screens, suppresses the duplicate in-body `Copilot`
+  /// heading and actions so the host [AppTopBar] renders the action icons.
+  final bool useGlobalHeaderActions;
+
+  /// Fired (coalesced) when [isWorkspaceOpen] or [canCopyThread] changes so a
+  /// host header can update its action buttons without rebuilding on stream tokens.
+  final VoidCallback? onHeaderStateChanged;
   final String? initialPrompt;
   final bool autoSendInitialPrompt;
   final Widget? contextCard;
@@ -59,16 +69,71 @@ class CopilotScreenState extends State<CopilotScreen> {
   late int _accountEpoch = _controller.accountEpoch;
   Uri? _location;
   bool _allowInitialPrompt = true;
+  bool? _lastReportedWorkspaceOpen;
+  bool? _lastReportedCanCopy;
+  bool _announcedMobileLibrarySubpage = false;
+  bool _headerSyncScheduled = false;
+  bool _isMobileViewport = false;
+
+  bool get isWorkspaceOpen => _workspaceOpen;
+
+  bool get canCopyThread =>
+      _controller.activeThread?.messages.any(
+        (m) => m.body.trim().isNotEmpty,
+      ) ==
+      true;
+
+  void toggleWorkspace() => _showWorkspace(!_workspaceOpen);
+
+  Future<void> copyActiveThread() => _copyThread();
+
+  void _syncGlobalHeaderState({bool force = false}) {
+    final bool canCopy = canCopyThread;
+    final bool hosting =
+        widget.embedInScaffold && widget.useGlobalHeaderActions;
+    if (hosting &&
+        widget.onHeaderStateChanged != null &&
+        (force ||
+            _lastReportedWorkspaceOpen != _workspaceOpen ||
+            _lastReportedCanCopy != canCopy)) {
+      _lastReportedWorkspaceOpen = _workspaceOpen;
+      _lastReportedCanCopy = canCopy;
+      if (!_headerSyncScheduled) {
+        _headerSyncScheduled = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _headerSyncScheduled = false;
+          if (!mounted) return;
+          widget.onHeaderStateChanged?.call();
+        });
+      }
+    }
+    if (!mounted) return;
+    final bool shouldAnnounceLibrary =
+        hosting && _isMobileViewport && _workspaceOpen;
+    if (shouldAnnounceLibrary && !_announcedMobileLibrarySubpage) {
+      _announcedMobileLibrarySubpage = true;
+      widget.onSubpageChanged?.call(
+        'Library',
+        Icons.space_dashboard_outlined,
+        () => _showWorkspace(false),
+      );
+    } else if (!shouldAnnounceLibrary && _announcedMobileLibrarySubpage) {
+      _announcedMobileLibrarySubpage = false;
+      widget.onSubpageChanged?.call(null, null, null);
+    }
+  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _isMobileViewport = context.uiRes.isMobile;
     final scope = FeatureLocationScope.maybeOf(context);
     if (scope != null && scope.location != _location) {
       _location = scope.location;
       final selected = scope.selection('ai_copilot', ['chat', 'workspace']);
       if (selected != null) _workspaceOpen = selected == 1;
     }
+    _syncGlobalHeaderState();
   }
 
   void _showWorkspace(bool open) {
@@ -76,6 +141,7 @@ class CopilotScreenState extends State<CopilotScreen> {
     FeatureLocationScope.maybeOf(
       context,
     )?.select('ai_copilot', open ? 'workspace' : 'chat');
+    _syncGlobalHeaderState();
   }
 
   @override
@@ -86,18 +152,26 @@ class CopilotScreenState extends State<CopilotScreen> {
     if (widget.openRequest != null) {
       _controller.selectThread(widget.openRequest!.id);
     }
+    if (widget.embedInScaffold && widget.useGlobalHeaderActions) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncGlobalHeaderState(force: true);
+      });
+    }
   }
 
   void _accountChanged() {
-    if (_accountEpoch == _controller.accountEpoch || !mounted) return;
-    setState(() {
-      _accountEpoch = _controller.accountEpoch;
-      _chatKey = GlobalKey();
-      _page = null;
-      _query = '';
-      _workspaceOpen = false;
-      _allowInitialPrompt = false;
-    });
+    if (!mounted) return;
+    if (_accountEpoch != _controller.accountEpoch) {
+      setState(() {
+        _accountEpoch = _controller.accountEpoch;
+        _chatKey = GlobalKey();
+        _page = null;
+        _query = '';
+        _workspaceOpen = false;
+        _allowInitialPrompt = false;
+      });
+    }
+    _syncGlobalHeaderState();
   }
 
   @override
@@ -112,10 +186,13 @@ class CopilotScreenState extends State<CopilotScreen> {
     }
   }
 
-  void setSearchQuery(String value) => setState(() {
-    _query = value;
-    if (value.isNotEmpty) _workspaceOpen = true;
-  });
+  void setSearchQuery(String value) {
+    setState(() {
+      _query = value;
+      if (value.isNotEmpty) _workspaceOpen = true;
+    });
+    _syncGlobalHeaderState();
+  }
 
   Future<void> _copyThread() async {
     final thread = _controller.activeThread;
@@ -145,6 +222,10 @@ class CopilotScreenState extends State<CopilotScreen> {
 
   @override
   void dispose() {
+    if (_announcedMobileLibrarySubpage) {
+      _announcedMobileLibrarySubpage = false;
+      widget.onSubpageChanged?.call(null, null, null);
+    }
     _controller.detachView();
     _controller.removeListener(_accountChanged);
     _voice.dispose();
@@ -208,13 +289,20 @@ class CopilotScreenState extends State<CopilotScreen> {
     final double topBarPad = context.sp(
       device.isMobile ? theme.spacing.sm : theme.spacing.md,
     );
-    final double bottomPad = context.sp(
+    final double baseBottomPad = context.sp(
       device.isMobile ? theme.spacing.sm : theme.spacing.md,
     );
-    final bool showInnerHeader = widget.embedInScaffold;
+    final bool hostedInGlobalMobileHeader =
+        widget.embedInScaffold &&
+        device.isMobile &&
+        widget.useGlobalHeaderActions;
+    final bool showInnerHeader =
+        widget.embedInScaffold && !hostedInGlobalMobileHeader;
     final bool hasVoiceTop =
         _voice.active || _voice.connecting || _voice.error != null;
-    final double headerClearance = showInnerHeader
+    final double headerClearance = hostedInGlobalMobileHeader
+        ? topBarPad
+        : showInnerHeader
         ? topBarPad +
               context.sz(36) +
               (device.isTablet
@@ -223,8 +311,9 @@ class CopilotScreenState extends State<CopilotScreen> {
               context.sp(theme.spacing.sm)
         : topBarPad + context.sz(34);
 
-    final chat = Padding(
-      padding: EdgeInsets.only(bottom: bottomPad),
+    final chat = AppDockSafePadding(
+      enabled: widget.embedInScaffold,
+      basePadding: EdgeInsets.only(bottom: baseBottomPad),
       child: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
@@ -289,9 +378,9 @@ class CopilotScreenState extends State<CopilotScreen> {
         ? CopilotWorkspacePane(
             controller: _controller,
             searchQuery: _query,
-            onConversation: () => setState(() {
-              if (!device.isDesktop) _workspaceOpen = false;
-            }),
+            onConversation: () {
+              if (!device.isDesktop) _showWorkspace(false);
+            },
             onPage: (page) => setState(() => _page = page),
             onClose: () => _showWorkspace(false),
             onOpenSettings: widget.onOpenSettings,
@@ -317,15 +406,14 @@ class CopilotScreenState extends State<CopilotScreen> {
                 specialist: candidates.first.id,
                 pageId: page.id,
               );
-              setState(() {
-                if (!device.isDesktop) _workspaceOpen = false;
-              });
+              if (!device.isDesktop) _showWorkspace(false);
             },
           );
-    final paddedWorkspace = Padding(
-      padding: EdgeInsets.only(
+    final paddedWorkspace = AppDockSafePadding(
+      enabled: widget.embedInScaffold,
+      basePadding: EdgeInsets.only(
         top: headerClearance,
-        bottom: bottomPad,
+        bottom: baseBottomPad,
         left: device.isDesktop ? context.sp(theme.spacing.lg) : 0,
       ),
       child: workspace,
@@ -347,14 +435,17 @@ class CopilotScreenState extends State<CopilotScreen> {
                     tooltip: 'Back to conversation',
                     onPressed: () => _showWorkspace(false),
                   ),
-                Expanded(
-                  child: Text(
-                    'Copilot',
-                    style: context.uiText.heading,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                if (device.isMobile)
+                  const Spacer()
+                else
+                  Expanded(
+                    child: Text(
+                      'Copilot',
+                      style: context.uiText.heading,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
                 if (_controller.activeThread?.messages.any(
                       (m) => m.body.trim().isNotEmpty,
                     ) ==
@@ -423,7 +514,7 @@ class CopilotScreenState extends State<CopilotScreen> {
                 ),
                 if (showInnerHeader)
                   Positioned(top: 0, left: 0, right: 0, child: headerOverlay)
-                else
+                else if (!widget.embedInScaffold)
                   Positioned(
                     top: topBarPad,
                     left: 0,

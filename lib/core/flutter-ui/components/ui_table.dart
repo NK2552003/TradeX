@@ -603,29 +603,39 @@ class _UiTableState<T> extends State<UiTable<T>> {
             context,
             Icons.chevron_left,
             _page > 0 ? () => setState(() => _page -= 1) : null,
+            semanticLabel: 'Previous page',
           ),
           SizedBox(width: context.sp(theme.spacing.xs)),
           _pageButton(
             context,
             Icons.chevron_right,
             _page < total - 1 ? () => setState(() => _page += 1) : null,
+            semanticLabel: 'Next page',
           ),
         ],
       ),
     );
   }
 
-  Widget _pageButton(BuildContext context, IconData icon, VoidCallback? onTap) {
+  Widget _pageButton(
+    BuildContext context,
+    IconData icon,
+    VoidCallback? onTap, {
+    required String semanticLabel,
+  }) {
     final theme = context.ui;
     // A finger needs the full 44pt target; a mouse pointer does not, so the
     // desktop build stays compact. Shrinking this on touch made the pager buttons
     // 35pt — under the minimum, and the commonest miss-tap on the table.
-    final double side = context.uiRes.isMobile
+    final double side = context.uiRes.usesDockShell
         ? theme.sizes.minTapTarget
         : theme.sizes.minTapTarget * 0.8;
-    return UiInteractive(
-      enabled: onTap != null,
-      onTap: onTap,
+    return Tooltip(
+      message: semanticLabel,
+      child: UiInteractive(
+        enabled: onTap != null,
+        onTap: onTap,
+        semanticLabel: semanticLabel,
       builder: (BuildContext ctx, UiInteractiveState s) => Container(
         width: ctx.sz(side),
         height: ctx.sz(side),
@@ -645,6 +655,7 @@ class _UiTableState<T> extends State<UiTable<T>> {
               ? theme.colors.disabledForeground
               : theme.colors.foreground,
         ),
+      ),
       ),
     );
   }

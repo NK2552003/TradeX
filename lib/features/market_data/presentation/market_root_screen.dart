@@ -63,11 +63,26 @@ class _MarketRootScreenState extends State<MarketRootScreen> {
   @override
   void initState() {
     super.initState();
+    _repo.liveSnapshot.addListener(_onLiveSnapshotUpdated);
     _restoreLikes();
     _sync();
     if (widget.openRequest != null) {
       _applyRequest(widget.openRequest!);
     }
+  }
+
+  void _onLiveSnapshotUpdated() {
+    final fresh = _repo.liveSnapshot.value;
+    if (!mounted || fresh == null) return;
+    setState(() {
+      _future = Future<MarketSnapshot>.value(fresh);
+    });
+  }
+
+  @override
+  void dispose() {
+    _repo.liveSnapshot.removeListener(_onLiveSnapshotUpdated);
+    super.dispose();
   }
 
   void _sync() {
@@ -258,8 +273,9 @@ class _MarketRootScreenState extends State<MarketRootScreen> {
   @override
   Widget build(BuildContext context) {
     final bool isMobile = context.uiRes.isMobile;
+    final bool usesDockShell = context.uiRes.usesDockShell;
     final double mobileTopInset =
-        isMobile ? MediaQuery.paddingOf(context).top : 0.0;
+        usesDockShell ? MediaQuery.paddingOf(context).top : 0.0;
     return FutureBuilder<MarketSnapshot>(
       future: _future,
       builder: (context, result) {

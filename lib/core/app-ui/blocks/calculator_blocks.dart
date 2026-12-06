@@ -1337,6 +1337,25 @@ class _MobileCalculatorState extends State<_MobileCalculator> {
                   dense: true,
                 ),
                 _rule(context),
+              ] else if (l.actions.isNotEmpty) ...<Widget>[
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    context.sp(context.ui.spacing.md),
+                    context.sp(context.ui.spacing.xs),
+                    context.sp(context.ui.spacing.md),
+                    context.sp(context.ui.spacing.xs),
+                  ),
+                  child: Wrap(
+                    alignment: l.actions.length > 1
+                        ? WrapAlignment.spaceBetween
+                        : WrapAlignment.end,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: context.sp(context.ui.spacing.xs),
+                    runSpacing: context.sp(context.ui.spacing.xs),
+                    children: l.actions,
+                  ),
+                ),
+                _rule(context),
               ],
               _ReadoutBand(headline: l.headline, compact: true, framed: false),
               _rule(context),

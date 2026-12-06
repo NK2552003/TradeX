@@ -1,5 +1,6 @@
 import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/record_access.dart';
+import 'package:alphajournal/core/utils/app_visibility.dart';
 import 'package:alphajournal/core/utils/attachment_compression_service.dart';
 import 'package:alphajournal/core/data/owned_record_writer.dart';
 import 'package:alphajournal/features/auth/data/services/auth_backend_service.dart';
@@ -175,21 +176,51 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
 
   bool _isUuid(String? id) => id != null && _uuidRegex.hasMatch(id);
 
-  Future<void> _init() async {
+  Future<void>? _initFuture;
+  bool _visibilityAttached = false;
+
+  /// Clears in-memory strategies and Realtime channel on sign-out / account switch.
+  void resetForSignOut() {
+    _teardownRealtime();
+    _detachVisibility();
+    _strategies.clear();
+    _versions.clear();
+    _initialized = false;
+    _initFuture = null;
+    _lastSyncedAt = null;
+    _watermarkUpdatedAt = null;
+    _cacheActor = null;
+    StrategyAttachments.clearCache();
+    if (!_changes.isClosed) _changes.add(const <AppStrategy>[]);
+  }
+
+  Future<void> _init() {
     final actor = _resolveUserId();
     if (_cacheActor != actor) {
       _teardownRealtime();
       _strategies.clear();
       _versions.clear();
       _initialized = false;
+      _initFuture = null;
       _lastSyncedAt = null;
       _watermarkUpdatedAt = null;
       _cacheActor = actor;
     }
-    if (_initialized) return;
-    _initialized = true;
+    if (_initialized) return Future<void>.value();
+    final existing = _initFuture;
+    if (existing != null) return existing;
+    final future = _runInit(actor);
+    _initFuture = future;
+    return future.whenComplete(() {
+      if (identical(_initFuture, future)) {
+        _initFuture = null;
+      }
+    });
+  }
 
+  Future<void> _runInit(String actor) async {
     final bool hydrated = await _hydrateFromCache(actor);
+    _initialized = true;
     if (hydrated) {
       _publish();
     }
@@ -334,7 +365,7 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
       final delta = (res as List)
           .map((row) => _mapRowToStrategy(row as Map<String, dynamic>))
           .toList();
-      _lastSyncedAt = DateTime.now().toUtc();
+      bool changed = false;
       if (delta.isNotEmpty) {
         for (final s in delta) {
           final at = _strategies.indexWhere((e) => e.id == s.id);
@@ -351,6 +382,30 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
           }
           _recordTickerLinks(s, syncRemote: false);
         }
+        changed = true;
+      }
+      // Lightweight ID reconciliation so remote hard deletes never linger as zombies.
+      try {
+        final idRows = await client
+            .from('strategies')
+            .select('id')
+            .eq('user_id', targetUserId)
+            .limit(500);
+        final rows = idRows as List;
+        if (rows.length < 500) {
+          final liveIds = <String>{
+            for (final r in rows)
+              if (r is Map && r['id'] != null) r['id'].toString(),
+          };
+          final before = _strategies.length;
+          _strategies.removeWhere(
+            (s) => _isUuid(s.id) && !liveIds.contains(s.id),
+          );
+          if (_strategies.length != before) changed = true;
+        }
+      } catch (_) {}
+      _lastSyncedAt = DateTime.now().toUtc();
+      if (changed) {
         _publish();
       } else {
         unawaited(_saveCache());
@@ -412,9 +467,33 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
     }
   }
 
+  void _onVisibilityChanged(bool isVisible) {
+    if (!isVisible || _activeWatchers <= 0 || !SupabaseConfig.isConfigured) {
+      return;
+    }
+    _teardownRealtime();
+    _initRealtime();
+    if (_initialized) {
+      unawaited(_syncDeltaFromSupabase());
+    }
+  }
+
+  void _attachVisibility() {
+    if (_visibilityAttached) return;
+    _visibilityAttached = true;
+    AppVisibility.instance.addListener(_onVisibilityChanged);
+  }
+
+  void _detachVisibility() {
+    if (!_visibilityAttached) return;
+    _visibilityAttached = false;
+    AppVisibility.instance.removeListener(_onVisibilityChanged);
+  }
+
   void _attachWatcher() {
     _activeWatchers += 1;
     if (_activeWatchers == 1) {
+      _attachVisibility();
       _initRealtime();
       if (_initialized &&
           SupabaseConfig.isConfigured &&
@@ -432,6 +511,7 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
       _activeWatchers -= 1;
     }
     if (_activeWatchers == 0) {
+      _detachVisibility();
       _teardownRealtime();
     }
   }
@@ -440,6 +520,7 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
   void dispose() {
     _persistScheduled = false;
     _activeWatchers = 0;
+    _detachVisibility();
     _teardownRealtime();
     if (!_changes.isClosed) {
       _changes.close();
@@ -471,7 +552,23 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
           if (recordUserId == currentUserId) {
             final at = _strategies.indexWhere((s) => s.id == strategy.id);
             if (at != -1) {
-              _strategies[at] = strategy;
+              final existing = _strategies[at];
+              // Preserve computed performance metrics that raw Postgres
+              // Realtime UPDATE payloads do not include.
+              _strategies[at] = strategy.copyWith(
+                trades: newRecord.containsKey('trades')
+                    ? strategy.trades
+                    : existing.trades,
+                winRate: newRecord.containsKey('win_rate')
+                    ? strategy.winRate
+                    : existing.winRate,
+                avgR: newRecord.containsKey('avg_r')
+                    ? strategy.avgR
+                    : existing.avgR,
+                netPnl: newRecord.containsKey('net_pnl')
+                    ? strategy.netPnl
+                    : existing.netPnl,
+              );
             } else {
               _strategies.insert(0, strategy);
             }
@@ -783,7 +880,7 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
 
   void _publish() {
     if (!_changes.isClosed) _changes.add(_snapshot());
-    if (_strategies.isNotEmpty) {
+    if (_initialized) {
       _scheduleSaveCache();
     }
   }
@@ -987,6 +1084,7 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
         .copyWith(userId: owned.userId, updatedAt: DateTime.now())
         .withDerivedCounts();
 
+    bool remoteUpdateSucceeded = !(SupabaseConfig.isConfigured && _isUuid(strategy.id));
     if (SupabaseConfig.isConfigured && _isUuid(strategy.id)) {
       try {
         final client = SupabaseConfig.client!;
@@ -1007,6 +1105,7 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
             .single();
 
         saved = _mapRowToStrategy(res);
+        remoteUpdateSucceeded = true;
       } catch (e) {
         debugPrint(
           '[StrategiesRepository] update error (cloud sync fallback): $e',
@@ -1046,7 +1145,7 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
     final removedRefs = NoteAttachments.extractRefs(
       owned.content,
     ).difference(NoteAttachments.extractRefs(saved.content));
-    if (removedRefs.isNotEmpty) {
+    if (remoteUpdateSucceeded && removedRefs.isNotEmpty) {
       final historicalRefs = <String>{
         for (final v in _versions[saved.id] ?? const <AppStrategyVersion>[])
           if (!v.isCurrent) ...NoteAttachments.extractRefs(v.content),

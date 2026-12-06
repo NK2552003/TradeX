@@ -24,6 +24,14 @@ import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/core/linking/link_graph.dart';
 import 'package:alphajournal/core/navigation/customer_routes.dart';
 import 'package:alphajournal/core/navigation/role_navigation_config.dart';
+import 'package:alphajournal/core/engagement/app_experience_reviews_repository.dart';
+import 'package:alphajournal/core/engagement/app_usage_tracker.dart';
+import 'package:alphajournal/core/engagement/engagement_prompt_coordinator.dart';
+import 'package:alphajournal/core/notifications/local_notification_bridge.dart';
+import 'package:alphajournal/core/notifications/local_reminder_scheduler.dart';
+import 'package:alphajournal/core/notifications/notification_router.dart';
+import 'package:alphajournal/core/notifications/notification_target.dart';
+import 'package:alphajournal/core/notifications/push_service.dart';
 import 'package:alphajournal/core/security/private_messaging_gate.dart';
 import 'package:alphajournal/features/admin_console/presentation/pages/admin_analytics_page.dart'
     deferred as deferred_admin_analytics;
@@ -398,6 +406,329 @@ class _AppScaffoldState extends State<AppScaffold> {
         .catchError(
           (Object _) => AiSettingsRepositoryImpl.instance.cachedSettings,
         );
+    _attachNotificationsAndEngagement();
+  }
+
+  NotificationRouterHost? _notificationRouterHost;
+  StreamSubscription<Map<String, dynamic>>? _pushOpenSub;
+  StreamSubscription<Map<String, dynamic>>? _pushForegroundSub;
+  StreamSubscription<LocalNotificationAction>? _localActionSub;
+  OverlayEntry? _liveBannerEntry;
+  Timer? _engagementCheckTimer;
+
+  void _attachNotificationsAndEngagement() {
+    final host = NotificationRouterHost(
+      isAuthenticated: () =>
+          !SupabaseConfig.isConfigured ||
+          SupabaseConfig.client?.auth.currentUser != null ||
+          _chromeIdentity.id.isNotEmpty,
+      tier: () => _session.tier.value,
+      role: () => _effectiveRole,
+      onNavigateDestination: (dest) {
+        if (mounted) _go(dest);
+      },
+      onOpenPost: (postId, {commentId}) {
+        if (!mounted) return;
+        _openLinkRef(
+          AppLinkRef(
+            kind: AppLinkKind.communityPost,
+            id: postId,
+            title: 'Community post',
+          ),
+        );
+      },
+      onOpenProfile: ({userId, handle}) {
+        if (!mounted) return;
+        CommunityAuthor? matched;
+        if (userId != null && userId.isNotEmpty) {
+          matched = _communityRepo.feedPosts
+              .map((p) => p.author)
+              .where((a) => a.id == userId)
+              .firstOrNull;
+        }
+        final cleanHandle = (handle ?? matched?.handle ?? '')
+            .replaceFirst(RegExp(r'^@+'), '');
+        if (matched != null) {
+          _openAuthorProfile(matched);
+        } else if (cleanHandle.isNotEmpty || (userId?.isNotEmpty ?? false)) {
+          _openAuthorProfile(
+            CommunityAuthor(
+              id: userId ?? '',
+              handle: cleanHandle.isNotEmpty ? cleanHandle : 'trader',
+              displayName: cleanHandle.isNotEmpty ? '@$cleanHandle' : 'Trader',
+              userRole: UserRole.customer,
+            ),
+          );
+        } else {
+          _go('community_feed');
+        }
+      },
+      onOpenConversation: (conversationId) {
+        if (!mounted) return;
+        _go('messages');
+        if (conversationId != null && conversationId.isNotEmpty) {
+          _messagesRepo.setActiveThread(conversationId);
+        }
+      },
+      onOpenLiveRoom: (_) {
+        if (mounted) _go('community_feed');
+      },
+      onOpenTicker: (symbol) {
+        if (!mounted) return;
+        _openLinkRef(
+          AppLinkRef(kind: AppLinkKind.ticker, id: symbol, title: symbol),
+        );
+      },
+      onOpenRecord: (kind, recordId) {
+        if (!mounted) return;
+        if (recordId != null && recordId.isNotEmpty) {
+          final linkKind = switch (kind) {
+            NotificationTargetKind.journal => AppLinkKind.journal,
+            NotificationTargetKind.note => AppLinkKind.note,
+            NotificationTargetKind.strategy => AppLinkKind.strategy,
+            _ => AppLinkKind.journal,
+          };
+          _openLinkRef(
+            AppLinkRef(kind: linkKind, id: recordId, title: 'Record'),
+          );
+        } else {
+          _go(switch (kind) {
+            NotificationTargetKind.journal => 'journal',
+            NotificationTargetKind.note => 'notes',
+            NotificationTargetKind.strategy => 'strategies',
+            _ => 'workspace',
+          });
+        }
+      },
+      onOpenReviewSheet: (_) {
+        if (!mounted) return;
+        unawaited(
+          AppExperienceReviewSheet.show(
+            context,
+            variant: AppReviewCopyVariant.after2hUsage,
+            triggerSource: ReviewTriggerSource.deepLink,
+          ),
+        );
+      },
+      onOpenMilestoneSheet: (target) {
+        if (!mounted) return;
+        unawaited(
+          AppMilestoneSheet.show(
+            context,
+            headline: target.title ?? 'Milestone reached!',
+            body: target.body ??
+                'Your consistency on AlphaJournal is paying off.',
+            badgeLabel: 'AlphaJournal Milestone',
+          ),
+        );
+      },
+      onOpenSecuritySheet: (target) {
+        if (!mounted) return;
+        unawaited(
+          AppSecurityCheckSheet.show(
+            context,
+            title: target.title ?? 'Security Alert',
+            body: target.body ??
+                'Account security activity was detected — tap below to review active sessions and protection settings.',
+            onReviewSecurity: () => _go('settings_security'),
+          ),
+        );
+      },
+      onOpenDigestSheet: (_) {
+        if (!mounted) return;
+        final recent = _communityRepo.notifications
+            .where((n) => n.type.isFollowingAlert)
+            .take(5)
+            .map(
+              (n) => (
+                title: n.actor?.displayName ?? n.title ?? 'Trader update',
+                subtitle: n.body ?? n.postSnippet ?? n.label,
+              ),
+            )
+            .toList(growable: false);
+        unawaited(
+          AppEveningDigestSheet.show(
+            context,
+            items: recent,
+            onOpenFeed: () => _go('community_feed'),
+          ),
+        );
+      },
+      onOpenWhatsNewSheet: (target) {
+        if (!mounted) return;
+        unawaited(
+          AppWhatsNewSheet.show(
+            context,
+            version: target.targetId ?? 'Latest',
+            highlights: const <String>[
+              'Per-trader notification bells (All posts, Highlights, Live rooms)',
+              'Unified Notification Center with Desk Focus Mode & quick swipe actions',
+              'Smart watchlist price alerts & IST holiday-aware desk reminders',
+            ],
+          ),
+        );
+      },
+      onUpgradeRequired: (entitlement) {
+        if (mounted) unawaited(_showEntitlementUpgrade(entitlement));
+      },
+      onAccessDenied: (reason) {
+        if (!mounted) return;
+        UiToast.show(
+          context,
+          title: 'Access restricted',
+          message: reason,
+          intent: UiIntent.warning,
+        );
+      },
+      onMarkRead: (id) => _communityRepo.markNotificationRead(id),
+      onExternalRejected: () {
+        if (!mounted) return;
+        UiToast.show(
+          context,
+          title: 'Blocked external link',
+          message:
+              'Only verified AlphaJournal links can be opened from notifications.',
+          intent: UiIntent.warning,
+        );
+      },
+    );
+    _notificationRouterHost = host;
+    NotificationRouter.instance.attachHost(host);
+    NotificationRouter.instance.updateActiveContext(
+      NotificationActiveContext(destination: _selectedId),
+    );
+
+    _pushOpenSub = PushService.instance.incomingOpens.listen((payload) {
+      unawaited(NotificationRouter.instance.openPayload(payload));
+    });
+    _pushForegroundSub = PushService.instance.foregroundMessages.listen((
+      payload,
+    ) {
+      final type = CommunityNotificationType.fromWire(
+        payload['type']?.toString(),
+      );
+      final synthetic = CommunityNotificationItem(
+        id: payload['notification_id']?.toString() ??
+            'fg-${DateTime.now().millisecondsSinceEpoch}',
+        type: type,
+        rawType: payload['type']?.toString(),
+        category: payload['category']?.toString(),
+        createdAt: DateTime.now(),
+        title: payload['title']?.toString(),
+        body: payload['body']?.toString(),
+        targetKind: payload['target_kind']?.toString(),
+        targetId: payload['target_id']?.toString(),
+        deepLink: payload['deep_link']?.toString(),
+        imageUrl: payload['image_url']?.toString(),
+        data: payload,
+      );
+      _handleLiveNotification(synthetic);
+    });
+    _localActionSub = LocalNotificationBridge.instance.actions.listen(
+      _handleLocalNotificationAction,
+    );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final initialPush = PushService.instance.takePendingInitialOpen();
+      if (initialPush != null) {
+        unawaited(NotificationRouter.instance.openPayload(initialPush));
+      }
+      final initialLocal =
+          LocalNotificationBridge.instance.takePendingLaunchAction();
+      if (initialLocal != null) {
+        _handleLocalNotificationAction(initialLocal);
+      }
+      unawaited(NotificationRouter.instance.replayPendingIfEligible());
+      final uid = SupabaseConfig.client?.auth.currentUser?.id;
+      if (uid != null && uid.isNotEmpty) {
+        unawaited(AppUsageTracker.instance.startForUser(uid));
+        _engagementCheckTimer?.cancel();
+        _engagementCheckTimer = Timer(
+          const Duration(seconds: 6),
+          _evaluateProactivePrompt,
+        );
+      }
+    });
+  }
+
+  void _handleLocalNotificationAction(LocalNotificationAction action) {
+    final payload = action.payload;
+    switch (action.actionId) {
+      case 'MARK_READ':
+        final nid = payload['notification_id']?.toString();
+        if (nid != null && nid.isNotEmpty) {
+          unawaited(_communityRepo.markNotificationRead(nid));
+        }
+      case 'SNOOZE_1H':
+        unawaited(
+          LocalReminderScheduler.instance.snoozeOneHour(
+            title: payload['title']?.toString() ?? 'AlphaJournal Reminder',
+            body: payload['body']?.toString() ?? 'Tap to jump back to your desk.',
+            payload: payload,
+          ),
+        );
+      case 'SNOOZE_TRADER_7D':
+        final actorId = payload['actor_id']?.toString();
+        if (actorId != null && actorId.isNotEmpty) {
+          unawaited(_communityRepo.snoozeTraderAlerts(actorId));
+        }
+      default:
+        unawaited(NotificationRouter.instance.openPayload(payload));
+    }
+  }
+
+  Future<void> _evaluateProactivePrompt() async {
+    if (!mounted) return;
+    final tracker = AppUsageTracker.instance;
+    if (!tracker.isLoaded || tracker.userId == null) return;
+    final prefs = NotificationPrefsRepositoryImpl.instance.cachedPreferences;
+    final (appVersion, _) =
+        await AppExperienceReviewsRepository.instance.resolveBuildIdentity();
+    if (!mounted) return;
+    final routeIsCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 20;
+    final isEditorRoute =
+        _selectedId == 'journal' ||
+        _selectedId == 'notes' ||
+        _selectedId == 'strategies';
+    final kind = AppEngagementPromptCoordinator.instance.evaluate(
+      snapshot: tracker.snapshot,
+      liveActiveSeconds: tracker.liveActiveSeconds,
+      screen: EngagementScreenContext(
+        appVersion: appVersion,
+        isAuthenticated: true,
+        isKeyboardOpen: keyboardOpen,
+        isInEditor: isEditorRoute,
+        hasOpenModal: !routeIsCurrent || _liveBannerEntry != null,
+        pushStatus: PushService.instance.status,
+        pushConfigured: PushService.instance.isConfigured,
+        experiencePromptsEnabled: prefs.experiencePromptsEnabled,
+        milestonesEnabled: prefs.subtypeEnabled('milestones'),
+      ),
+    );
+    if (kind == null || !mounted) return;
+    AppEngagementPromptCoordinator.instance.markShownInSession();
+    if (kind == EngagementPromptKind.experienceReview) {
+      await AppExperienceReviewSheet.show(
+        context,
+        appVersion: appVersion,
+        variant: AppReviewCopyVariant.after2hUsage,
+        triggerSource: ReviewTriggerSource.auto2h,
+      );
+    } else if (kind == EngagementPromptKind.pushOptIn) {
+      await AppPushOptInSheet.show(
+        context,
+        isNative: PushService.instance.isNativePlatform,
+        onEnable: PushService.instance.enable,
+        onNotNow: () => unawaited(tracker.markPushOptInDismissed()),
+      );
+    }
+  }
+
+  void _dismissLiveBanner() {
+    _liveBannerEntry?.remove();
+    _liveBannerEntry = null;
   }
 
   void _onAiRepoChanged() {
@@ -524,6 +855,7 @@ class _AppScaffoldState extends State<AppScaffold> {
       onOpenRef: _openLinkRef,
       onOpenAuthor: _openAuthorProfile,
       onOpenSecuritySettings: () => _go('settings_security'),
+      onOpenNotificationSettings: () => _go('settings_notifications'),
     );
   }
 
@@ -534,19 +866,39 @@ class _AppScaffoldState extends State<AppScaffold> {
     )) {
       return;
     }
-    UiToast.show(
-      context,
-      title: item.title ?? item.label,
-      message: item.body ?? item.postSnippet,
-      icon: item.icon,
-      intent: item.type == CommunityNotificationType.security
-          ? UiIntent.warning
-          : (item.type == CommunityNotificationType.tradeExecution
-                ? UiIntent.success
-                : UiIntent.info),
-      actionLabel: 'View',
-      onAction: _openNotificationsOverlay,
+    if (NotificationRouter.instance.shouldSuppressBanner(item)) {
+      return;
+    }
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+    _dismissLiveBanner();
+    late final OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (ctx) => Positioned(
+        top: 0,
+        left: 0,
+        right: 0,
+        child: AppLiveNotificationBanner(
+          item: item,
+          actionLabel: item.type == CommunityNotificationType.liveRoomStarted
+              ? 'Join'
+              : null,
+          onAction: item.type == CommunityNotificationType.liveRoomStarted
+              ? () => unawaited(NotificationRouter.instance.openItem(item))
+              : null,
+          onTap: () => unawaited(NotificationRouter.instance.openItem(item)),
+          onDismiss: () {
+            if (identical(_liveBannerEntry, entry)) {
+              _dismissLiveBanner();
+            } else {
+              entry.remove();
+            }
+          },
+        ),
+      ),
     );
+    _liveBannerEntry = entry;
+    overlay.insert(entry);
   }
 
   void _openAuthorProfile(CommunityAuthor author) {
@@ -609,6 +961,20 @@ class _AppScaffoldState extends State<AppScaffold> {
 
   @override
   void dispose() {
+    _engagementCheckTimer?.cancel();
+    _engagementCheckTimer = null;
+    _dismissLiveBanner();
+    _pushOpenSub?.cancel();
+    _pushOpenSub = null;
+    _pushForegroundSub?.cancel();
+    _pushForegroundSub = null;
+    _localActionSub?.cancel();
+    _localActionSub = null;
+    final routerHost = _notificationRouterHost;
+    if (routerHost != null) {
+      NotificationRouter.instance.detachHost(routerHost);
+      _notificationRouterHost = null;
+    }
     _session.tier.removeListener(_onTierChanged);
     _communityRepo.removeListener(_onCommunityRepoChanged);
     _communityRepo.dispose();
@@ -1272,6 +1638,13 @@ class _AppScaffoldState extends State<AppScaffold> {
       // spent one.
       _linkRequest = null;
     });
+    NotificationRouter.instance.updateActiveContext(
+      NotificationActiveContext(
+        destination: id,
+        activeConversationId:
+            id == 'messages' ? _messagesRepo.activeThreadId : null,
+      ),
+    );
     widget.onDestinationChanged?.call(id);
   }
 
@@ -1623,6 +1996,7 @@ class _AppScaffoldState extends State<AppScaffold> {
     onOpenRef: _openLinkRef,
     onNavigateToCommunity: () => _go('community_feed'),
     onSubpageChanged: _onSubpageChanged,
+    onOpenSettings: () => _go('settings_notifications'),
   );
 
   /// Loading shape for a destination the reader has not arrived at yet.
@@ -1861,6 +2235,8 @@ class _AppScaffoldState extends State<AppScaffold> {
         onSubpageChanged: _onSubpageChanged,
         onOpenRef: _openLinkRef,
         onOpenSettings: () => _go('settings_ai'),
+        useGlobalHeaderActions: true,
+        onHeaderStateChanged: _onAiHeaderStateChanged,
         repository: _aiRepo,
         initialPrompt: _aiInitialPrompt,
         searchQuery: _aiQuery,
@@ -2129,6 +2505,44 @@ class _AppScaffoldState extends State<AppScaffold> {
   // -------------------------------------------------------------------------
   // Multi-role profile & workspace switcher chrome
   // -------------------------------------------------------------------------
+
+  void _onAiHeaderStateChanged() {
+    if (!mounted || !_isAiFeature) return;
+    setState(() {});
+  }
+
+  List<Widget> _buildMobileAiHeaderActions() {
+    if (!_isAiFeature || !context.uiRes.isMobile) return const <Widget>[];
+    final CopilotScreenState? aiState = _aiKey.currentState;
+    if (aiState == null) return const <Widget>[];
+    return <Widget>[
+      if (aiState.canCopyThread)
+        UiIconButton(
+          key: const ValueKey<String>('ai-global-header-copy'),
+          icon: Icons.ios_share_outlined,
+          tooltip: 'Copy research thread',
+          variant: UiVariant.ghost,
+          size: UiSize.sm,
+          onPressed: () => unawaited(aiState.copyActiveThread()),
+        ),
+      UiIconButton(
+        key: const ValueKey<String>('ai-global-header-settings'),
+        icon: Icons.tune_rounded,
+        tooltip: 'AI & Copilot settings',
+        variant: UiVariant.ghost,
+        size: UiSize.sm,
+        onPressed: () => _go('settings_ai'),
+      ),
+      UiIconButton(
+        key: const ValueKey<String>('ai-global-header-library'),
+        icon: Icons.space_dashboard_outlined,
+        tooltip: 'Library',
+        variant: aiState.isWorkspaceOpen ? UiVariant.soft : UiVariant.ghost,
+        size: UiSize.sm,
+        onPressed: aiState.toggleWorkspace,
+      ),
+    ];
+  }
 
   Widget _buildHeaderRoleSwitcherAction() {
     final UserProfileMode mode = _session.profileMode.value;
@@ -2571,7 +2985,10 @@ class _AppScaffoldState extends State<AppScaffold> {
                             ? _updateMessagesQuery
                             : (_isAiFeature ? _updateAiQuery : null))),
             searchTargetKey: _isWritingFeature ? _workspaceSearchKey : null,
-            headerActions: <Widget>[_buildHeaderRoleSwitcherAction()],
+            headerActions: <Widget>[
+              ..._buildMobileAiHeaderActions(),
+              _buildHeaderRoleSwitcherAction(),
+            ],
             onSettings: () => _go('settings'),
             onAi: () => _go('ai_copilot'),
             onNotifications: _openNotificationsOverlay,
@@ -2805,7 +3222,7 @@ class _AppScaffoldState extends State<AppScaffold> {
 }
 
 /// Loads a deferred feature library on first visit and renders synchronously on
-/// all subsequent rebuilds without flicker.
+/// all subsequent rebuilds without flicker or element-tree shape changes.
 class _DeferredFeatureView extends StatefulWidget {
   const _DeferredFeatureView({
     required this.libraryId,
@@ -2827,7 +3244,8 @@ class _DeferredFeatureView extends StatefulWidget {
 }
 
 class _DeferredFeatureViewState extends State<_DeferredFeatureView> {
-  Future<void>? _loadFuture;
+  bool _isLoaded = false;
+  bool _hasError = false;
 
   @override
   void initState() {
@@ -2844,44 +3262,66 @@ class _DeferredFeatureViewState extends State<_DeferredFeatureView> {
   }
 
   void _ensureLoaded() {
-    if (_DeferredFeatureView._loaded.contains(widget.libraryId)) {
-      _loadFuture = null;
+    final String targetId = widget.libraryId;
+    if (_DeferredFeatureView._loaded.contains(targetId)) {
+      _isLoaded = true;
+      _hasError = false;
       return;
     }
-    _loadFuture = _DeferredFeatureView._inFlight.putIfAbsent(
-      widget.libraryId,
-      () => Zone.root.run(widget.loadLibrary).then((_) {
-        _DeferredFeatureView._loaded.add(widget.libraryId);
-      }),
+    _isLoaded = false;
+    _hasError = false;
+    final Future<void> loadFuture = _DeferredFeatureView._inFlight.putIfAbsent(
+      targetId,
+      () => Future<void>.sync(() => Zone.root.run(widget.loadLibrary)).then(
+        (_) {
+          _DeferredFeatureView._loaded.add(targetId);
+          _DeferredFeatureView._inFlight.remove(targetId);
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          _DeferredFeatureView._inFlight.remove(targetId);
+          Error.throwWithStackTrace(error, stackTrace);
+        },
+      ),
+    );
+    // Drive completion via this State directly instead of swapping out a
+    // FutureBuilder wrapper on the next parent rebuild, which would unmount
+    // the feature subtree and reset its local State (e.g. opened calculator).
+    loadFuture.then(
+      (_) {
+        if (!mounted || widget.libraryId != targetId) return;
+        if (_isLoaded && !_hasError) return;
+        setState(() {
+          _isLoaded = true;
+          _hasError = false;
+        });
+      },
+      onError: (Object _, StackTrace _) {
+        if (!mounted || widget.libraryId != targetId) return;
+        setState(() {
+          _hasError = true;
+        });
+      },
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_DeferredFeatureView._loaded.contains(widget.libraryId)) {
+    if (_isLoaded || _DeferredFeatureView._loaded.contains(widget.libraryId)) {
       return widget.builder(context);
     }
-    return FutureBuilder<void>(
-      future: _loadFuture,
-      builder: (BuildContext ctx, AsyncSnapshot<void> snap) {
-        if (snap.connectionState == ConnectionState.done && !snap.hasError) {
-          return widget.builder(ctx);
-        }
-        if (snap.hasError) {
-          return UiEmptyState(
-            icon: Icons.cloud_off_rounded,
-            title: 'Unable to load section',
-            message: 'Check your connection and try again.',
-            actionLabel: 'Retry',
-            onActionPressed: () {
-              _DeferredFeatureView._inFlight.remove(widget.libraryId);
-              setState(_ensureLoaded);
-            },
-          );
-        }
-        return widget.placeholder ?? UiSkeleton.page();
-      },
-    );
+    if (_hasError) {
+      return UiEmptyState(
+        icon: Icons.cloud_off_rounded,
+        title: 'Unable to load section',
+        message: 'Check your connection and try again.',
+        actionLabel: 'Retry',
+        onActionPressed: () {
+          _DeferredFeatureView._inFlight.remove(widget.libraryId);
+          setState(_ensureLoaded);
+        },
+      );
+    }
+    return widget.placeholder ?? UiSkeleton.page();
   }
 }
 

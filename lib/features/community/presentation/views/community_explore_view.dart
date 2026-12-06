@@ -334,14 +334,16 @@ class _CommunityExploreViewState extends State<CommunityExploreView> {
           }),
         );
         final bool isMobile = context.uiRes.isMobile;
-        final Widget tabBody = IndexedStack(
-          index: _tab,
-          children: [
-            for (var i = 0; i < kExploreTabs.length; i++)
-              _built.contains(i)
-                  ? _tabBody(context, i, wide, mobileTopBar: null)
-                  : const SizedBox.shrink(),
-          ],
+        final Widget tabBody = Builder(
+          builder: (BuildContext bodyCtx) => IndexedStack(
+            index: _tab,
+            children: [
+              for (var i = 0; i < kExploreTabs.length; i++)
+                _built.contains(i)
+                    ? _tabBody(bodyCtx, i, wide, mobileTopBar: null)
+                    : const SizedBox.shrink(),
+            ],
+          ),
         );
         if (isMobile) {
           // Use the same pinned tab shell and content inset as Network.
@@ -603,12 +605,19 @@ class _CommunityExploreViewState extends State<CommunityExploreView> {
     // as the primary Feed (never standalone boxed cards).
     if (!isMobile) {
       final BorderRadius frameRadius = BorderRadius.circular(context.sz(20));
+      final double desktopPad = context.sp(theme.spacing.md);
       return RefreshIndicator(
+        edgeOffset: mq.padding.top + desktopPad,
         onRefresh: _refresh,
         child: UiLazyList(
           key: PageStorageKey<String>('explore-list-${spec.id}-$_query'),
           controller: _controller(index),
-          padding: EdgeInsets.all(context.sp(theme.spacing.md)),
+          padding: EdgeInsets.fromLTRB(
+            desktopPad,
+            desktopPad,
+            desktopPad,
+            mq.padding.bottom + desktopPad,
+          ),
           itemCount: visibleCount > 0 ? 1 : 0,
           headerBuilder: (BuildContext ctx) => header(ctx),
           itemBuilder: (_, _) => Container(

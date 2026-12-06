@@ -15,6 +15,9 @@ class PrivateMessageService {
 
   final cipher = MessageCipher();
   final storage = const FlutterSecureStorage(
+    iOptions: IOSOptions(
+      accessibility: KeychainAccessibility.first_unlock_this_device,
+    ),
     mOptions: MacOsOptions(usesDataProtectionKeychain: false),
   );
   final ValueNotifier<int> unlockRevision = ValueNotifier<int>(0);
@@ -246,6 +249,16 @@ class PrivateMessageService {
     return false;
   }
 
+  /// Invalidates cached E2EE participant IDs for [threadId] immediately after
+  /// group membership changes so removed members stop receiving new ciphertexts.
+  void invalidateThreadParticipants(String threadId) {
+    final clean = threadId.trim();
+    if (clean.isEmpty) return;
+    _participantsCache.removeWhere(
+      (String key, _) => key == clean || key.endsWith(':$clean'),
+    );
+  }
+
   /// Clears in-memory and shared cross-subdomain E2EE unlock state on logout.
   static Future<void> clearLocalUnlockCache({String? userId}) async {
     final targetUser =
@@ -266,8 +279,16 @@ class PrivateMessageService {
     CrossSubdomainState.removeFlag(_handoffKeyCookie);
     if (targetUser != null && targetUser.isNotEmpty) {
       try {
-        await instance.storage.delete(key: instance._key(targetUser));
+        final String baseKey = instance._key(targetUser);
+        await instance.storage.delete(key: baseKey);
         await instance.storage.delete(key: instance._legacyKey(targetUser));
+        final allKeys = await instance.storage.readAll();
+        final String peerPrefix = '$baseKey.peer.';
+        for (final k in allKeys.keys) {
+          if (k.startsWith(peerPrefix)) {
+            await instance.storage.delete(key: k);
+          }
+        }
       } catch (_) {}
     }
     instance.unlockRevision.value++;

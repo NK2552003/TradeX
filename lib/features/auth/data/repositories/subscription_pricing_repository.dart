@@ -37,11 +37,17 @@ class SubscriptionPricingRepositoryImpl
       final row = Map<String, dynamic>.from(raw as Map);
       final currentTierName = _session.tier.value.name;
       final planTier = row['tier']?.toString();
+      final bool matchesTier =
+          planTier == currentTierName ||
+          ((planTier == 'premium' || planTier == 'pro') &&
+              (currentTierName == 'pro' || currentTierName == 'premium'));
+      final bool isPaidPlan = planTier != null && planTier != AppTier.free.name;
       row['is_current'] =
           isAuthenticated &&
-          (planTier == currentTierName ||
-              ((planTier == 'premium' || planTier == 'pro') &&
-                  (currentTierName == 'pro' || currentTierName == 'premium')));
+          matchesTier &&
+          (!isPaidPlan ||
+              !SupabaseConfig.isConfigured ||
+              _session.hasAuthoritativeTier);
       return row;
     }).toList();
     return PricingCatalogueResponse.fromJson(json);
@@ -60,9 +66,16 @@ class SubscriptionPricingRepositoryImpl
       (p) => p.id == tierId,
       orElse: () => throw ArgumentError('Unknown plan'),
     );
-    if (!plan.isCurrent && (!plan.isPurchasable || plan.tier != AppTier.free)) {
+    final bool verifiedPaidCurrent =
+        plan.isCurrent &&
+        (!SupabaseConfig.isConfigured || _session.hasAuthoritativeTier);
+    if (plan.tier != AppTier.free && !verifiedPaidCurrent) {
       throw StateError('Paid plans require verified store checkout.');
     }
-    _session.startPeriod(AppTier.values.byName(plan.tier.name), billingCycle);
+    if (plan.tier == AppTier.free) {
+      _session.startPeriod(AppTier.free, billingCycle);
+    } else if (!SupabaseConfig.isConfigured) {
+      _session.startPeriod(AppTier.values.byName(plan.tier.name), billingCycle);
+    }
   }
 }

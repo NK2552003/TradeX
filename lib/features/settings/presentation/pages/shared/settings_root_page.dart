@@ -469,10 +469,10 @@ class _SettingsRootPageState extends State<SettingsRootPage> {
 
   Widget _buildSettingsOverview(BuildContext context) {
     final theme = context.ui;
-    final bool isMobile = context.uiRes.isMobile;
+    final bool usesDockShell = context.uiRes.usesDockShell;
     final double pagePadding = context.sp(theme.spacing.md);
     final double topInset = MediaQuery.paddingOf(context).top + pagePadding;
-    final double bottomInset = isMobile
+    final double bottomInset = usesDockShell
         ? context.uiPageBottomInset
         : (pagePadding + MediaQuery.paddingOf(context).bottom);
     return SingleChildScrollView(

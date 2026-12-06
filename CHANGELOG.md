@@ -6,6 +6,35 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [1.0.0-beta.4] - 2026-12-06
+
+### Added
+
+- **Rich mobile & web push notifications:** Android monochrome status bar icon (`ic_stat_alphajournal`), `#10B981` notification accent, 5 Android notification channel groups and 13 channels matching FCM payloads (`flutter_local_notifications` 22.3.3 + core library desugaring), iOS `aps-environment` entitlement and 9 `UNNotificationCategory` quick-action sets (`Open`, `Mark as read`, `Snooze trader 7d`, `Snooze 1h`, `Join Live`, `View Profile`, `View Chart`, `Rate App`, `Review Security`), and native OS notification settings / App Info bridges.
+- **Per-trader follower alert bells:** `AppTraderNotifyBellButton` and compact `AppTraderNotifySheet` (`All posts`, `Highlights`, `Off`, `Live rooms`, `Shared notes & setups`, and 7-day snooze) integrated across trader profiles, follow lists, post options sheets, and follow-back notification rows.
+- **Watchlist price alerts:** `WatchlistAlertsRepository` and `AppTickerAlertSheet` (`Rises above` / `Drops below` + optional repeat after 4h cooldown) on market instrument views with tier-aware caps (Free: 3 active alerts; Basic / Pro: 50 active alerts) mirrored on the server.
+- **Unified Notification Center & live glassmorphic banner:** `AppNotificationsCenterBody`, `AppNotificationTile` (stacked multi-actor avatars, thumbnails, swipe-right read/unread, swipe-left archive with Undo, long-press quick-actions peek sheet, inline `Follow back` / `Join Live` / `Rate` CTAs), filter pills (`All`, `Following`, `Replies & @`, `Follows`, `Live`, `Messages`, `Markets`, `System`), `Unread only`, search, 1-tap **Desk Focus Mode** (2h), `Mark tab read`, `Archive read`, and top-floating `AppLiveNotificationBanner` with touch-to-pause auto-dismiss.
+- **Upgraded Notification Settings:** 4-point Delivery Health diagnostics (`Device permission`, `Push credentials`, `Android notification channels`, detected timezone offset), server rate-limited **Send test notification** check, registered devices manager with remove action, collapsible Android OEM battery optimization guide (Xiaomi, Samsung, OnePlus, Vivo, Realme), lock-screen preview selector (`Full`, `Sender only`, `Private` with strict E2EE redaction), instant vs. evening digest cadence, Followed Trader & Active Price Alerts managers, 17 fine-grained event switches, and on-device IST weekend / NSE holiday-aware trading desk reminders (pre-market, post-market, weekly reflection, streak saver, consecutive-loss discipline guard).
+- **Compact floating bottom popup sheets & 2-hour experience rating system:** `AppCompactBottomSheet`, foreground-only `AppUsageTracker` (7,200s active time + `>= 2` sessions + `>= 3` meaningful actions + 24h friction grace period + 14d snooze / 30d dismiss / 180d post-submit cooldowns), `AppEngagementPromptCoordinator`, and store-policy-compliant `AppExperienceReviewSheet` (backed by native Google Play Review SDK `2.0.2` and Apple `StoreKit` method channel bridges for full AGP 9 built-in Kotlin compatibility) with equal Google Play / App Store rating and private feedback options across all `1★–5★` ratings, plus manual access in **Help and policies** and an Admin ratings summary card.
+- **Timed DM thread mute:** Per-conversation mute durations (`1 hour`, `8 hours`, `7 days`, `Until I turn it back on`, and `Unmute`) backed by `chat_participants.muted_until`.
+- **Unified deep-link `NotificationRouter`:** Single routing hub across cold-start/resume FCM, local notification actions, foreground banners, Web Push clicks, Notification Center taps, and `/open/notification/:id` & `/open/review` universal/custom-scheme links with 3-second deduplication, 10-minute auth-replay queue, active-context banner suppression, and strict Free-tier / admin role checks.
+- **Mobile production audit & hardening regressions:** `ScreenPrivacyShield` on sensitive Android screens, native secure-only `AuthSessionStorage`, automatic temp PDF export cleanup, and comprehensive unit/widget/security test coverage (`notification_router_test.dart`, `notification_ui_test.dart`, `usage_and_review_test.dart`).
+
+### Changed
+
+- Bumped application version to `1.0.0-beta.4+5` (Android Google Play `versionCode: 5`) and synchronized `web/app-update.json` across all target platforms.
+- Replaced duplicate mobile **Copilot** heading and local action row with compact icons mounted in the global `AppTopBar` (with mobile Library subpage back navigation).
+- Exported public `WEB_PUSH_PUBLIC_KEY` and `FIREBASE_*` identifiers via `scripts/prepare_client_config.py`, `EnvConfig`, and release packaging scripts while keeping private push/Firebase credentials strictly server-side; added `no-cache` headers for `/push-sw.js` and `/push_notifications.js` and neutral `/open/` routing in `worker/index.js`.
+- Updated native notification copy to use platform-appropriate device wording instead of browser-specific wording on Android/iOS.
+
+### Fixed
+
+- Removed the 6 hardcoded sample system alerts (`AAPL`, `BTC`, `NVDA`, `MSFT`, `Binance`, `Order #TX-88291`) from `AppGlobalNotificationsPage` so the Notification Center renders exclusively live user notifications.
+- Fixed the first-click calculator flash-back bug where `_DeferredFeatureViewState` briefly unmounted newly opened calculators/screens during the initial post-frame rebuild.
+- Fixed bottom quiet-dock auto-cover spacing on scroll-hide, keyboard open/dismiss, and close across Copilot, Messages, Journal/Notes/Strategies editors, and toast overlays (`AppDockChromeBuilder` + resize ping-pong guard).
+- Fixed coarse notification category toggles so turning off a top-level category cascades cleanly to child event switches, and eliminated duplicate reply snippet text inside notification tiles.
+- Improved cold-start state recovery, Android predictive back handling (`PopScope`), voice-note 5-minute cap & lazy audio player loading, HTTPS validation on voice calls, per-run AI request cancellation, dialog controller disposal, and tablet `CommunityFloatingTabShell` clearance.
+
 ## [1.0.0-beta.3] - 2026-12-05
 
 ### Added

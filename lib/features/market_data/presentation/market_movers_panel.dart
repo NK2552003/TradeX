@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
+import 'package:alphajournal/core/data/app_entitlements.dart';
+import 'package:alphajournal/core/data/app_session.dart';
 import 'package:alphajournal/features/market_data/data/asset_market_repository.dart';
 import 'package:alphajournal/features/market_data/models/market_snapshot.dart';
 import 'package:alphajournal/features/market_data/presentation/market_instrument_view.dart';
@@ -165,10 +167,40 @@ class MarketMoversPanel extends StatefulWidget {
 class _MarketMoversPanelState extends State<MarketMoversPanel> {
   late final AssetMarketRepository _repo =
       widget.repository ?? AssetMarketRepository.shared;
-  late Future<MarketSnapshot> _future = widget.limitedCommunityAccess
+  bool get _isLimitedAccess =>
+      widget.limitedCommunityAccess ||
+      (AppSession.instance.hasAuthoritativeTier &&
+          !AppEntitlement.marketIntelligence.allows(
+            AppSession.instance.tier.value,
+          ));
+  late bool _lastLimited = _isLimitedAccess;
+  late Future<MarketSnapshot> _future = _lastLimited
       ? _repo.communityPreview()
       : _repo.snapshot();
   bool _detailOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    AppSession.instance.tier.addListener(_onTierChanged);
+  }
+
+  void _onTierChanged() {
+    if (!mounted) return;
+    final nextLimited = _isLimitedAccess;
+    if (nextLimited != _lastLimited) {
+      setState(() {
+        _lastLimited = nextLimited;
+        _future = nextLimited ? _repo.communityPreview() : _repo.snapshot();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    AppSession.instance.tier.removeListener(_onTierChanged);
+    super.dispose();
+  }
 
   Future<void> _open(MarketInstrument quote) async {
     if (_detailOpen) return;
@@ -181,7 +213,7 @@ class _MarketMoversPanelState extends State<MarketMoversPanel> {
         desktopWidthRatio: .48,
         minDesktopWidth: 540,
         maxWidth: 760,
-        child: widget.limitedCommunityAccess
+        child: _isLimitedAccess
             ? _CommunityInstrumentPreview(instrument: quote)
             : SingleChildScrollView(
                 padding: EdgeInsets.all(context.sp(context.ui.spacing.md)),
@@ -377,10 +409,14 @@ class _CommunityInstrumentPreview extends StatelessWidget {
                             ),
                           ),
                           SizedBox(width: context.sp(theme.spacing.sm)),
-                          Text(
-                            detailRows[i].value,
-                            style: context.uiText.bodyStrong,
-                            textAlign: TextAlign.right,
+                          Flexible(
+                            child: Text(
+                              detailRows[i].value,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.uiText.bodyStrong,
+                              textAlign: TextAlign.right,
+                            ),
                           ),
                         ],
                       ),

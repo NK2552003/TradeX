@@ -1,6 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/record_access.dart';
+import 'package:alphajournal/core/utils/app_visibility.dart';
 import 'package:alphajournal/core/utils/attachment_compression_service.dart';
 import 'package:alphajournal/core/data/owned_record_writer.dart';
 import 'package:alphajournal/features/auth/data/services/auth_backend_service.dart';
@@ -148,19 +149,48 @@ class JournalRepositoryImpl implements JournalRepository {
 
   bool _isUuid(String? id) => id != null && _uuidRegex.hasMatch(id);
 
-  Future<void> _init() async {
+  Future<void>? _initFuture;
+  bool _visibilityAttached = false;
+
+  /// Clears in-memory trades and Realtime channel on sign-out / account switch.
+  void resetForSignOut() {
+    _teardownRealtime();
+    _detachVisibility();
+    _entries.clear();
+    _favoriteIds.clear();
+    _initialized = false;
+    _initFuture = null;
+    _lastSyncedAt = null;
+    _watermarkUpdatedAt = null;
+    _cacheActor = null;
+    if (!_changes.isClosed) _changes.add(const <AppTrade>[]);
+  }
+
+  Future<void> _init() {
     final actor = _resolveUserId();
     if (_cacheActor != actor) {
       _teardownRealtime();
       _entries.clear();
       _favoriteIds.clear();
       _initialized = false;
+      _initFuture = null;
       _lastSyncedAt = null;
       _watermarkUpdatedAt = null;
       _cacheActor = actor;
     }
-    if (_initialized) return;
-    _initialized = true;
+    if (_initialized) return Future<void>.value();
+    final existing = _initFuture;
+    if (existing != null) return existing;
+    final future = _runInit(actor);
+    _initFuture = future;
+    return future.whenComplete(() {
+      if (identical(_initFuture, future)) {
+        _initFuture = null;
+      }
+    });
+  }
+
+  Future<void> _runInit(String actor) async {
     final preferences = await SharedPreferences.getInstance();
     if (actor.isNotEmpty) {
       _favoriteIds.addAll(
@@ -170,6 +200,7 @@ class JournalRepositoryImpl implements JournalRepository {
     }
 
     final bool hydrated = await _loadLocalCache(preferences, actor);
+    _initialized = true;
     if (hydrated) {
       _publish();
     }
@@ -357,7 +388,7 @@ class JournalRepositoryImpl implements JournalRepository {
       final delta = (res as List)
           .map((row) => _mapRowToTrade(row as Map<String, dynamic>))
           .toList();
-      _lastSyncedAt = DateTime.now().toUtc();
+      bool changed = false;
       if (delta.isNotEmpty) {
         for (final t in delta) {
           final at = _entries.indexWhere((e) => e.id == t.id);
@@ -368,6 +399,28 @@ class JournalRepositoryImpl implements JournalRepository {
           }
           _recordTickerLinks(t, syncRemote: false);
         }
+        changed = true;
+      }
+      // Lightweight ID reconciliation so remote hard deletes never linger as zombies.
+      try {
+        final idRows = await client
+            .from('journal_entries')
+            .select('id')
+            .eq('user_id', targetUserId)
+            .limit(500);
+        final rows = idRows as List;
+        if (rows.length < 500) {
+          final liveIds = <String>{
+            for (final r in rows)
+              if (r is Map && r['id'] != null) r['id'].toString(),
+          };
+          final before = _entries.length;
+          _entries.removeWhere((e) => _isUuid(e.id) && !liveIds.contains(e.id));
+          if (_entries.length != before) changed = true;
+        }
+      } catch (_) {}
+      _lastSyncedAt = DateTime.now().toUtc();
+      if (changed) {
         unawaited(_saveLocalCache());
         _publish();
       } else {
@@ -429,9 +482,33 @@ class JournalRepositoryImpl implements JournalRepository {
     }
   }
 
+  void _onVisibilityChanged(bool isVisible) {
+    if (!isVisible || _activeWatchers <= 0 || !SupabaseConfig.isConfigured) {
+      return;
+    }
+    _teardownRealtime();
+    _initRealtime();
+    if (_initialized) {
+      unawaited(_syncDeltaFromSupabase());
+    }
+  }
+
+  void _attachVisibility() {
+    if (_visibilityAttached) return;
+    _visibilityAttached = true;
+    AppVisibility.instance.addListener(_onVisibilityChanged);
+  }
+
+  void _detachVisibility() {
+    if (!_visibilityAttached) return;
+    _visibilityAttached = false;
+    AppVisibility.instance.removeListener(_onVisibilityChanged);
+  }
+
   void _attachWatcher() {
     _activeWatchers += 1;
     if (_activeWatchers == 1) {
+      _attachVisibility();
       _initRealtime();
       if (_initialized &&
           SupabaseConfig.isConfigured &&
@@ -449,6 +526,7 @@ class JournalRepositoryImpl implements JournalRepository {
       _activeWatchers -= 1;
     }
     if (_activeWatchers == 0) {
+      _detachVisibility();
       _teardownRealtime();
     }
   }
@@ -457,6 +535,7 @@ class JournalRepositoryImpl implements JournalRepository {
   void dispose() {
     _persistScheduled = false;
     _activeWatchers = 0;
+    _detachVisibility();
     _teardownRealtime();
     if (!_changes.isClosed) {
       _changes.close();
@@ -758,7 +837,7 @@ class JournalRepositoryImpl implements JournalRepository {
 
   void _publish() {
     if (!_changes.isClosed) _changes.add(_snapshot());
-    if (_entries.isNotEmpty) {
+    if (_initialized) {
       _scheduleSaveLocalCache();
     }
   }
@@ -939,6 +1018,7 @@ class JournalRepositoryImpl implements JournalRepository {
     await _init();
 
     AppTrade saved = entry.copyWith(userId: owned.userId).withDerivedCounts();
+    bool remoteUpdateSucceeded = !(SupabaseConfig.isConfigured && _isUuid(entry.id));
     if (SupabaseConfig.isConfigured && _isUuid(entry.id)) {
       try {
         final client = SupabaseConfig.client!;
@@ -956,6 +1036,7 @@ class JournalRepositoryImpl implements JournalRepository {
             .single();
 
         saved = _mapRowToTrade(res);
+        remoteUpdateSucceeded = true;
       } catch (e) {
         debugPrint(
           '[JournalRepository] update error (cloud sync fallback): $e',
@@ -972,7 +1053,7 @@ class JournalRepositoryImpl implements JournalRepository {
     final removedRefs = NoteAttachments.extractRefs(
       owned.content,
     ).difference(NoteAttachments.extractRefs(saved.content));
-    if (removedRefs.isNotEmpty) {
+    if (remoteUpdateSucceeded && removedRefs.isNotEmpty) {
       try {
         await _deleteAttachmentsBatch(removedRefs);
       } catch (e) {

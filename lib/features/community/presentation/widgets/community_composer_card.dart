@@ -719,7 +719,13 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
       _attachmentError = null;
     });
     try {
-      final picked = await ImagePicker().pickMultiImage();
+      final picked = await ImagePicker().pickMultiImage(
+        maxWidth: 2048,
+        maxHeight: 2048,
+        imageQuality: 88,
+        limit: 4,
+      );
+      const int maxRawImageBytes = 15 * 1024 * 1024;
       for (var index = 0; index < picked.length; index++) {
         if (!mounted) return;
         setState(
@@ -730,6 +736,9 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         await Future<void>.delayed(Duration.zero);
         final file = picked[index];
         try {
+          if (await file.length() > maxRawImageBytes) {
+            throw const FormatException('Each image must be 15 MB or smaller.');
+          }
           final image = await AttachmentCompressionService.compressAttachment(
             bytes: await file.readAsBytes(),
             filename: file.name,
@@ -3119,13 +3128,16 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
       },
     );
 
-    if (confirmed == true && titleCtrl.text.trim().isNotEmpty) {
+    final String titleText = titleCtrl.text.trim();
+    final String descText = descCtrl.text.trim();
+    titleCtrl.dispose();
+    descCtrl.dispose();
+
+    if (confirmed == true && titleText.isNotEmpty) {
       final id =
           '${type.toLowerCase()}_${DateTime.now().millisecondsSinceEpoch}';
-      final title = titleCtrl.text.trim();
-      final desc = descCtrl.text.trim().isEmpty
-          ? 'Created via Community'
-          : descCtrl.text.trim();
+      final title = titleText;
+      final desc = descText.isEmpty ? 'Created via Community' : descText;
 
       final AppLinkKind kind;
       if (type.toLowerCase() == 'trade') {

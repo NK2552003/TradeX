@@ -114,8 +114,8 @@ class _MessagesInboxViewState extends State<MessagesInboxView> {
       }
     }
 
-    final bool isMobile = context.uiRes.isMobile;
-    final double mobileTopInset = isMobile
+    final bool usesDockShell = context.uiRes.usesDockShell;
+    final double mobileTopInset = usesDockShell
         ? MediaQuery.paddingOf(context).top + context.sp(theme.spacing.xs)
         : 0.0;
     final double dockClearance = AppMobileDockMetrics.bottomClearance(context);
@@ -148,17 +148,23 @@ class _MessagesInboxViewState extends State<MessagesInboxView> {
                           ],
                         ),
                       )
-                    : Padding(
-                        padding: EdgeInsets.only(bottom: dockClearance),
+                    : AppDockSafePadding(
                         child: _empty(context),
                       ))
-              : ListView(
-                  padding: EdgeInsets.only(
-                    left: context.sp(theme.spacing.sm),
-                    right: context.sp(theme.spacing.sm),
-                    bottom: context.sp(theme.spacing.xl) + dockClearance,
-                  ),
-                  children: <Widget>[
+              : RefreshIndicator(
+                  onRefresh: () async {
+                    await repo.fetchFromSupabase();
+                  },
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: EdgeInsets.only(
+                      left: context.sp(theme.spacing.sm),
+                      right: context.sp(theme.spacing.sm),
+                      bottom: context.sp(theme.spacing.xl) + dockClearance,
+                    ),
+                    children: <Widget>[
                     if (showPinned && unreadTotal > 0)
                       _unreadSummary(context, unreadTotal, unreadChats),
                     if (live.isNotEmpty &&
@@ -190,6 +196,7 @@ class _MessagesInboxViewState extends State<MessagesInboxView> {
                     ],
                   ],
                 ),
+              ),
         ),
       ],
     );
@@ -238,8 +245,10 @@ class _MessagesInboxViewState extends State<MessagesInboxView> {
 
   Widget _presenceStrip(BuildContext context, List<MessageThread> live) {
     final UiTheme theme = context.ui;
+    final double textScale =
+        MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.8);
     return SizedBox(
-      height: context.sz(92),
+      height: context.sz(92) * textScale,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: EdgeInsets.symmetric(
@@ -398,9 +407,13 @@ class _MessagesInboxViewState extends State<MessagesInboxView> {
                     children: <Widget>[
                       Row(
                         children: <Widget>[
-                          Text(
-                            'Message requests',
-                            style: context.uiText.bodyStrong,
+                          Flexible(
+                            child: Text(
+                              'Message requests',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.uiText.bodyStrong,
+                            ),
                           ),
                           SizedBox(width: context.sp(theme.spacing.xs)),
                           UiBadge(

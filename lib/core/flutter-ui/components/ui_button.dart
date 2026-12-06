@@ -200,14 +200,16 @@ class UiButton extends StatelessWidget {
                   ? Duration.zero
                   : theme.motion.fast,
               curve: theme.motion.curve,
-              height: h,
               width: compactLabel ? h : null,
               padding: compactLabel
                   ? EdgeInsets.zero
                   : (style?.padding ?? size.padding(ctx, density: density)),
               constraints: compactLabel
-                  ? null
-                  : BoxConstraints(minWidth: ctx.sz(theme.sizes.minTapTarget)),
+                  ? BoxConstraints(minWidth: h, minHeight: h)
+                  : BoxConstraints(
+                      minWidth: ctx.sz(theme.sizes.minTapTarget),
+                      minHeight: h,
+                    ),
               decoration: BoxDecoration(
                 color: st.gradient == null ? st.background : null,
                 gradient: st.gradient,
@@ -235,6 +237,7 @@ class UiButton extends StatelessWidget {
                         widthFactor: autoAlignLeft && !effectiveFullWidth
                             ? 1.0
                             : null,
+                        heightFactor: 1.0,
                         child: _content(
                           ctx,
                           st,
@@ -245,6 +248,7 @@ class UiButton extends StatelessWidget {
                       )
                     : Center(
                         widthFactor: effectiveFullWidth ? null : 1.0,
+                        heightFactor: 1.0,
                         child: _content(
                           ctx,
                           st,

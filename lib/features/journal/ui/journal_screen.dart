@@ -1123,16 +1123,18 @@ class JournalScreenState extends State<JournalScreen> {
     final double profitFactor = grossLosses > 0
         ? (grossWins / grossLosses)
         : (grossWins > 0 ? 99.0 : 0.0);
-    final String pfRating = profitFactor >= 2.0
-        ? 'Excellent'
-        : (profitFactor >= 1.5
-              ? 'Good'
-              : (profitFactor >= 1.0 ? 'Moderate' : 'Underperforming'));
+    final String pfRating = periodTrades.isEmpty
+        ? 'No trades'
+        : (profitFactor >= 2.0
+              ? 'Excellent'
+              : (profitFactor >= 1.5
+                    ? 'Good'
+                    : (profitFactor >= 1.0 ? 'Moderate' : 'Underperforming')));
 
     final int scoredCount = periodTrades
         .where((AppTrade t) => t.psychologyScore != null)
         .length;
-    final double disciplineScore = scoredCount > 0
+    final double? disciplineScore = scoredCount > 0
         ? (periodTrades
                       .where((AppTrade t) => t.psychologyScore != null)
                       .fold(
@@ -1141,7 +1143,7 @@ class JournalScreenState extends State<JournalScreen> {
                       ) /
                   (scoredCount * 10)) *
               100
-        : 82.0;
+        : null;
     final int mistakeTagsCount = periodTrades.where((AppTrade t) {
       return t.tags.any((String tag) {
         final String low = tag.toLowerCase();
@@ -1187,12 +1189,16 @@ class JournalScreenState extends State<JournalScreen> {
     final DeskStatCardData card4 = DeskStatCardData(
       key: _disciplineStatKey,
       title: 'Execution Discipline',
-      value: '${disciplineScore.round()}%',
-      valueColor: colors.warning,
+      value: disciplineScore != null ? '${disciplineScore.round()}%' : '—',
+      valueColor: disciplineScore != null
+          ? colors.warning
+          : colors.foregroundMuted,
       secondary: mistakeTagsCount > 0
           ? '$mistakeTagsCount Revenge Tag'
-          : 'Checklist Done',
-      secondaryColor: colors.warning,
+          : (disciplineScore != null ? 'Checklist Done' : 'No scored trades'),
+      secondaryColor: disciplineScore != null
+          ? colors.warning
+          : colors.foregroundMuted,
       subtitle: 'Checklist compliance rate',
     );
 
@@ -1527,8 +1533,6 @@ class JournalScreenState extends State<JournalScreen> {
             children: <Widget>[
               Expanded(flex: 3, child: buildMonthNavigator(isMobile: true)),
               SizedBox(width: context.sp(theme.spacing.xs)),
-              buildViewToggle(),
-              SizedBox(width: context.sp(theme.spacing.xs)),
               Expanded(flex: 2, child: buildSortDropdown(isMobile: true)),
             ],
           ),
@@ -1554,10 +1558,12 @@ class JournalScreenState extends State<JournalScreen> {
 
         // Filter Pills Row
         if (isDesktop)
-          Row(
+          Wrap(
             key: _outcomesKey,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            crossAxisAlignment: CrossAxisAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: context.sp(theme.spacing.sm),
+            runSpacing: context.sp(theme.spacing.xs),
             children: <Widget>[outcomePills, dropdownFilters],
           )
         else

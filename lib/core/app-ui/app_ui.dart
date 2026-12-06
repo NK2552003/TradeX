@@ -59,13 +59,20 @@ export 'blocks/desk_feature_scaffold.dart';
 export 'blocks/linking_blocks.dart';
 export 'blocks/journal_note_blocks.dart';
 export 'blocks/strategy_note_blocks.dart';
+export 'blocks/review_blocks.dart';
+export 'blocks/trader_notify_blocks.dart';
+export 'blocks/notification_blocks.dart';
 
 // Shell
+export 'shell/app_compact_bottom_sheet.dart';
 export 'shell/app_floating_tab_shell.dart';
 export 'shell/app_quiet_dock.dart'
     show
         AppMobileDockMetrics,
+        AppDockChromeBuilder,
+        AppDockChromeScope,
         AppDockRevealEdge,
+        AppDockSafePadding,
         AppDockVisibility,
         AppDockSyncedFab,
         AppQuietDockScaffold;

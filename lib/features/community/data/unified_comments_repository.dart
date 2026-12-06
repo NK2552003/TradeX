@@ -93,6 +93,17 @@ class UnifiedCommentsRepositoryImpl implements UnifiedCommentsRepository {
     required String entityType,
     required String entityId,
   }) async {
+    return (await _fetchCommentsOrNull(
+          entityType: entityType,
+          entityId: entityId,
+        )) ??
+        const <CommunityComment>[];
+  }
+
+  Future<List<CommunityComment>?> _fetchCommentsOrNull({
+    required String entityType,
+    required String entityId,
+  }) async {
     if (!SupabaseConfig.isConfigured) return const <CommunityComment>[];
 
     try {
@@ -218,7 +229,7 @@ class UnifiedCommentsRepositoryImpl implements UnifiedCommentsRepository {
       return assembled;
     } catch (e) {
       debugPrint('[UnifiedCommentsRepository] fetchComments error: $e');
-      return const <CommunityComment>[];
+      return null;
     }
   }
 
@@ -231,15 +242,24 @@ class UnifiedCommentsRepositoryImpl implements UnifiedCommentsRepository {
     RealtimeChannel? channel;
     Timer? debounce;
 
+    bool hasEmitted = false;
     Future<void> emitLatest() async {
       if (controller.isClosed) return;
-      final list = await fetchComments(
+      final list = await _fetchCommentsOrNull(
         entityType: entityType,
         entityId: entityId,
       );
-      if (!controller.isClosed) {
-        controller.add(list);
+      if (controller.isClosed) return;
+      if (list == null) {
+        // Preserve already-rendered comments on transient fetch errors.
+        if (!hasEmitted) {
+          hasEmitted = true;
+          controller.add(const <CommunityComment>[]);
+        }
+        return;
       }
+      hasEmitted = true;
+      controller.add(list);
     }
 
     controller.onListen = () {

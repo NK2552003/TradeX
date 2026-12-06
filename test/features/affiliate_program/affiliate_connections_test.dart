@@ -1,5 +1,6 @@
 import 'package:alphajournal/core/privacy/consent_preferences.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -48,6 +49,7 @@ void main() {
   late bool savedAllowDemo;
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
     savedAllowDemo = CustomerDataPolicy.allowDemo;
     CustomerDataPolicy.allowDemo = true;
   });

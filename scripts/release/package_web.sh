@@ -27,13 +27,19 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
   python3 scripts/prepare_client_config.py
   python3 scripts/generate_app_update_manifest.py --platform web --check
   flutter pub get
+  WEB_DEFINES=(
+    "--dart-define=APP_SEMVER_VERSION=${VERSION}"
+    "--dart-define=APP_BUILD_NUMBER=${BUILD_NUMBER}"
+  )
+  if [[ -n "${WEB_PUSH_PUBLIC_KEY:-}" ]]; then
+    WEB_DEFINES+=("--dart-define=WEB_PUSH_PUBLIC_KEY=${WEB_PUSH_PUBLIC_KEY}")
+  fi
   flutter build web --release \
     --no-source-maps \
     --tree-shake-icons \
     --build-name="$VERSION" \
     --build-number="$BUILD_NUMBER" \
-    --dart-define="APP_SEMVER_VERSION=${VERSION}" \
-    --dart-define="APP_BUILD_NUMBER=${BUILD_NUMBER}"
+    "${WEB_DEFINES[@]}"
 fi
 
 WEB_DIR="$ROOT_DIR/build/web"

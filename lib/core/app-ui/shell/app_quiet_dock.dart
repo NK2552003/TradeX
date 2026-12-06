@@ -76,12 +76,227 @@ class AppMobileDockMetrics {
   }
 }
 
+/// Ambient chrome metrics exposed by [AppShell] inside dock-shell layouts so
+/// fixed bottom bars (composers, editor toolbars, toasts) can clear the active
+/// floating dock when visible AND know the real OS keyboard inset even after
+/// [AppShell] strips `MediaQuery.viewInsets.bottom` for the shell scaffold.
+class AppDockChromeScope extends InheritedWidget {
+  const AppDockChromeScope({
+    super.key,
+    required this.dockVisible,
+    required this.dockBottomInset,
+    required this.keyboardInset,
+    required super.child,
+  });
+
+  static const Duration hideDuration = Duration(milliseconds: 220);
+  static const Duration revealDuration = Duration(milliseconds: 260);
+  static const Curve hideCurve = Curves.easeInCubic;
+  static const Curve revealCurve = Curves.easeOutCubic;
+
+  final bool dockVisible;
+  final double dockBottomInset;
+  final double keyboardInset;
+
+  static AppDockChromeScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppDockChromeScope>();
+
+  /// Extra bottom inset (excluding `MediaQuery.padding.bottom`) required to sit
+  /// cleanly above the floating bottom dock when it is currently displayed.
+  ///
+  /// When [respectScrollHide] is true (default), collapses to `0.0` while
+  /// [AppDockVisibility.hidden] is true so pinned bottom bars expand smoothly
+  /// to cover the bottom edge as the dock hides on scroll.
+  static double bottomInsetOf(
+    BuildContext context, {
+    bool respectScrollHide = true,
+  }) {
+    final AppDockChromeScope? scope = maybeOf(context);
+    if (scope == null || !scope.dockVisible) return 0.0;
+    if (respectScrollHide && AppDockVisibility.hidden.value) return 0.0;
+    return scope.dockBottomInset;
+  }
+
+  /// Effective transition duration synced with [AppQuietDockScaffold]'s dock
+  /// hide/reveal animation. Returns [Duration.zero] when [immediate] is true
+  /// (e.g. keyboard open) or reduced motion is enabled.
+  static Duration transitionDurationOf(
+    BuildContext context, {
+    required bool hiding,
+    bool immediate = false,
+  }) {
+    if (immediate || MediaQuery.disableAnimationsOf(context)) {
+      return Duration.zero;
+    }
+    return hiding ? hideDuration : revealDuration;
+  }
+
+  /// Effective easing curve synced with [AppQuietDockScaffold].
+  static Curve transitionCurve({required bool hiding}) =>
+      hiding ? hideCurve : revealCurve;
+
+  /// Real keyboard `viewInsets.bottom` captured before [AppShell] removes it.
+  static double keyboardInsetOf(BuildContext context) {
+    final AppDockChromeScope? scope = maybeOf(context);
+    if (scope != null) return scope.keyboardInset;
+    return MediaQuery.viewInsetsOf(context).bottom;
+  }
+
+  @override
+  bool updateShouldNotify(AppDockChromeScope oldWidget) =>
+      dockVisible != oldWidget.dockVisible ||
+      dockBottomInset != oldWidget.dockBottomInset ||
+      keyboardInset != oldWidget.keyboardInset;
+}
+
 /// Shared visibility state for the floating mobile dock so every floating
 /// action button (left search/writing desk, right compose/copilot, right
-/// workspace `+`) hides and reveals in lockstep on scroll.
+/// workspace `+`), pinned composer, editor overlay, and toast hides and
+/// reveals in lockstep on scroll or dock close.
 class AppDockVisibility {
   AppDockVisibility._();
-  static final ValueNotifier<bool> hidden = ValueNotifier<bool>(false);
+
+  static final ValueNotifier<bool> hidden = ValueNotifier<bool>(false)
+    ..addListener(_sync);
+
+  static final ValueNotifier<bool> active = ValueNotifier<bool>(false)
+    ..addListener(_sync);
+
+  /// True whenever the floating dock is either scroll-hidden OR closed/absent
+  /// (e.g. keyboard open, thread screen with `hideMobileDock`, auth routes).
+  static final ValueNotifier<bool> chromeHidden = ValueNotifier<bool>(true);
+
+  static int _activeDockCount = 0;
+
+  static void _registerActive(bool isActive) {
+    _activeDockCount = (_activeDockCount + (isActive ? 1 : -1)).clamp(0, 999);
+    final bool next = _activeDockCount > 0;
+    if (active.value != next) {
+      active.value = next;
+    }
+  }
+
+  static void _sync() {
+    final bool next = !active.value || hidden.value;
+    if (chromeHidden.value != next) {
+      chromeHidden.value = next;
+    }
+  }
+}
+
+/// Rebuilds only its local subtree when [AppDockVisibility.hidden] or
+/// [AppDockChromeScope] changes, providing the current animated dock inset,
+/// duration, and easing curve.
+///
+/// Scroll-driven hide/reveal transitions animate in lockstep with
+/// [AppQuietDockScaffold] (`220ms easeInCubic` / `260ms easeOutCubic`), while
+/// shell-level `dockVisible` switches (keyboard open/dismiss, `hideMobileDock`)
+/// update immediately so pinned composers never lag behind the keyboard or
+/// briefly sit under a synchronously reappearing dock.
+class AppDockChromeBuilder extends StatefulWidget {
+  const AppDockChromeBuilder({
+    super.key,
+    required this.builder,
+    this.enabled = true,
+    this.child,
+  });
+
+  final bool enabled;
+  final Widget? child;
+  final Widget Function(
+    BuildContext context,
+    double dockInset,
+    Duration duration,
+    Curve curve,
+    Widget? child,
+  )
+  builder;
+
+  @override
+  State<AppDockChromeBuilder> createState() => _AppDockChromeBuilderState();
+}
+
+class _AppDockChromeBuilderState extends State<AppDockChromeBuilder> {
+  bool? _lastDockVisible;
+  bool? _lastScrollHidden;
+  bool _animateTransition = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final AppDockChromeScope? scope = AppDockChromeScope.maybeOf(context);
+    final double viewInset = MediaQuery.viewInsetsOf(context).bottom;
+    final double rawKeyboard = scope?.keyboardInset ?? viewInset;
+    final bool keyboardOpen = rawKeyboard > 0 || viewInset > 0;
+    final bool dockVisible = widget.enabled && (scope?.dockVisible ?? false);
+    return ValueListenableBuilder<bool>(
+      valueListenable: AppDockVisibility.hidden,
+      child: widget.child,
+      builder: (BuildContext ctx, bool scrollHidden, Widget? cachedChild) {
+        if (_lastDockVisible != null && _lastDockVisible != dockVisible) {
+          _animateTransition = false;
+        } else if (_lastScrollHidden != null &&
+            _lastScrollHidden != scrollHidden) {
+          _animateTransition = true;
+        }
+        _lastDockVisible = dockVisible;
+        _lastScrollHidden = scrollHidden;
+
+        final bool dockRevealed = dockVisible && !scrollHidden;
+        final double dockInset = dockRevealed
+            ? (scope?.dockBottomInset ?? 0.0)
+            : 0.0;
+        final bool hiding = !dockRevealed;
+        final Duration duration = AppDockChromeScope.transitionDurationOf(
+          ctx,
+          hiding: hiding,
+          immediate: keyboardOpen || !_animateTransition,
+        );
+        final Curve curve = AppDockChromeScope.transitionCurve(hiding: hiding);
+        return widget.builder(ctx, dockInset, duration, curve, cachedChild);
+      },
+    );
+  }
+}
+
+/// Adds animated bottom clearance above the floating dock when revealed and
+/// smoothly collapses to [basePadding] when the dock hides on scroll or closes
+/// so bottom composers and surfaces cover the bottom edge cleanly.
+class AppDockSafePadding extends StatelessWidget {
+  const AppDockSafePadding({
+    super.key,
+    required this.child,
+    this.basePadding = EdgeInsets.zero,
+    this.enabled = true,
+  });
+
+  final EdgeInsets basePadding;
+  final bool enabled;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppDockChromeBuilder(
+      enabled: enabled,
+      child: child,
+      builder:
+          (
+            BuildContext ctx,
+            double dockInset,
+            Duration duration,
+            Curve curve,
+            Widget? cachedChild,
+          ) {
+            return AnimatedPadding(
+              duration: duration,
+              curve: curve,
+              padding: basePadding.copyWith(
+                bottom: basePadding.bottom + dockInset,
+              ),
+              child: cachedChild,
+            );
+          },
+    );
+  }
 }
 
 /// Edge from which a dock-synced floating control enters and exits on scroll.
@@ -283,10 +498,24 @@ class _AppQuietDockScaffoldState extends State<AppQuietDockScaffold>
   final Set<int> _visited = <int>{};
   bool _menuOpen = false;
   bool _dockHidden = false;
+  bool _registeredActive = false;
   double _scrollDelta = 0.0;
+  double _viewportAtHide = 0.0;
 
   static const double _hideThreshold = 28.0;
   static const double _revealThreshold = 16.0;
+
+  void _syncActiveRegistration(bool shouldBeActive, {bool defer = true}) {
+    if (_registeredActive == shouldBeActive) return;
+    _registeredActive = shouldBeActive;
+    if (defer) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        AppDockVisibility._registerActive(shouldBeActive);
+      });
+    } else {
+      AppDockVisibility._registerActive(shouldBeActive);
+    }
+  }
 
   @override
   void initState() {
@@ -298,10 +527,16 @@ class _AppQuietDockScaffoldState extends State<AppQuietDockScaffold>
     _visited.add(_index);
     _controller.handler = _select;
     _pageController = PageController(initialPage: _index);
+    _syncActiveRegistration(widget.theme.height > 0);
   }
 
-  void _setDockHidden(bool hidden, {bool immediate = false}) {
+  void _setDockHidden(
+    bool hidden, {
+    bool immediate = false,
+    double? viewportDimension,
+  }) {
     if (_dockHidden == hidden) return;
+    _viewportAtHide = hidden ? (viewportDimension ?? 0.0) : 0.0;
     setState(() => _dockHidden = hidden);
     AppDockVisibility.hidden.value = hidden;
     final bool reduced =
@@ -318,14 +553,20 @@ class _AppQuietDockScaffoldState extends State<AppQuietDockScaffold>
   @override
   void didUpdateWidget(covariant AppQuietDockScaffold oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _syncActiveRegistration(widget.theme.height > 0);
     if (widget.activeDestination != oldWidget.activeDestination ||
         widget.theme.height != oldWidget.theme.height) {
       _scrollDelta = 0.0;
+      _viewportAtHide = 0.0;
       _menuOpen = false;
       if (_dockHidden) {
         _dockHidden = false;
-        AppDockVisibility.hidden.value = false;
         _dockAnim.forward();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_dockHidden && AppDockVisibility.hidden.value) {
+            AppDockVisibility.hidden.value = false;
+          }
+        });
       }
     }
     if (widget.controller != oldWidget.controller) {
@@ -338,7 +579,12 @@ class _AppQuietDockScaffoldState extends State<AppQuietDockScaffold>
 
   @override
   void dispose() {
-    AppDockVisibility.hidden.value = false;
+    _syncActiveRegistration(false);
+    if (AppDockVisibility.hidden.value) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        AppDockVisibility.hidden.value = false;
+      });
+    }
     _dockAnim.dispose();
     if (_controller.handler == _select) _controller.handler = null;
     if (widget.controller == null) _controller.dispose();
@@ -401,8 +647,35 @@ class _AppQuietDockScaffoldState extends State<AppQuietDockScaffold>
       return false;
     }
     final metrics = notification.metrics;
+    final bool reversed = metrics.axisDirection == AxisDirection.up;
+
+    // Allow users to pull back down at the start edge (Android clamping or iOS
+    // bounce) to reveal the dock even after a borderline-height pane expanded
+    // to fit the full viewport while the dock was hidden.
+    if (_dockHidden &&
+        notification is OverscrollNotification &&
+        ((reversed && notification.overscroll > 8.0) ||
+            (!reversed && notification.overscroll < -8.0))) {
+      _scrollDelta = 0.0;
+      _setDockHidden(false);
+      return false;
+    }
+
+    // Ignore layout-driven scroll clamp adjustments while the dock hide/reveal
+    // animation expands or contracts pinned bottom chrome (prevents ping-pong).
+    if (_dockAnim.isAnimating &&
+        notification is ScrollUpdateNotification &&
+        notification.dragDetails == null) {
+      return false;
+    }
+
     if (metrics.maxScrollExtent <= metrics.minScrollExtent + 32) {
-      if (_dockHidden) _setDockHidden(false);
+      final bool expandedByDockHide =
+          _dockHidden &&
+          (_dockAnim.isAnimating ||
+              (_viewportAtHide > 0 &&
+                  metrics.viewportDimension > _viewportAtHide + 1.0));
+      if (_dockHidden && !expandedByDockHide) _setDockHidden(false);
       return false;
     }
     if (notification is ScrollEndNotification) {
@@ -413,7 +686,6 @@ class _AppQuietDockScaffoldState extends State<AppQuietDockScaffold>
     final double? delta = notification.scrollDelta;
     if (delta == null || delta == 0) return false;
 
-    final bool reversed = metrics.axisDirection == AxisDirection.up;
     final double effectiveDelta = reversed ? -delta : delta;
     final double distanceFromStart = reversed
         ? metrics.maxScrollExtent - metrics.pixels
@@ -425,8 +697,16 @@ class _AppQuietDockScaffoldState extends State<AppQuietDockScaffold>
       return false;
     }
 
-    // Ignore overscroll bounce past either edge.
-    if (metrics.outOfRange) return false;
+    // Reveal on iOS bounce past the start edge; ignore other overscroll bounce.
+    if (metrics.outOfRange) {
+      if (_dockHidden &&
+          ((reversed && metrics.pixels > metrics.maxScrollExtent + 8.0) ||
+              (!reversed && metrics.pixels < metrics.minScrollExtent - 8.0))) {
+        _scrollDelta = 0.0;
+        _setDockHidden(false);
+      }
+      return false;
+    }
 
     if ((effectiveDelta > 0 && _scrollDelta < 0) ||
         (effectiveDelta < 0 && _scrollDelta > 0)) {
@@ -436,7 +716,7 @@ class _AppQuietDockScaffoldState extends State<AppQuietDockScaffold>
 
     if (!_dockHidden && _scrollDelta >= _hideThreshold) {
       _scrollDelta = 0.0;
-      _setDockHidden(true);
+      _setDockHidden(true, viewportDimension: metrics.viewportDimension);
     } else if (_dockHidden && _scrollDelta <= -_revealThreshold) {
       _scrollDelta = 0.0;
       _setDockHidden(false);
@@ -518,18 +798,22 @@ class _AppQuietDockScaffoldState extends State<AppQuietDockScaffold>
             Positioned(
               left: 16,
               right: 16,
+              top: MediaQuery.paddingOf(context).top + 12,
               bottom:
                   t.height +
                   t.margin * 2 +
                   MediaQuery.paddingOf(context).bottom,
-              child: Center(
+              child: Align(
+                alignment: Alignment.bottomCenter,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 460),
-                  child: _FrostedQuickGrid(
-                    action: action,
-                    theme: t,
-                    lockedIndices: widget.lockedCenterIndices,
-                    onClose: () => setState(() => _menuOpen = false),
+                  child: SingleChildScrollView(
+                    child: _FrostedQuickGrid(
+                      action: action,
+                      theme: t,
+                      lockedIndices: widget.lockedCenterIndices,
+                      onClose: () => setState(() => _menuOpen = false),
+                    ),
                   ),
                 ),
               ),

@@ -67,6 +67,8 @@ class _MarketSectorHeatmapCardState extends State<MarketSectorHeatmapCard> {
     ('Utilities', 1.90, 'utilities'),
   ];
 
+  bool _hasLiveSectors = false;
+
   @override
   void initState() {
     super.initState();
@@ -77,6 +79,7 @@ class _MarketSectorHeatmapCardState extends State<MarketSectorHeatmapCard> {
   @override
   void didUpdateWidget(covariant MarketSectorHeatmapCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_hasLiveSectors) return;
     if (oldWidget.instruments != widget.instruments ||
         oldWidget.instruments.length != widget.instruments.length) {
       if (mounted) {
@@ -120,19 +123,10 @@ class _MarketSectorHeatmapCardState extends State<MarketSectorHeatmapCard> {
             final first = inst.spark.first;
             if (first > 0) return ((inst.price - first) / first) * 100;
           }
-          return inst.changePercent * 3.5;
+          return inst.changePercent;
         }).toList();
         ytdReturn =
             ytdList.fold<double>(0.0, (sum, y) => sum + y) / ytdList.length;
-      } else if (widget.instruments.isNotEmpty) {
-        final totalMkt =
-            widget.instruments.fold<double>(
-              0.0,
-              (sum, i) => sum + i.changePercent,
-            ) /
-            widget.instruments.length;
-        dayReturn = totalMkt;
-        ytdReturn = totalMkt * 3.5;
       }
 
       return SectorPerformanceItem(
@@ -147,8 +141,13 @@ class _MarketSectorHeatmapCardState extends State<MarketSectorHeatmapCard> {
 
   Future<void> _fetchLiveSectors() async {
     final live = await YahooFinanceService.instance.fetchSectors();
-    if (live.isNotEmpty && live.any((s) => s.dayReturn != 0.0) && mounted) {
-      setState(() => _sectorsList = live);
+    if (live.isNotEmpty &&
+        live.any((s) => s.isLive || s.dayReturn != 0.0) &&
+        mounted) {
+      setState(() {
+        _hasLiveSectors = live.any((s) => s.isLive);
+        _sectorsList = live;
+      });
     }
   }
 

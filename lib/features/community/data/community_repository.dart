@@ -622,7 +622,18 @@ class CommunityRepository extends ChangeNotifier {
   }
 
   void _onVisibilityChanged(bool isVisible) {
-    if (_disposed || !isVisible) return;
+    if (_disposed) return;
+    if (!isVisible) {
+      _newPostsPollTimer?.cancel();
+      _newPostsPollTimer = null;
+      return;
+    }
+    if (_newPostsWatchers > 0 && _newPostsPollTimer == null) {
+      _startNewPostsPollTimer();
+    }
+    if (SupabaseConfig.isConfigured && !_isRealtimeConnected) {
+      _resubscribeRealtimeOnResume();
+    }
     if (_pendingRealtimeRefresh) {
       _pendingRealtimeRefresh = false;
       _scheduleRealtimeRefresh();
@@ -631,6 +642,35 @@ class CommunityRepository extends ChangeNotifier {
         (SupabaseConfig.isConfigured || enablePollingWithoutSupabase)) {
       unawaited(checkForNewPosts());
       unawaited(syncVisiblePostCounters());
+    }
+  }
+
+  void _resubscribeRealtimeOnResume() {
+    if (_disposed || !SupabaseConfig.isConfigured) return;
+    final client = SupabaseConfig.client;
+    if (client == null) return;
+    final oldFeed = _realtimeChannel;
+    final oldFollows = _followsChannel;
+    final oldNotifs = _notificationsChannel;
+    final String? activeCommentsPost = _activeCommentsPostId;
+    _realtimeChannel = null;
+    _followsChannel = null;
+    _notificationsChannel = null;
+    _subscribedToRealtime = false;
+    if (oldFeed != null) {
+      unawaited(client.removeChannel(oldFeed).catchError((_) => ''));
+    }
+    if (oldFollows != null) {
+      unawaited(client.removeChannel(oldFollows).catchError((_) => ''));
+    }
+    if (oldNotifs != null) {
+      unawaited(client.removeChannel(oldNotifs).catchError((_) => ''));
+    }
+    _initRealtime();
+    subscribeToRealtimeNotifications();
+    if (activeCommentsPost != null) {
+      unwatchPostComments();
+      watchPostComments(activeCommentsPost);
     }
   }
 
@@ -1254,6 +1294,7 @@ class CommunityRepository extends ChangeNotifier {
       }
       final Map<String, CommunityPost> refreshedContent =
           <String, CommunityPost>{};
+      final Set<String> fetchedContentIds = <String>{};
       final List<String> contentIds = contentChangedIds.toList(
         growable: false,
       );
@@ -1270,6 +1311,7 @@ class CommunityRepository extends ChangeNotifier {
             limit: chunk.length,
             postIds: chunk,
           );
+          fetchedContentIds.addAll(chunk);
           for (final CommunityPost post in page.posts) {
             refreshedContent[post.id] = post;
           }
@@ -1310,8 +1352,14 @@ class CommunityRepository extends ChangeNotifier {
         final CommunityPost? refreshed = refreshedContent[p.id];
         if (contentChangedIds.contains(p.id)) {
           if (refreshed == null) {
-            removedPostIds.add(p.id);
-            changed = true;
+            if (fetchedContentIds.contains(p.id)) {
+              removedPostIds.add(p.id);
+              changed = true;
+            } else {
+              // Chunk fetch failed transiently (e.g. mobile network drop);
+              // keep the existing post instead of deleting it.
+              nextPosts.add(p);
+            }
             continue;
           }
           nextPosts.add(refreshed);
@@ -1582,10 +1630,10 @@ class CommunityRepository extends ChangeNotifier {
       fetched = await _fetchCommentsQuery(
         postId: postId,
         afterCreatedAt: existingFlat.isNotEmpty ? newestCommentAt : null,
+        rethrowOnError: true,
       );
     } catch (e) {
       debugPrint('[CommunityRepository] ensureCommentsLoaded($postId) error: $e');
-      _commentsSyncedAtByPost[postId] = DateTime.now().toUtc();
       return commentsForPost(postId);
     }
     if (_disposed) return commentsForPost(postId);
@@ -1637,6 +1685,7 @@ class CommunityRepository extends ChangeNotifier {
     required String postId,
     DateTime? afterCreatedAt,
     List<String>? commentIds,
+    bool rethrowOnError = false,
   }) async {
     final client = SupabaseConfig.client;
     if (client == null) return const <CommunityComment>[];
@@ -1751,6 +1800,7 @@ class CommunityRepository extends ChangeNotifier {
       return out;
     } catch (e) {
       debugPrint('[CommunityRepository] _fetchCommentsQuery error: $e');
+      if (rethrowOnError) rethrow;
       return const <CommunityComment>[];
     }
   }
@@ -4390,6 +4440,15 @@ class CommunityRepository extends ChangeNotifier {
   static const Duration _leaderboardCacheTtl = Duration(minutes: 5);
   static const String _notificationSelectColumns =
       'id, actor_id, type, category, title, body, data, read, read_at, created_at';
+  static const String _notificationSelectColumnsV2 =
+      'id, actor_id, type, category, title, body, data, read, read_at, created_at, target_kind, target_id, deep_link, group_key, actor_count, secondary_actor_ids, image_url, priority, archived_at';
+  bool _notificationsHasMore = true;
+  bool _loadingMoreNotifications = false;
+  final Map<String, TraderNotifyPreference> _traderNotifyPrefs =
+      <String, TraderNotifyPreference>{};
+
+  bool get hasMoreNotifications => _notificationsHasMore;
+  bool get loadingMoreNotifications => _loadingMoreNotifications;
   final Set<String> _privateStatsAuthorIds = <String>{};
   List<CommunityNewsItem> _news = <CommunityNewsItem>[];
   List<CommunityTrendItem> _trending = <CommunityTrendItem>[];
@@ -4871,9 +4930,11 @@ class CommunityRepository extends ChangeNotifier {
   }
 
   List<CommunityTrendItem> get trending => _trending;
-  List<CommunityNotificationItem> get notifications => _notifications;
+  List<CommunityNotificationItem> get notifications =>
+      _notifications.where((n) => !n.isArchived).toList(growable: false);
   bool get pushNotificationsPromptVisible => _pushNotificationsPromptVisible;
-  int get unreadNotifications => _notifications.where((n) => !n.read).length;
+  int get unreadNotifications =>
+      _notifications.where((n) => !n.read && !n.isArchived).length;
 
   Set<String> get mutedUsers => _mutedUsers;
   Set<String> get blockedUsers => _blockedUsers;
@@ -5472,6 +5533,7 @@ class CommunityRepository extends ChangeNotifier {
         _followingPosts = restore(_followingPosts);
         _signalPosts = restore(_signalPosts);
         _bookmarkedPosts = restore(_bookmarkedPosts);
+        _schedulePersistCache();
         if (!_disposed) notifyListeners();
       }
       debugPrint('[CommunityRepository] Reaction could not be saved: $error');
@@ -6642,7 +6704,15 @@ class CommunityRepository extends ChangeNotifier {
           postId,
           removedCount,
         );
-        notifyListeners();
+        unawaited(
+          StaleCacheStore.write(
+            '$_commentsCacheNamespacePrefix$postId',
+            actor: actor,
+            data: CommunityCacheCodec.encodeCommentsBounded(updated),
+          ),
+        );
+        _schedulePersistCache();
+        if (!_disposed) notifyListeners();
       }
     }
   }
@@ -7208,6 +7278,7 @@ class CommunityRepository extends ChangeNotifier {
   void votePoll(String postId, int optionIndex) {
     CommunityPoll? targetPoll;
     CommunityPollOption? chosenOption;
+    bool removedVote = false;
 
     _forYouPosts = _forYouPosts.map((p) {
       if (p.id != postId || p.poll == null) return p;
@@ -7219,6 +7290,7 @@ class CommunityRepository extends ChangeNotifier {
         final currentIndices = List<int>.from(poll.votedOptionIndices);
         final opt = updatedOptions[optionIndex];
         if (currentIndices.contains(optionIndex)) {
+          removedVote = true;
           currentIndices.remove(optionIndex);
           updatedOptions[optionIndex] = opt.copyWith(
             votes: (opt.votes - 1).clamp(0, 999999),
@@ -7272,18 +7344,32 @@ class CommunityRepository extends ChangeNotifier {
         final client = SupabaseConfig.client!;
         final currentUserId = _resolveUserId();
         if (_isUuid(targetPoll!.id) && _isUuid(chosenOption!.id)) {
-          unawaited(
-            client
-                .from('community_poll_votes')
-                .upsert({
-                  'poll_id': targetPoll!.id,
-                  'option_id': chosenOption!.id,
-                  'user_id': currentUserId,
-                })
-                .catchError((e) {
-                  debugPrint('[CommunityRepository] votePoll error: $e');
-                }),
-          );
+          if (removedVote) {
+            unawaited(
+              client
+                  .from('community_poll_votes')
+                  .delete()
+                  .eq('poll_id', targetPoll!.id)
+                  .eq('option_id', chosenOption!.id)
+                  .eq('user_id', currentUserId)
+                  .catchError((e) {
+                    debugPrint('[CommunityRepository] unvotePoll error: $e');
+                  }),
+            );
+          } else {
+            unawaited(
+              client
+                  .from('community_poll_votes')
+                  .upsert({
+                    'poll_id': targetPoll!.id,
+                    'option_id': chosenOption!.id,
+                    'user_id': currentUserId,
+                  })
+                  .catchError((e) {
+                    debugPrint('[CommunityRepository] votePoll error: $e');
+                  }),
+            );
+          }
         }
       } catch (e) {
         debugPrint('[CommunityRepository] votePoll error: $e');
@@ -8058,14 +8144,12 @@ class CommunityRepository extends ChangeNotifier {
     }
     try {
       final client = SupabaseConfig.client!;
-      final res = await client
-          .from('notifications')
-          .select(_notificationSelectColumns)
-          .eq('user_id', targetUserId)
-          .gt('created_at', newestAt.toIso8601String())
-          .order('created_at', ascending: false)
-          .limit(30);
-      final rows = (res as List).whereType<Map<String, dynamic>>().toList();
+      final rows = await _selectNotificationRows(
+        client,
+        targetUserId: targetUserId,
+        createdAfterIso: newestAt.toIso8601String(),
+        limit: 30,
+      );
       if (rows.isEmpty || _disposed) return;
 
       final items = await _mapNotificationRows(client, rows);
@@ -8149,36 +8233,39 @@ class CommunityRepository extends ChangeNotifier {
       final typeStr =
           (row['type'] ?? row['category'])?.toString().toLowerCase() ??
           'system';
-      final type = switch (typeStr) {
-        'like' => CommunityNotificationType.like,
-        'comment' => CommunityNotificationType.comment,
-        'reply' => CommunityNotificationType.reply,
-        'repost' => CommunityNotificationType.repost,
-        'follow' => CommunityNotificationType.follow,
-        'mention' => CommunityNotificationType.mention,
-        'signal' => CommunityNotificationType.signal,
-        'security' => CommunityNotificationType.security,
-        'trade_execution' => CommunityNotificationType.tradeExecution,
-        'margin_alert' => CommunityNotificationType.marginAlert,
-        'message' => CommunityNotificationType.message,
-        _ => CommunityNotificationType.system,
-      };
+      final type = CommunityNotificationType.fromWire(typeStr);
 
       final data = row['data'] as Map<String, dynamic>? ?? const {};
       final postId = data['post_id']?.toString();
-      final postImage = data['post_image']?.toString();
+      final postImage =
+          row['image_url']?.toString() ?? data['post_image']?.toString();
       final isFollowingBack =
           actor != null && _followedAuthorIds.contains(actor.id);
       final bool isRead =
           row['read'] == true ||
           row['is_read'] == true ||
           row['read_at'] != null;
+      final rawSecondary = row['secondary_actor_ids'];
+      final secondaryIds = rawSecondary is List
+          ? rawSecondary
+              .map((e) => e.toString())
+              .where((s) => s.isNotEmpty)
+              .toList(growable: false)
+          : const <String>[];
+      final secondaryAvatars = secondaryIds
+          .map((id) => actorMap[id]?.avatarUrl)
+          .whereType<String>()
+          .where((u) => u.isNotEmpty)
+          .take(2)
+          .toList(growable: false);
 
       items.add(
         CommunityNotificationItem(
           id: row['id']?.toString() ?? '',
           actor: actor,
           type: type,
+          rawType: typeStr,
+          category: row['category']?.toString(),
           createdAt:
               DateTime.tryParse(row['created_at']?.toString() ?? '') ??
               DateTime.now(),
@@ -8186,7 +8273,17 @@ class CommunityRepository extends ChangeNotifier {
           body: row['body']?.toString(),
           postSnippet: data['post_snippet']?.toString(),
           postId: postId,
-          postImageUrl: postImage,
+          postImageUrl: data['post_image']?.toString(),
+          targetKind: row['target_kind']?.toString(),
+          targetId: row['target_id']?.toString(),
+          deepLink: row['deep_link']?.toString(),
+          groupKey: row['group_key']?.toString(),
+          actorCount: (row['actor_count'] as num?)?.toInt().clamp(1, 9999) ?? 1,
+          secondaryActorIds: secondaryIds,
+          secondaryAvatarUrls: secondaryAvatars,
+          imageUrl: postImage,
+          priority: row['priority']?.toString(),
+          archivedAt: DateTime.tryParse(row['archived_at']?.toString() ?? ''),
           data: data,
           read: isRead,
           isFollowingBack: isFollowingBack,
@@ -8196,6 +8293,48 @@ class CommunityRepository extends ChangeNotifier {
     return items;
   }
 
+  Future<List<Map<String, dynamic>>> _selectNotificationRows(
+    SupabaseClient client, {
+    required String targetUserId,
+    String? createdAfterIso,
+    String? createdBeforeIso,
+    int limit = 50,
+  }) async {
+    try {
+      var query = client
+          .from('notifications')
+          .select(_notificationSelectColumnsV2)
+          .eq('user_id', targetUserId)
+          .isFilter('archived_at', null);
+      if (createdAfterIso != null) {
+        query = query.gt('created_at', createdAfterIso);
+      }
+      if (createdBeforeIso != null) {
+        query = query.lt('created_at', createdBeforeIso);
+      }
+      final res = await query
+          .order('created_at', ascending: false)
+          .limit(limit);
+      return (res as List).whereType<Map<String, dynamic>>().toList();
+    } on PostgrestException catch (error) {
+      if (error.code != '42703' && error.code != 'PGRST204') rethrow;
+      var fallback = client
+          .from('notifications')
+          .select(_notificationSelectColumns)
+          .eq('user_id', targetUserId);
+      if (createdAfterIso != null) {
+        fallback = fallback.gt('created_at', createdAfterIso);
+      }
+      if (createdBeforeIso != null) {
+        fallback = fallback.lt('created_at', createdBeforeIso);
+      }
+      final res = await fallback
+          .order('created_at', ascending: false)
+          .limit(limit);
+      return (res as List).whereType<Map<String, dynamic>>().toList();
+    }
+  }
+
   Future<void> fetchNotificationsFromSupabase() async {
     if (!SupabaseConfig.isConfigured) return;
     try {
@@ -8203,26 +8342,67 @@ class CommunityRepository extends ChangeNotifier {
       final targetUserId = _resolveUserId();
       if (targetUserId.isEmpty) return;
 
-      final res = await client
-          .from('notifications')
-          .select(_notificationSelectColumns)
-          .eq('user_id', targetUserId)
-          .order('created_at', ascending: false)
-          .limit(50);
-
-      final rows = (res as List).whereType<Map<String, dynamic>>().toList();
+      final rows = await _selectNotificationRows(
+        client,
+        targetUserId: targetUserId,
+        limit: 50,
+      );
       final items = await _mapNotificationRows(client, rows);
       if (_disposed) return;
 
-      if (items.isNotEmpty) {
-        _notifications = items;
-        _schedulePersistCache();
-        notifyListeners();
-      }
+      _notificationsHasMore = rows.length >= 50;
+      _notifications = items;
+      _schedulePersistCache();
+      notifyListeners();
     } catch (e) {
       debugPrint(
         '[CommunityRepository] fetchNotificationsFromSupabase error: $e',
       );
+    }
+  }
+
+  Future<void> loadMoreNotifications({int pageSize = 40}) async {
+    if (!SupabaseConfig.isConfigured ||
+        _disposed ||
+        _loadingMoreNotifications ||
+        !_notificationsHasMore ||
+        _notifications.isEmpty) {
+      return;
+    }
+    final targetUserId = _resolveUserId();
+    if (targetUserId.isEmpty) return;
+    _loadingMoreNotifications = true;
+    notifyListeners();
+    try {
+      final oldest = _notifications.last.createdAt.toUtc().toIso8601String();
+      final client = SupabaseConfig.client!;
+      final rows = await _selectNotificationRows(
+        client,
+        targetUserId: targetUserId,
+        createdBeforeIso: oldest,
+        limit: pageSize,
+      );
+      if (_disposed) return;
+      _notificationsHasMore = rows.length >= pageSize;
+      if (rows.isNotEmpty) {
+        final mapped = await _mapNotificationRows(client, rows);
+        final existing = _notifications.map((n) => n.id).toSet();
+        final fresh = mapped
+            .where((n) => n.id.isNotEmpty && !existing.contains(n.id))
+            .toList(growable: false);
+        if (fresh.isNotEmpty) {
+          _notifications = <CommunityNotificationItem>[
+            ..._notifications,
+            ...fresh,
+          ];
+          _schedulePersistCache();
+        }
+      }
+    } catch (e) {
+      debugPrint('[CommunityRepository] loadMoreNotifications error: $e');
+    } finally {
+      _loadingMoreNotifications = false;
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -8278,29 +8458,19 @@ class CommunityRepository extends ChangeNotifier {
                   }
                 } catch (_) {}
               }
+              if (_disposed) return;
 
               final typeStr =
                   newRow['type']?.toString().toLowerCase() ?? 'system';
-              final type = switch (typeStr) {
-                'like' => CommunityNotificationType.like,
-                'comment' => CommunityNotificationType.comment,
-                'reply' => CommunityNotificationType.reply,
-                'repost' => CommunityNotificationType.repost,
-                'follow' => CommunityNotificationType.follow,
-                'mention' => CommunityNotificationType.mention,
-                'signal' => CommunityNotificationType.signal,
-                'security' => CommunityNotificationType.security,
-                'trade_execution' => CommunityNotificationType.tradeExecution,
-                'margin_alert' => CommunityNotificationType.marginAlert,
-                'message' => CommunityNotificationType.message,
-                _ => CommunityNotificationType.system,
-              };
+              final type = CommunityNotificationType.fromWire(typeStr);
 
               final data = newRow['data'] as Map<String, dynamic>? ?? const {};
               final item = CommunityNotificationItem(
                 id: newRow['id']?.toString() ?? const Uuid().v4(),
                 actor: actor,
                 type: type,
+                rawType: typeStr,
+                category: newRow['category']?.toString(),
                 createdAt:
                     DateTime.tryParse(newRow['created_at']?.toString() ?? '') ??
                     DateTime.now(),
@@ -8309,17 +8479,66 @@ class CommunityRepository extends ChangeNotifier {
                 postSnippet: data['post_snippet']?.toString(),
                 postId: data['post_id']?.toString(),
                 postImageUrl: data['post_image']?.toString(),
+                targetKind: newRow['target_kind']?.toString(),
+                targetId: newRow['target_id']?.toString(),
+                deepLink: newRow['deep_link']?.toString(),
+                groupKey: newRow['group_key']?.toString(),
+                actorCount:
+                    (newRow['actor_count'] as num?)?.toInt().clamp(1, 9999) ??
+                    1,
+                imageUrl:
+                    newRow['image_url']?.toString() ??
+                    data['post_image']?.toString(),
+                priority: newRow['priority']?.toString(),
                 data: data,
                 read: false,
                 isFollowingBack:
                     actor != null && _followedAuthorIds.contains(actor.id),
               );
 
+              _notifications.removeWhere((n) => n.id == item.id);
               _notifications.insert(0, item);
               _schedulePersistCache();
               notifyListeners();
 
               onLiveNotificationReceived?.call(item);
+            },
+          )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.update,
+            schema: 'public',
+            table: 'notifications',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'user_id',
+              value: targetUserId,
+            ),
+            callback: (payload) {
+              if (_disposed) return;
+              final updated = payload.newRecord;
+              final id = updated['id']?.toString();
+              if (id == null || id.isEmpty) return;
+              final idx = _notifications.indexWhere((n) => n.id == id);
+              if (idx == -1) return;
+              final existing = _notifications[idx];
+              final isRead =
+                  updated['read'] == true || updated['read_at'] != null;
+              final archived =
+                  DateTime.tryParse(updated['archived_at']?.toString() ?? '');
+              final nextCount =
+                  (updated['actor_count'] as num?)?.toInt().clamp(1, 9999) ??
+                  existing.actorCount;
+              _notifications[idx] = existing.copyWith(
+                title: updated['title']?.toString() ?? existing.title,
+                body: updated['body']?.toString() ?? existing.body,
+                actorCount: nextCount,
+                read: isRead,
+                archivedAt: archived,
+                clearArchivedAt:
+                    archived == null && updated.containsKey('archived_at'),
+              );
+              _schedulePersistCache();
+              notifyListeners();
             },
           )
           .subscribe();
@@ -8383,6 +8602,283 @@ class CommunityRepository extends ChangeNotifier {
         debugPrint('[CommunityRepository] markAllNotificationsRead error: $e');
       }
     }
+  }
+
+  Future<void> markNotificationUnread(String id) async {
+    final idx = _notifications.indexWhere((n) => n.id == id);
+    if (idx != -1) {
+      _notifications[idx] = _notifications[idx].copyWith(read: false);
+      _schedulePersistCache();
+      notifyListeners();
+    }
+    if (!SupabaseConfig.isConfigured) return;
+    try {
+      await SupabaseConfig.client!
+          .from('notifications')
+          .update({'read': false, 'read_at': null})
+          .eq('id', id);
+    } catch (_) {}
+  }
+
+  Future<void> markNotificationsReadByIds(Iterable<String> ids) async {
+    final idSet = ids.where((id) => id.isNotEmpty).toSet();
+    if (idSet.isEmpty) return;
+    _notifications = _notifications
+        .map((n) => idSet.contains(n.id) ? n.copyWith(read: true) : n)
+        .toList();
+    _schedulePersistCache();
+    notifyListeners();
+    if (!SupabaseConfig.isConfigured) return;
+    try {
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      await SupabaseConfig.client!
+          .from('notifications')
+          .update({'read': true, 'read_at': nowIso})
+          .inFilter('id', idSet.toList(growable: false));
+    } catch (_) {}
+  }
+
+  Future<void> archiveNotification(String id) async {
+    final now = DateTime.now().toUtc();
+    final idx = _notifications.indexWhere((n) => n.id == id);
+    if (idx != -1) {
+      _notifications[idx] = _notifications[idx].copyWith(
+        archivedAt: now,
+        read: true,
+      );
+      _schedulePersistCache();
+      notifyListeners();
+    }
+    if (!SupabaseConfig.isConfigured) return;
+    try {
+      final nowIso = now.toIso8601String();
+      await SupabaseConfig.client!
+          .from('notifications')
+          .update({'archived_at': nowIso, 'read': true, 'read_at': nowIso})
+          .eq('id', id);
+    } catch (_) {}
+  }
+
+  Future<void> restoreNotification(String id) async {
+    final idx = _notifications.indexWhere((n) => n.id == id);
+    if (idx != -1) {
+      _notifications[idx] = _notifications[idx].copyWith(clearArchivedAt: true);
+      _schedulePersistCache();
+      notifyListeners();
+    }
+    if (!SupabaseConfig.isConfigured) return;
+    try {
+      await SupabaseConfig.client!
+          .from('notifications')
+          .update({'archived_at': null})
+          .eq('id', id);
+    } catch (_) {}
+  }
+
+  Future<void> archiveReadNotifications() async {
+    final readIds = _notifications
+        .where((n) => n.read && !n.isArchived && n.id.isNotEmpty)
+        .map((n) => n.id)
+        .toList(growable: false);
+    if (readIds.isEmpty) return;
+    final now = DateTime.now().toUtc();
+    _notifications = _notifications
+        .map((n) => n.read ? n.copyWith(archivedAt: now) : n)
+        .toList();
+    _schedulePersistCache();
+    notifyListeners();
+    if (!SupabaseConfig.isConfigured) return;
+    try {
+      await SupabaseConfig.client!
+          .from('notifications')
+          .update({'archived_at': now.toIso8601String()})
+          .inFilter('id', readIds);
+    } catch (_) {}
+  }
+
+  TraderNotifyPreference traderNotifyPreferenceFor(
+    String traderId, {
+    String displayName = '',
+    String handle = '',
+    String? avatarUrl,
+  }) {
+    final existing = _traderNotifyPrefs[traderId];
+    if (existing != null) {
+      return existing.copyWith(
+        displayName: displayName.isNotEmpty ? displayName : null,
+        handle: handle.isNotEmpty ? handle : null,
+        avatarUrl: avatarUrl,
+      );
+    }
+    return TraderNotifyPreference(
+      traderId: traderId,
+      displayName: displayName,
+      handle: handle,
+      avatarUrl: avatarUrl,
+    );
+  }
+
+  Future<TraderNotifyPreference> loadTraderNotifyPreference(
+    String traderId, {
+    String displayName = '',
+    String handle = '',
+    String? avatarUrl,
+  }) async {
+    final fallback = traderNotifyPreferenceFor(
+      traderId,
+      displayName: displayName,
+      handle: handle,
+      avatarUrl: avatarUrl,
+    );
+    if (!SupabaseConfig.isConfigured || !_isUuid(traderId)) return fallback;
+    final myId = _resolveUserId();
+    if (!_isUuid(myId)) return fallback;
+    try {
+      final row = await SupabaseConfig.client!
+          .from('community_follows')
+          .select(
+            'notify_level, notify_live, notify_workspace_shares, notify_muted_until',
+          )
+          .eq('follower_id', myId)
+          .eq('following_id', traderId)
+          .maybeSingle();
+      if (row == null) return fallback;
+      final loaded = fallback.copyWith(
+        level: TraderNotifyLevel.fromWire(row['notify_level']?.toString()),
+        notifyLive: row['notify_live'] != false,
+        notifyWorkspaceShares: row['notify_workspace_shares'] == true,
+        mutedUntil:
+            DateTime.tryParse(row['notify_muted_until']?.toString() ?? ''),
+      );
+      _traderNotifyPrefs[traderId] = loaded;
+      notifyListeners();
+      return loaded;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  Future<void> setTraderNotifyPreference(TraderNotifyPreference pref) async {
+    _traderNotifyPrefs[pref.traderId] = pref;
+    notifyListeners();
+    if (!SupabaseConfig.isConfigured || !_isUuid(pref.traderId)) return;
+    final myId = _resolveUserId();
+    if (!_isUuid(myId)) return;
+    final client = SupabaseConfig.client!;
+    if (!_followedAuthorIds.contains(pref.traderId)) {
+      _followedAuthorIds.add(pref.traderId);
+      try {
+        await client.from('community_follows').upsert({
+          'follower_id': myId,
+          'following_id': pref.traderId,
+        }, onConflict: 'follower_id,following_id');
+      } catch (_) {}
+    }
+    await client
+        .from('community_follows')
+        .update({
+          'notify_level': pref.level.wireValue,
+          'notify_live': pref.notifyLive,
+          'notify_workspace_shares': pref.notifyWorkspaceShares,
+          'notify_muted_until': pref.mutedUntil?.toUtc().toIso8601String(),
+          'notify_updated_at': DateTime.now().toUtc().toIso8601String(),
+        })
+        .eq('follower_id', myId)
+        .eq('following_id', pref.traderId);
+  }
+
+  Future<void> snoozeTraderAlerts(
+    String traderId, {
+    Duration duration = const Duration(days: 7),
+  }) async {
+    final current = traderNotifyPreferenceFor(traderId);
+    await setTraderNotifyPreference(
+      current.copyWith(mutedUntil: DateTime.now().toUtc().add(duration)),
+    );
+  }
+
+  Future<List<TraderNotifyPreference>> fetchNotifiedTraders() async {
+    if (!SupabaseConfig.isConfigured) {
+      return _traderNotifyPrefs.values
+          .where(
+            (p) => p.level != TraderNotifyLevel.off || p.notifyWorkspaceShares,
+          )
+          .toList(growable: false);
+    }
+    final myId = _resolveUserId();
+    if (!_isUuid(myId)) return const <TraderNotifyPreference>[];
+    try {
+      final client = SupabaseConfig.client!;
+      final rows = await client
+          .from('community_follows')
+          .select(
+            'following_id, notify_level, notify_live, notify_workspace_shares, notify_muted_until',
+          )
+          .eq('follower_id', myId)
+          .or('notify_level.neq.off,notify_workspace_shares.eq.true')
+          .limit(200);
+      final list = (rows as List).whereType<Map<String, dynamic>>().toList();
+      if (list.isEmpty) return const <TraderNotifyPreference>[];
+      final targetIds = list
+          .map((r) => r['following_id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toList(growable: false);
+      final profRes = await client
+          .from('profiles')
+          .select('id, handle, display_name, avatar_url')
+          .inFilter('id', targetIds);
+      final profMap = <String, Map<String, dynamic>>{
+        for (final raw in (profRes as List).whereType<Map<String, dynamic>>())
+          if (raw['id'] != null) raw['id'].toString(): raw,
+      };
+      final out = <TraderNotifyPreference>[];
+      for (final row in list) {
+        final tid = row['following_id']?.toString() ?? '';
+        if (tid.isEmpty) continue;
+        final prof = profMap[tid];
+        final rawHandle = prof?['handle']?.toString() ?? '';
+        final pref = TraderNotifyPreference(
+          traderId: tid,
+          displayName: prof?['display_name']?.toString() ?? rawHandle,
+          handle: rawHandle.replaceFirst(RegExp(r'^@+'), ''),
+          avatarUrl: _resolveAvatarUrl(prof?['avatar_url']?.toString()),
+          level: TraderNotifyLevel.fromWire(row['notify_level']?.toString()),
+          notifyLive: row['notify_live'] != false,
+          notifyWorkspaceShares: row['notify_workspace_shares'] == true,
+          mutedUntil:
+              DateTime.tryParse(row['notify_muted_until']?.toString() ?? ''),
+        );
+        _traderNotifyPrefs[tid] = pref;
+        out.add(pref);
+      }
+      notifyListeners();
+      return out;
+    } catch (_) {
+      return const <TraderNotifyPreference>[];
+    }
+  }
+
+  Future<void> silenceAllTraderAlerts() async {
+    for (final entry in _traderNotifyPrefs.entries.toList()) {
+      _traderNotifyPrefs[entry.key] = entry.value.copyWith(
+        level: TraderNotifyLevel.off,
+        notifyWorkspaceShares: false,
+      );
+    }
+    notifyListeners();
+    if (!SupabaseConfig.isConfigured) return;
+    final myId = _resolveUserId();
+    if (!_isUuid(myId)) return;
+    try {
+      await SupabaseConfig.client!
+          .from('community_follows')
+          .update({
+            'notify_level': 'off',
+            'notify_workspace_shares': false,
+            'notify_updated_at': DateTime.now().toUtc().toIso8601String(),
+          })
+          .eq('follower_id', myId);
+    } catch (_) {}
   }
 
   void toggleFollowFromNotification(CommunityNotificationItem item) {

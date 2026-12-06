@@ -390,6 +390,12 @@ class _CommunityAttachmentPickerState extends State<CommunityAttachmentPicker> {
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      titleCtrl.dispose();
+      excerptCtrl.dispose();
+      tickerCtrl.dispose();
+      entryCtrl.dispose();
+      quantityCtrl.dispose();
+    });
   }
 }

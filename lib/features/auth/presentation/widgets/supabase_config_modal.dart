@@ -88,9 +88,11 @@ class _SupabaseConfigModalState extends State<SupabaseConfigModal> {
 
     return UiDialog(
       title: 'Supabase Cloud Backend Setup',
-      content: SizedBox(
-        width: 480,
-        child: Column(
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: SizedBox(
+          width: double.maxFinite,
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -126,6 +128,7 @@ class _SupabaseConfigModalState extends State<SupabaseConfigModal> {
               ),
             ),
           ],
+        ),
         ),
       ),
       actions: [

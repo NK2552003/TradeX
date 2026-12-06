@@ -603,12 +603,27 @@ class CommunityCacheCodec {
         'id': n.id,
         if (n.actor != null) 'actor': encodeAuthor(n.actor!),
         'type': n.type.name,
+        if (n.rawType != null) 'raw_type': n.rawType,
+        if (n.category != null) 'category': n.category,
         'created_at': n.createdAt.toUtc().toIso8601String(),
         if (n.title != null) 'title': n.title,
         if (n.body != null) 'body': n.body,
         if (n.postSnippet != null) 'post_snippet': n.postSnippet,
         if (n.postId != null) 'post_id': n.postId,
         if (n.postImageUrl != null) 'post_image_url': n.postImageUrl,
+        if (n.targetKind != null) 'target_kind': n.targetKind,
+        if (n.targetId != null) 'target_id': n.targetId,
+        if (n.deepLink != null) 'deep_link': n.deepLink,
+        if (n.groupKey != null) 'group_key': n.groupKey,
+        if (n.actorCount > 1) 'actor_count': n.actorCount,
+        if (n.secondaryActorIds.isNotEmpty)
+          'secondary_actor_ids': n.secondaryActorIds,
+        if (n.secondaryAvatarUrls.isNotEmpty)
+          'secondary_avatar_urls': n.secondaryAvatarUrls,
+        if (n.imageUrl != null) 'image_url': n.imageUrl,
+        if (n.priority != null) 'priority': n.priority,
+        if (n.archivedAt != null)
+          'archived_at': n.archivedAt!.toUtc().toIso8601String(),
         if (n.data.isNotEmpty) 'data': n.data,
         'read': n.read,
         'is_following_back': n.isFollowingBack,
@@ -621,17 +636,26 @@ class CommunityCacheCodec {
     CommunityNotificationType type = CommunityNotificationType.system;
     final rawType = map['type']?.toString();
     if (rawType != null) {
+      bool matched = false;
       for (final candidate in CommunityNotificationType.values) {
         if (candidate.name == rawType) {
           type = candidate;
+          matched = true;
           break;
         }
       }
+      if (!matched) {
+        type = CommunityNotificationType.fromWire(rawType);
+      }
     }
+    final rawSecondaryIds = map['secondary_actor_ids'];
+    final rawSecondaryAvatars = map['secondary_avatar_urls'];
     return CommunityNotificationItem(
       id: map['id']?.toString() ?? '',
       actor: map['actor'] is Map ? decodeAuthor(map['actor']) : null,
       type: type,
+      rawType: map['raw_type']?.toString(),
+      category: map['category']?.toString(),
       createdAt:
           DateTime.tryParse(map['created_at']?.toString() ?? '') ??
           DateTime.now(),
@@ -640,6 +664,20 @@ class CommunityCacheCodec {
       postSnippet: map['post_snippet']?.toString(),
       postId: map['post_id']?.toString(),
       postImageUrl: map['post_image_url']?.toString(),
+      targetKind: map['target_kind']?.toString(),
+      targetId: map['target_id']?.toString(),
+      deepLink: map['deep_link']?.toString(),
+      groupKey: map['group_key']?.toString(),
+      actorCount: (map['actor_count'] as num?)?.toInt().clamp(1, 9999) ?? 1,
+      secondaryActorIds: rawSecondaryIds is List
+          ? rawSecondaryIds.map((e) => e.toString()).toList(growable: false)
+          : const <String>[],
+      secondaryAvatarUrls: rawSecondaryAvatars is List
+          ? rawSecondaryAvatars.map((e) => e.toString()).toList(growable: false)
+          : const <String>[],
+      imageUrl: map['image_url']?.toString(),
+      priority: map['priority']?.toString(),
+      archivedAt: DateTime.tryParse(map['archived_at']?.toString() ?? ''),
       data: map['data'] is Map
           ? Map<String, dynamic>.from(map['data'] as Map)
           : const <String, dynamic>{},

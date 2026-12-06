@@ -785,15 +785,22 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
       backgroundColor: Colors.transparent,
       barrierColor: theme.colors.overlay,
       builder: (BuildContext ctx) => CommunityDensityScope(
-        child: Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
-          child: SingleChildScrollView(
-            child: CommunityComposerCard(
-              author: _currentAuthor,
-              repository: _repo,
-              initialMode: initialMode,
-              isDrawerTile: true,
-              onPostCreated: () => Navigator.of(ctx).pop(),
+        child: SafeArea(
+          child: Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(ctx).bottom),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(ctx).height * 0.90,
+              ),
+              child: SingleChildScrollView(
+                child: CommunityComposerCard(
+                  author: _currentAuthor,
+                  repository: _repo,
+                  initialMode: initialMode,
+                  isDrawerTile: true,
+                  onPostCreated: () => Navigator.of(ctx).pop(),
+                ),
+              ),
             ),
           ),
         ),

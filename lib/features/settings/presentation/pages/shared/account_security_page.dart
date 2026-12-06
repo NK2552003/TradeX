@@ -282,7 +282,9 @@ class _AccountSecurityPageState extends State<AccountSecurityPage> {
                     _showEmailOtpDialog(newEmail);
                   }
                 } catch (e) {
-                  setDialogState(() => isSubmitting = false);
+                  if (dialogCtx.mounted) {
+                    setDialogState(() => isSubmitting = false);
+                  }
                   if (mounted) {
                     UiToast.show(
                       context,
@@ -297,7 +299,10 @@ class _AccountSecurityPageState extends State<AccountSecurityPage> {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      emailController.dispose();
+      passwordController.dispose();
+    });
   }
 
   void _showEmailOtpDialog(String newEmail) {

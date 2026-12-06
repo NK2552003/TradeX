@@ -1,6 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/record_access.dart';
+import 'package:alphajournal/core/utils/app_visibility.dart';
 import 'package:alphajournal/core/utils/attachment_compression_service.dart';
 import 'package:alphajournal/core/data/owned_record_writer.dart';
 import 'package:alphajournal/features/auth/data/services/auth_backend_service.dart';
@@ -139,7 +140,29 @@ class NotesRepositoryImpl implements NotesRepository {
 
   bool _isUuid(String? id) => id != null && _uuidRegex.hasMatch(id);
 
-  Future<void> _init() async {
+  Future<void>? _initFuture;
+  bool _visibilityAttached = false;
+
+  /// Clears in-memory notes and Realtime channel on sign-out / account switch.
+  void resetForSignOut() {
+    _teardownRealtime();
+    _detachVisibility();
+    _notes.clear();
+    _likedNoteIds.clear();
+    _favoriteNoteIds.clear();
+    _commentsByNoteId.clear();
+    _loadedCommentNoteIds.clear();
+    _recordedViewNoteIds.clear();
+    _initialized = false;
+    _initFuture = null;
+    _lastSyncedAt = null;
+    _watermarkUpdatedAt = null;
+    _cacheActor = null;
+    NoteAttachments.clearCache();
+    if (!_changes.isClosed) _changes.add(const <AppNote>[]);
+  }
+
+  Future<void> _init() {
     final actor = _resolveUserId();
     if (_cacheActor != actor) {
       _teardownRealtime();
@@ -149,13 +172,25 @@ class NotesRepositoryImpl implements NotesRepository {
       _commentsByNoteId.clear();
       _loadedCommentNoteIds.clear();
       _initialized = false;
+      _initFuture = null;
       _lastSyncedAt = null;
       _watermarkUpdatedAt = null;
       NoteAttachments.clearCache();
       _cacheActor = actor;
     }
-    if (_initialized) return;
-    _initialized = true;
+    if (_initialized) return Future<void>.value();
+    final existing = _initFuture;
+    if (existing != null) return existing;
+    final future = _runInit(actor);
+    _initFuture = future;
+    return future.whenComplete(() {
+      if (identical(_initFuture, future)) {
+        _initFuture = null;
+      }
+    });
+  }
+
+  Future<void> _runInit(String actor) async {
     final preferences = await SharedPreferences.getInstance();
     if (actor.isNotEmpty) {
       _favoriteNoteIds.addAll(
@@ -164,6 +199,7 @@ class NotesRepositoryImpl implements NotesRepository {
     }
 
     final bool hydrated = await _hydrateFromCache(actor);
+    _initialized = true;
     if (hydrated) {
       _publish();
     }
@@ -310,7 +346,7 @@ class NotesRepositoryImpl implements NotesRepository {
       final delta = (res as List)
           .map((row) => _mapRowToNote(row as Map<String, dynamic>))
           .toList();
-      _lastSyncedAt = DateTime.now().toUtc();
+      bool changed = false;
       if (delta.isNotEmpty) {
         for (final note in delta) {
           final at = _notes.indexWhere((n) => n.id == note.id);
@@ -321,6 +357,28 @@ class NotesRepositoryImpl implements NotesRepository {
           }
           _recordTickerLinks(note, syncRemote: false);
         }
+        changed = true;
+      }
+      // Lightweight ID reconciliation so remote hard deletes never linger as zombies.
+      try {
+        final idRows = await client
+            .from('trader_notes')
+            .select('id')
+            .eq('user_id', targetUserId)
+            .limit(500);
+        final rows = idRows as List;
+        if (rows.length < 500) {
+          final liveIds = <String>{
+            for (final r in rows)
+              if (r is Map && r['id'] != null) r['id'].toString(),
+          };
+          final before = _notes.length;
+          _notes.removeWhere((n) => _isUuid(n.id) && !liveIds.contains(n.id));
+          if (_notes.length != before) changed = true;
+        }
+      } catch (_) {}
+      _lastSyncedAt = DateTime.now().toUtc();
+      if (changed) {
         _publish();
       } else {
         unawaited(_saveCache());
@@ -378,9 +436,33 @@ class NotesRepositoryImpl implements NotesRepository {
     }
   }
 
+  void _onVisibilityChanged(bool isVisible) {
+    if (!isVisible || _activeWatchers <= 0 || !SupabaseConfig.isConfigured) {
+      return;
+    }
+    _teardownRealtime();
+    _initRealtime();
+    if (_initialized) {
+      unawaited(_syncDeltaFromSupabase());
+    }
+  }
+
+  void _attachVisibility() {
+    if (_visibilityAttached) return;
+    _visibilityAttached = true;
+    AppVisibility.instance.addListener(_onVisibilityChanged);
+  }
+
+  void _detachVisibility() {
+    if (!_visibilityAttached) return;
+    _visibilityAttached = false;
+    AppVisibility.instance.removeListener(_onVisibilityChanged);
+  }
+
   void _attachWatcher() {
     _activeWatchers += 1;
     if (_activeWatchers == 1) {
+      _attachVisibility();
       _initRealtime();
       if (_initialized &&
           SupabaseConfig.isConfigured &&
@@ -398,6 +480,7 @@ class NotesRepositoryImpl implements NotesRepository {
       _activeWatchers -= 1;
     }
     if (_activeWatchers == 0) {
+      _detachVisibility();
       _teardownRealtime();
     }
   }
@@ -406,6 +489,7 @@ class NotesRepositoryImpl implements NotesRepository {
   void dispose() {
     _persistScheduled = false;
     _activeWatchers = 0;
+    _detachVisibility();
     _teardownRealtime();
     if (!_changes.isClosed) {
       _changes.close();
@@ -437,7 +521,14 @@ class NotesRepositoryImpl implements NotesRepository {
           if (recordUserId == currentUserId) {
             final at = _notes.indexWhere((n) => n.id == note.id);
             if (at != -1) {
-              _notes[at] = note;
+              final existing = _notes[at];
+              final preserveStrategyName =
+                  note.strategyName == null &&
+                  existing.strategyName != null &&
+                  note.strategyId == existing.strategyId;
+              _notes[at] = preserveStrategyName
+                  ? note.copyWith(strategyName: existing.strategyName)
+                  : note;
             } else {
               _notes.insert(0, note);
             }
@@ -661,7 +752,7 @@ class NotesRepositoryImpl implements NotesRepository {
 
   void _publish() {
     if (!_changes.isClosed) _changes.add(_snapshot());
-    if (_notes.isNotEmpty) {
+    if (_initialized) {
       _scheduleSaveCache();
     }
   }
@@ -923,6 +1014,7 @@ class NotesRepositoryImpl implements NotesRepository {
         .copyWith(userId: owned.userId, updatedAt: now)
         .withDerivedCounts();
 
+    bool remoteUpdateSucceeded = !(SupabaseConfig.isConfigured && _isUuid(saved.id));
     if (SupabaseConfig.isConfigured && _isUuid(saved.id)) {
       try {
         final Map<String, dynamic> row = <String, dynamic>{
@@ -942,6 +1034,7 @@ class NotesRepositoryImpl implements NotesRepository {
           'updated_at': now.toIso8601String(),
         };
         await OwnedRecordWriter().update('trader_notes', saved.id, row);
+        remoteUpdateSucceeded = true;
       } catch (e) {
         debugPrint('[NotesRepository] update error (cloud sync fallback): $e');
       }
@@ -956,7 +1049,7 @@ class NotesRepositoryImpl implements NotesRepository {
     final removedRefs = NoteAttachments.extractRefs(
       owned.content,
     ).difference(NoteAttachments.extractRefs(saved.content));
-    if (removedRefs.isNotEmpty) {
+    if (remoteUpdateSucceeded && removedRefs.isNotEmpty) {
       try {
         await _deleteAttachmentsBatch(removedRefs);
       } catch (e) {

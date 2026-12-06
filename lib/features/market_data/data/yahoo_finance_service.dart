@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
 import 'package:alphajournal/core/config/supabase_config.dart';
 import '../models/market_snapshot.dart';
 import '../presentation/market_sector_heatmap_card.dart';
@@ -227,10 +228,20 @@ class YahooFinanceService {
                 unresolved.add(sym);
               }
             }
+          } else if (res.status == 401 || res.status == 403) {
+            // Respect server entitlement/auth denial; never bypass via direct feed.
+            return;
           } else {
             _recordProxyFailure();
             unresolved.addAll(chunk);
           }
+        } on FunctionException catch (e) {
+          if (e.status == 401 || e.status == 403) {
+            return;
+          }
+          _recordProxyFailure();
+          debugPrint('[YahooFinanceService] Proxy fetchQuotes error: $e');
+          unresolved.addAll(chunk);
         } catch (e) {
           _recordProxyFailure();
           debugPrint('[YahooFinanceService] Proxy fetchQuotes error: $e');
@@ -504,19 +515,29 @@ class YahooFinanceService {
             );
             return items;
           }
+        } else if (res.status == 401 || res.status == 403) {
+          // Respect server entitlement/auth denial; never bypass via direct feed.
+          return cached?.items ?? const <SectorPerformanceItem>[];
         } else {
           _recordProxyFailure();
         }
+      } on FunctionException catch (e) {
+        if (e.status == 401 || e.status == 403) {
+          return cached?.items ?? const <SectorPerformanceItem>[];
+        }
+        _recordProxyFailure();
+        debugPrint('[YahooFinanceService] Proxy fetchSectors error: $e');
       } catch (e) {
         _recordProxyFailure();
         debugPrint('[YahooFinanceService] Proxy fetchSectors error: $e');
       }
     }
 
-    // 2. Direct HTTP call on non-web native platforms only
+    // 2. Direct HTTP call on non-web native platforms only (bounded parallel)
     if (!kIsWeb) {
-      final results = <SectorPerformanceItem>[];
-      for (final s in kSectorMapping) {
+      Future<SectorPerformanceItem?> fetchOne(
+        (String, String, String, double) s,
+      ) async {
         try {
           final uri = Uri.https(
             'query1.finance.yahoo.com',
@@ -561,21 +582,32 @@ class YahooFinanceService {
                 }
               }
 
-              results.add(
-                SectorPerformanceItem(
-                  name: s.$1,
-                  marketWeight: s.$4,
-                  ytdReturn: ytdReturn,
-                  dayReturn: dayChangePct,
-                  key: s.$3,
-                  isLive: true,
-                  timestamp: DateTime.now(),
-                  source: 'Direct Market Feed',
-                ),
+              return SectorPerformanceItem(
+                name: s.$1,
+                marketWeight: s.$4,
+                ytdReturn: ytdReturn,
+                dayReturn: dayChangePct,
+                key: s.$3,
+                isLive: true,
+                timestamp: DateTime.now(),
+                source: 'Direct Market Feed',
               );
             }
           }
         } catch (_) {}
+        return null;
+      }
+
+      final results = <SectorPerformanceItem>[];
+      const int batchSize = 6;
+      for (var i = 0; i < kSectorMapping.length; i += batchSize) {
+        final end = (i + batchSize).clamp(0, kSectorMapping.length);
+        final batch = await Future.wait(
+          kSectorMapping.sublist(i, end).map(fetchOne),
+        );
+        for (final item in batch) {
+          if (item != null) results.add(item);
+        }
       }
       if (results.isNotEmpty) {
         _sectorCache = (

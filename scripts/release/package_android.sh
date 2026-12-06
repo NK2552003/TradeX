@@ -81,6 +81,11 @@ COMMON_FLAGS=(
   "--dart-define=APP_SEMVER_VERSION=${VERSION}"
   "--dart-define=APP_BUILD_NUMBER=${BUILD_NUMBER}"
 )
+for push_key in FIREBASE_API_KEY FIREBASE_APP_ID FIREBASE_MESSAGING_SENDER_ID FIREBASE_PROJECT_ID; do
+  if [[ -n "${!push_key:-}" ]]; then
+    COMMON_FLAGS+=("--dart-define=${push_key}=${!push_key}")
+  fi
+done
 
 if [[ "$AAB_ONLY" -eq 0 ]]; then
   # 1. Universal APK

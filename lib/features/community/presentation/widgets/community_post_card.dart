@@ -326,17 +326,24 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
         backgroundColor: Colors.transparent,
         barrierColor: context.uiColors.overlay,
         builder: (BuildContext ctx) => CommunityDensityScope(
-          child: Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.viewInsetsOf(ctx).bottom,
-            ),
-            child: SingleChildScrollView(
-              child: CommunityComposerCard(
-                author: widget.currentUser ?? repo.currentAuthor,
-                repository: repo,
-                quotedPost: widget.post,
-                isDrawerTile: true,
-                onPostCreated: () => Navigator.of(ctx).pop(),
+          child: SafeArea(
+            child: Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(ctx).bottom,
+              ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.90,
+                ),
+                child: SingleChildScrollView(
+                  child: CommunityComposerCard(
+                    author: widget.currentUser ?? repo.currentAuthor,
+                    repository: repo,
+                    quotedPost: widget.post,
+                    isDrawerTile: true,
+                    onPostCreated: () => Navigator.of(ctx).pop(),
+                  ),
+                ),
               ),
             ),
           ),

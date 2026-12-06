@@ -210,11 +210,20 @@ class _MessagesThreadViewState extends State<MessagesThreadView> {
       } else if (kind == MessageAttachmentKind.document) {
         final PlatformFile? pickedFile = await FilePicker.pickFile();
         if (pickedFile == null || !mounted) return;
+        const int maxDocumentBytes = 25 * 1024 * 1024;
+        final int preSize =
+            pickedFile.lengthSync() ?? await pickedFile.length() ?? 0;
+        if (preSize > maxDocumentBytes) {
+          throw StateError('Document must be 25 MB or smaller.');
+        }
 
         final Uint8List bytes = await pickedFile.readAsBytes();
         if (!mounted) return;
         if (bytes.isEmpty) {
           throw StateError('Could not read file data');
+        }
+        if (bytes.length > maxDocumentBytes) {
+          throw StateError('Document must be 25 MB or smaller.');
         }
 
         UiToastScope.maybeOf(context)?.show(

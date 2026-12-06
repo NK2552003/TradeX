@@ -76,6 +76,7 @@ void main() {
         SharedPreferences.setMockInitialValues({
           'auth_session_token': 'legacy_token',
         });
+        FlutterSecureStorage.setMockInitialValues({});
 
         // Initially no session
         final initialProfile = await AuthSessionStorage.getStoredProfile();

@@ -15,7 +15,17 @@
         </dict>
     </array>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>AlphaJournal needs access to your microphone to record and send voice messages.</string>
+	<string>AlphaJournal needs access to your microphone to record voice messages and dictate notes.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>AlphaJournal needs access to your camera to take profile photos and capture chart screenshots.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>AlphaJournal needs access to your photo library to attach chart images, avatars, and media to posts and journal entries.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>AlphaJournal uses speech recognition for hands-free voice dictation in journal entries, notes, playbooks, and Copilot.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

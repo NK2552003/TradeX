@@ -997,45 +997,49 @@ class _VoiceAttachmentPlayerState extends State<_VoiceAttachmentPlayer> {
   @override
   void initState() {
     super.initState();
-    _initAudioPlayer();
+    // Allocate native AudioPlayer lazily on first play tap so threads with many
+    // voice notes do not exhaust Android's MediaPlayer pool.
   }
 
-  void _initAudioPlayer() {
-    final String? url = widget.attachment.url;
-    if (url != null && url.isNotEmpty) {
-      _player = AudioPlayer();
-      _posSub = _player!.onPositionChanged.listen((Duration pos) {
-        if (!mounted) return;
-        setState(() {
-          _position = pos;
-          if (_duration.inMilliseconds > 0) {
-            _progress = (pos.inMilliseconds / _duration.inMilliseconds).clamp(
-              0.0,
-              1.0,
-            );
-          }
-        });
-      });
-      _durSub = _player!.onDurationChanged.listen((Duration dur) {
-        if (!mounted) return;
-        setState(() => _duration = dur);
-      });
-      _completeSub = _player!.onPlayerComplete.listen((_) {
-        if (!mounted) return;
-        setState(() {
-          _isPlaying = false;
-          _progress = 0.0;
-          _position = Duration.zero;
-        });
-      });
-      _stateSub = _player!.onPlayerStateChanged.listen((PlayerState state) {
-        if (!mounted) return;
-        final playing = state == PlayerState.playing;
-        if (_isPlaying != playing) {
-          setState(() => _isPlaying = playing);
+  void _ensureAudioPlayer() {
+    if (_player != null) return;
+    final player = AudioPlayer();
+    _player = player;
+    _posSub?.cancel();
+    _durSub?.cancel();
+    _completeSub?.cancel();
+    _stateSub?.cancel();
+    _posSub = player.onPositionChanged.listen((Duration pos) {
+      if (!mounted) return;
+      setState(() {
+        _position = pos;
+        if (_duration.inMilliseconds > 0) {
+          _progress = (pos.inMilliseconds / _duration.inMilliseconds).clamp(
+            0.0,
+            1.0,
+          );
         }
       });
-    }
+    });
+    _durSub = player.onDurationChanged.listen((Duration dur) {
+      if (!mounted) return;
+      setState(() => _duration = dur);
+    });
+    _completeSub = player.onPlayerComplete.listen((_) {
+      if (!mounted) return;
+      setState(() {
+        _isPlaying = false;
+        _progress = 0.0;
+        _position = Duration.zero;
+      });
+    });
+    _stateSub = player.onPlayerStateChanged.listen((PlayerState state) {
+      if (!mounted) return;
+      final playing = state == PlayerState.playing;
+      if (_isPlaying != playing) {
+        setState(() => _isPlaying = playing);
+      }
+    });
   }
 
   Future<void> _togglePlay() async {
@@ -1061,8 +1065,7 @@ class _VoiceAttachmentPlayerState extends State<_VoiceAttachmentPlayer> {
     }
     if (url != null && url.isNotEmpty) {
       try {
-        _player ??= AudioPlayer();
-        if (_posSub == null) _initAudioPlayer();
+        _ensureAudioPlayer();
         if (_position >= _duration && _duration > Duration.zero) {
           await _player!.seek(Duration.zero);
         }

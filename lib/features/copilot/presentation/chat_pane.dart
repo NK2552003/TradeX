@@ -436,6 +436,11 @@ class _CopilotChatPaneState extends State<CopilotChatPane> {
             'Attach up to four files, each under 6 MB.',
           );
         }
+        if (await image.length() > _maxFileBytes) {
+          throw const FormatException(
+            'Attach up to four files, each under 6 MB.',
+          );
+        }
         final bytes = await image.readAsBytes();
         if (!mounted) return;
         final name = image.name.isNotEmpty ? image.name : 'chart_image.png';
@@ -460,8 +465,18 @@ class _CopilotChatPaneState extends State<CopilotChatPane> {
     if (_attaching || controller.generating) return;
     setState(() => _attaching = true);
     try {
-      final photo = await ImagePicker().pickImage(source: ImageSource.camera);
+      final photo = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+        maxWidth: 2048,
+        maxHeight: 2048,
+        imageQuality: 88,
+      );
       if (!mounted || photo == null) return;
+      if (await photo.length() > _maxFileBytes) {
+        throw const FormatException(
+          'Attach up to four files, each under 6 MB.',
+        );
+      }
       final bytes = await photo.readAsBytes();
       if (!mounted) return;
       final name = photo.name.isNotEmpty ? photo.name : 'camera_capture.jpg';
@@ -855,6 +870,10 @@ class _CopilotChatPaneState extends State<CopilotChatPane> {
         controller.activeThreadId!,
         artifact,
       );
+      final RenderObject? box = mounted ? context.findRenderObject() : null;
+      final Rect shareOrigin = box is RenderBox && box.hasSize
+          ? box.localToGlobal(Offset.zero) & box.size
+          : const Rect.fromLTWH(0, 0, 1, 1);
       await SharePlus.instance.share(
         ShareParams(
           files: [
@@ -863,6 +882,7 @@ class _CopilotChatPaneState extends State<CopilotChatPane> {
               name: textOf(artifact, 'filename', 'result.txt'),
             ),
           ],
+          sharePositionOrigin: shareOrigin,
         ),
       );
     } catch (error) {

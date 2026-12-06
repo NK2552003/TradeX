@@ -113,6 +113,7 @@ void main() {
       '5. AuthSessionStorage strips adminKey and sanitizes sensitive data on save',
       () async {
         SharedPreferences.setMockInitialValues({});
+        FlutterSecureStorage.setMockInitialValues({});
 
         final adminProfile = UserProfileModel(
           id: 'usr_admin_999',
@@ -134,6 +135,9 @@ void main() {
         // adminKey must be stripped / sanitized to empty string
         expect(stored?.adminKey, isEmpty);
         expect(stored?.adminKey, isNot(contains('top_secret')));
+        // Native platforms must not persist profile JSON in plaintext SharedPreferences
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getString('auth_session_profile'), isNull);
 
         // Customer preference cannot elevate to admin role
         await AuthSessionStorage.saveWorkspaceRole(

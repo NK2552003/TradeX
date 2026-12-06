@@ -1110,7 +1110,14 @@ class _AppPostShareModalState extends State<AppPostShareModal> {
     }
     if (!launched) {
       try {
-        await SharePlus.instance.share(ShareParams(text: _shareText));
+        final RenderObject? box =
+            hostContext.mounted ? hostContext.findRenderObject() : null;
+        final Rect origin = box is RenderBox && box.hasSize
+            ? box.localToGlobal(Offset.zero) & box.size
+            : const Rect.fromLTWH(0, 0, 1, 1);
+        await SharePlus.instance.share(
+          ShareParams(text: _shareText, sharePositionOrigin: origin),
+        );
       } catch (_) {}
     }
     if (hostContext.mounted) {
@@ -1334,6 +1341,11 @@ class _AppPostShareModalState extends State<AppPostShareModal> {
                 intent: UiIntent.primary,
                 onPressed: () async {
                   final BuildContext host = Navigator.of(context).context;
+                  final RenderObject? shareBox = context.findRenderObject();
+                  final Rect shareOrigin =
+                      shareBox is RenderBox && shareBox.hasSize
+                          ? shareBox.localToGlobal(Offset.zero) & shareBox.size
+                          : const Rect.fromLTWH(0, 0, 1, 1);
                   Navigator.of(context).pop();
                   await Clipboard.setData(ClipboardData(text: _shareText));
                   try {
@@ -1341,6 +1353,7 @@ class _AppPostShareModalState extends State<AppPostShareModal> {
                       ShareParams(
                         text: _shareText,
                         subject: 'Post by @$cleanHandle on AlphaJournal',
+                        sharePositionOrigin: shareOrigin,
                       ),
                     );
                   } catch (_) {}

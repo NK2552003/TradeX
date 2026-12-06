@@ -256,6 +256,7 @@ class MarketDataService {
   final http.Client _client;
 
   final Map<String, MarketQuote> _quoteCache = <String, MarketQuote>{};
+  final Map<String, DateTime> _quoteFetchedAt = <String, DateTime>{};
   final Map<String, Future<MarketQuote>> _inFlight =
       <String, Future<MarketQuote>>{};
   MacroBenchmarks _macroBenchmarks = MacroBenchmarks.fallback;
@@ -312,7 +313,9 @@ class MarketDataService {
 
     if (!forceRefresh && _quoteCache.containsKey(key)) {
       final MarketQuote cached = _quoteCache[key]!;
-      if (DateTime.now().difference(cached.timestamp) < _quoteTtl) {
+      final DateTime? fetchedAt = _quoteFetchedAt[key];
+      if (fetchedAt != null &&
+          DateTime.now().difference(fetchedAt) < _quoteTtl) {
         return cached;
       }
     }
@@ -326,6 +329,7 @@ class MarketDataService {
     try {
       final MarketQuote result = await future;
       _quoteCache[key] = result;
+      _quoteFetchedAt[key] = DateTime.now();
       return result;
     } finally {
       _inFlight.remove(key);

@@ -35,6 +35,12 @@
 /flutter_service_worker.js
   Cache-Control: no-cache, no-store, must-revalidate
 
+/push-sw.js
+  Cache-Control: no-cache, no-store, must-revalidate
+
+/push_notifications.js
+  Cache-Control: no-cache, no-store, must-revalidate
+
 /app_install.js
   Cache-Control: public, max-age=300, stale-while-revalidate=86400
 

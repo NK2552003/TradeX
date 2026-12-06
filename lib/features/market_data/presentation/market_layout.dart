@@ -52,9 +52,18 @@ class MarketTwoPanel extends StatelessWidget {
             : stacked;
       }
 
+      final double tabletDockClearance = context.uiRes.usesDockShell
+          ? AppMobileDockMetrics.bottomClearance(context)
+          : 0.0;
       Widget buildScrollable(Widget child) {
         return box.hasBoundedHeight
-            ? SingleChildScrollView(primary: false, child: pane(child))
+            ? SingleChildScrollView(
+                primary: false,
+                padding: tabletDockClearance > 0
+                    ? EdgeInsets.only(bottom: tabletDockClearance)
+                    : null,
+                child: pane(child),
+              )
             : pane(child);
       }
 

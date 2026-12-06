@@ -79,8 +79,13 @@ class AuthSessionStorage {
       if (storedProfileSecurely) {
         await prefs.remove(_keyEmail);
         await prefs.remove(_keyProfile);
-      } else {
+      } else if (kIsWeb) {
+        // Web lacks native Keychain/Keystore; strip sensitive payout/token fields.
         await prefs.setString(_keyProfile, encodedProfile);
+        await prefs.remove(_keyEmail);
+      } else {
+        // Native platforms never fall back to plaintext SharedPreferences for PII.
+        await prefs.remove(_keyProfile);
         await prefs.remove(_keyEmail);
       }
       await prefs.setBool(_keyHasSeenOnboarding, true);
@@ -92,7 +97,7 @@ class AuthSessionStorage {
           _keyAffiliateProfile,
           encodedAffiliate,
         );
-        if (storedAffSecurely) {
+        if (storedAffSecurely || !kIsWeb) {
           await prefs.remove(_keyAffiliateProfile);
         } else {
           await prefs.setString(_keyAffiliateProfile, encodedAffiliate);

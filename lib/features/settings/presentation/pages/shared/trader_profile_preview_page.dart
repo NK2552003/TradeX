@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/notifications/push_service.dart';
 // Required unified primitive import for the profile preview surface.
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
@@ -1503,6 +1504,67 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                                           );
                                         },
                                       ),
+                                      if (_isFollowing &&
+                                          widget.repository != null &&
+                                          (targetAuthorId.isNotEmpty ||
+                                              (widget.author?.id.isNotEmpty ??
+                                                  false))) ...[
+                                        SizedBox(
+                                          width: context.sp(theme.spacing.xs),
+                                        ),
+                                        ListenableBuilder(
+                                          listenable: widget.repository!,
+                                          builder: (ctx, _) {
+                                            final tid = targetAuthorId.isNotEmpty
+                                                ? targetAuthorId
+                                                : widget.author!.id;
+                                            final pref = widget.repository!
+                                                .traderNotifyPreferenceFor(
+                                                  tid,
+                                                  displayName:
+                                                      widget.author?.displayName ??
+                                                      _cleanHandle,
+                                                  handle: _cleanHandle,
+                                                  avatarUrl:
+                                                      widget.author?.avatarUrl,
+                                                );
+                                            return AppTraderNotifyBellButton(
+                                              preference: pref,
+                                              size: UiSize.sm,
+                                              onPressed: () async {
+                                                final loaded = await widget
+                                                    .repository!
+                                                    .loadTraderNotifyPreference(
+                                                      tid,
+                                                      displayName: widget
+                                                              .author
+                                                              ?.displayName ??
+                                                          _cleanHandle,
+                                                      handle: _cleanHandle,
+                                                      avatarUrl: widget
+                                                          .author
+                                                          ?.avatarUrl,
+                                                    );
+                                                if (!ctx.mounted) return;
+                                                await AppTraderNotifySheet.show(
+                                                  ctx,
+                                                  initial: loaded,
+                                                  pushDisabledHint:
+                                                      PushService.instance
+                                                          .isConfigured &&
+                                                      PushService.instance
+                                                              .status !=
+                                                          'subscribed',
+                                                  onEnablePush: PushService
+                                                      .instance.enable,
+                                                  onSave: widget.repository!
+                                                      .setTraderNotifyPreference,
+                                                );
+                                              },
+                                            );
+                                          },
+                                        ),
+                                      ],
                                     ],
                                   ],
                                 ],

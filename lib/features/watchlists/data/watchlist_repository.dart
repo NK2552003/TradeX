@@ -3,6 +3,7 @@ import 'dart:async' show unawaited;
 import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/customer_data_policy.dart';
 import 'package:alphajournal/core/config/customer_limitations.dart';
+import 'package:alphajournal/core/config/customer_quota_usage.dart';
 import 'package:alphajournal/core/config/record_access.dart';
 import 'package:alphajournal/features/market_data/data/asset_market_repository.dart';
 import 'package:alphajournal/features/market_data/models/market_snapshot.dart';
@@ -80,25 +81,34 @@ class WatchlistRepositoryImpl implements WatchlistRepository {
     'Crypto Favorites',
   ];
 
-  Future<AppTicker> _quoteTicker(
-    String symbol, {
+  Future<Map<String, MarketInstrument>> _loadQuoteMap({
+    bool refresh = false,
+  }) async {
+    try {
+      final snap = await AssetMarketRepository.shared.snapshotForCurrentTier(
+        refresh: refresh,
+      );
+      return <String, MarketInstrument>{
+        for (final q in snap.instruments) q.symbol: q,
+      };
+    } catch (_) {
+      /* Saved symbols can exist without an available snapshot quote. */
+      return const <String, MarketInstrument>{};
+    }
+  }
+
+  AppTicker _tickerFromQuote(
+    String symbol,
+    MarketInstrument? quote, {
     String? category,
     bool favorite = false,
-  }) async {
-    MarketInstrument? quote;
-    try {
-      quote = (await AssetMarketRepository.shared.snapshot()).instruments
-          .where((q) => q.symbol == symbol)
-          .firstOrNull;
-    } catch (_) {
-      /* A saved symbol can exist without an available quote. */
-    }
+  }) {
     return AppTicker(
       symbol: symbol,
       name: quote?.name ?? symbol,
       price: quote?.price ?? double.nan,
       changePercent: quote?.changePercent ?? 0,
-      spark: quote?.spark ?? [],
+      spark: quote?.spark ?? const <double>[],
       category: category,
       isFavorite: favorite,
       currencySymbol: quote?.currency == 'INR'
@@ -118,23 +128,28 @@ class WatchlistRepositoryImpl implements WatchlistRepository {
   static const Duration _watchlistMaxStale = Duration(days: 7);
 
   @override
-  Future<List<AppTicker>> getWatchlistTickers({String? category}) async {
+  Future<List<AppTicker>> getWatchlistTickers({
+    String? category,
+    bool forceRefresh = false,
+  }) async {
     List<AppTicker> items;
     if (SupabaseConfig.isConfigured) {
       final client = SupabaseConfig.client!;
       final user = client.auth.currentUser;
       if (user == null) throw StateError('Sign in to load your watchlists.');
-      final cached = await StaleCacheStore.read<List<Map<String, dynamic>>>(
-        _watchlistItemsCacheNs,
-        actor: user.id,
-        decode: (raw) => raw is List
-            ? raw
-                  .whereType<Map>()
-                  .map((m) => Map<String, dynamic>.from(m))
-                  .toList()
-            : const <Map<String, dynamic>>[],
-        maxAge: _watchlistMaxStale,
-      );
+      final cached = forceRefresh
+          ? null
+          : await StaleCacheStore.read<List<Map<String, dynamic>>>(
+              _watchlistItemsCacheNs,
+              actor: user.id,
+              decode: (raw) => raw is List
+                  ? raw
+                        .whereType<Map>()
+                        .map((m) => Map<String, dynamic>.from(m))
+                        .toList()
+                  : const <Map<String, dynamic>>[],
+              maxAge: _watchlistMaxStale,
+            );
       List<Map<String, dynamic>> rows;
       if (cached != null && cached.isFresh(_watchlistFreshTtl)) {
         rows = cached.data;
@@ -164,23 +179,28 @@ class WatchlistRepositoryImpl implements WatchlistRepository {
           }
         }
       }
-      items = await Future.wait([
+      // Single shared quote snapshot lookup instead of N concurrent calls.
+      final quoteBySymbol = await _loadQuoteMap(refresh: forceRefresh);
+      items = <AppTicker>[
         for (final row in rows)
-          _quoteTicker(
+          _tickerFromQuote(
             row['ticker'] as String,
+            quoteBySymbol[row['ticker'] as String],
             category: row['category'] as String?,
             favorite: row['is_favorite'] as bool? ?? false,
           ),
-      ]);
+      ];
     } else {
-      items = await Future.wait([
+      final quoteBySymbol = await _loadQuoteMap(refresh: forceRefresh);
+      items = <AppTicker>[
         for (final ticker in _inMemoryTickers)
-          _quoteTicker(
+          _tickerFromQuote(
             ticker.symbol,
+            quoteBySymbol[ticker.symbol],
             category: ticker.category,
             favorite: ticker.isFavorite,
           ),
-      ]);
+      ];
     }
     return category == null || category.isEmpty
         ? items
@@ -271,7 +291,8 @@ class WatchlistRepositoryImpl implements WatchlistRepository {
       }, onConflict: 'watchlist_id,ticker');
       await StaleCacheStore.remove(_watchlistItemsCacheNs, actor: user.id);
     } else if (!_inMemoryTickers.any((t) => t.symbol == symbol)) {
-      _inMemoryTickers.add(await _quoteTicker(symbol));
+      final quoteBySymbol = await _loadQuoteMap();
+      _inMemoryTickers.add(_tickerFromQuote(symbol, quoteBySymbol[symbol]));
     }
   }
 
@@ -354,5 +375,7 @@ class WatchlistRepositoryImpl implements WatchlistRepository {
         .eq('id', items.first['id'])
         .select('id')
         .single();
+    await StaleCacheStore.remove(_watchlistItemsCacheNs, actor: user.id);
+    CustomerQuotaUsage.invalidate();
   }
 }

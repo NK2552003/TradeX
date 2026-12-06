@@ -511,41 +511,48 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
   /// The one case that cannot save is a playbook with no name, and that is worth
   /// a dialog rather than a silent drop — the trader has written rules by then,
   /// and only they can say what to call them.
+  bool _closing = false;
+
   Future<void> _closeAndSave() async {
-    if (_isBlank) {
-      final wasBootstrap = _createdAsSilentDraftForAttachment;
-      _discardUncommittedAttachments(deleteBootstrapDraft: true);
-      widget.onClose(_strategy.id.isEmpty || wasBootstrap ? null : _strategy);
-      return;
-    }
-    if (_name.text.trim().isEmpty) {
-      final bool discard = await UiDialog.confirm(
-        context,
-        title: 'This playbook has no name',
-        description:
-            'A playbook is filed and linked by name, so it needs one before it '
-            'can be saved. Discard what you have written?',
-        confirmLabel: 'Discard',
-        cancelLabel: 'Keep editing',
-        confirmVariant: UiVariant.destructive,
-      );
-      if (!mounted) return;
-      if (!discard) {
-        _nameFocus.requestFocus();
+    if (_closing || _saving) return;
+    _closing = true;
+    try {
+      if (_isBlank) {
+        final wasBootstrap = _createdAsSilentDraftForAttachment;
+        _discardUncommittedAttachments(deleteBootstrapDraft: true);
+        widget.onClose(_strategy.id.isEmpty || wasBootstrap ? null : _strategy);
         return;
       }
-      final wasBootstrap = _createdAsSilentDraftForAttachment;
-      _discardUncommittedAttachments(deleteBootstrapDraft: true);
-      widget.onClose(_strategy.id.isEmpty || wasBootstrap ? null : _strategy);
-      return;
+      if (_name.text.trim().isEmpty) {
+        final bool discard = await UiDialog.confirm(
+          context,
+          title: 'This playbook has no name',
+          description:
+              'A playbook is filed and linked by name, so it needs one before it '
+              'can be saved. Discard what you have written?',
+          confirmLabel: 'Discard',
+          cancelLabel: 'Keep editing',
+          confirmVariant: UiVariant.destructive,
+        );
+        if (!mounted) return;
+        if (!discard) {
+          _nameFocus.requestFocus();
+          return;
+        }
+        final wasBootstrap = _createdAsSilentDraftForAttachment;
+        _discardUncommittedAttachments(deleteBootstrapDraft: true);
+        widget.onClose(_strategy.id.isEmpty || wasBootstrap ? null : _strategy);
+        return;
+      }
+      final needsSave = _dirty;
+      final AppStrategy? saved = needsSave
+          ? await _save(silent: true)
+          : (_strategy.id.isEmpty ? null : _strategy);
+      if (needsSave && saved == null) return;
+      if (mounted) widget.onClose(saved);
+    } finally {
+      _closing = false;
     }
-    if (_saving) return;
-    final needsSave = _dirty;
-    final AppStrategy? saved = needsSave
-        ? await _save(silent: true)
-        : (_strategy.id.isEmpty ? null : _strategy);
-    if (needsSave && saved == null) return;
-    if (mounted) widget.onClose(saved);
   }
 
   /// Deleting a playbook is the one destructive act here, and it is worse than
@@ -914,6 +921,10 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
         imageQuality: 90,
       );
       if (picked == null) return;
+      const int maxImageBytes = 15 * 1024 * 1024;
+      if (await picked.length() > maxImageBytes) {
+        throw StateError('Images must be 15 MB or smaller.');
+      }
       final Uint8List bytes = await picked.readAsBytes();
       await _attachBytes(bytes, filename: picked.name);
     } catch (error) {
@@ -934,13 +945,25 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
         allowedExtensions: <String>['md', 'txt', 'pdf', 'png', 'jpg', 'jpeg'],
       );
       if (pickedFile == null) return;
+      const int maxDocumentBytes = 25 * 1024 * 1024;
       final String name = pickedFile.name;
-      Uint8List bytes = await pickedFile.readAsBytes();
-      if (bytes.isEmpty && !kIsWeb) {
-        final String? filePath = pickedFile.path;
-        if (filePath != null) {
-          bytes = await File(filePath).readAsBytes();
+      final String? filePath = !kIsWeb ? pickedFile.path : null;
+      final int reportedSize =
+          pickedFile.lengthSync() ?? await pickedFile.length() ?? 0;
+      if (reportedSize > maxDocumentBytes) {
+        throw StateError('Files must be 25 MB or smaller.');
+      }
+      if (reportedSize <= 0 && filePath != null) {
+        if (await File(filePath).length() > maxDocumentBytes) {
+          throw StateError('Files must be 25 MB or smaller.');
         }
+      }
+      Uint8List bytes = await pickedFile.readAsBytes();
+      if (bytes.isEmpty && filePath != null) {
+        bytes = await File(filePath).readAsBytes();
+      }
+      if (bytes.length > maxDocumentBytes) {
+        throw StateError('Files must be 25 MB or smaller.');
       }
       if (bytes.isEmpty) {
         throw StateError('Could not read file data.');
@@ -1848,41 +1871,52 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
   /// [UiPage] has no FAB slot, and they are ordered so the toolbar is on top.
   List<Widget> _overlays(BuildContext context, {required bool wide}) {
     final UiTheme theme = context.ui;
-    final double inset = MediaQuery.viewInsetsOf(context).bottom;
+    final double viewInset = MediaQuery.viewInsetsOf(context).bottom;
+    final double rawKeyboard = AppDockChromeScope.keyboardInsetOf(context);
+    final double inset = rawKeyboard > viewInset ? rawKeyboard : viewInset;
     final double safeBottom = MediaQuery.paddingOf(context).bottom;
-    // The host Scaffold already removes the keyboard from our constraints.
-    final double baseBottom = inset > 0 ? 0 : safeBottom;
     final double gutter = context.sp(theme.spacing.md);
     final bool editing = _mode != StrategyEditorMode.read;
     // The mobile toolbar is docked at the bottom, so anything else that floats
     // has to clear it.
     final double toolbarClearance = wide || !editing ? 0 : context.sz(64);
+    double baseFor(double dockInset) =>
+        inset > 0 ? 0.0 : safeBottom + dockInset;
 
     return <Widget>[
       if (_mode != StrategyEditorMode.write)
-        Positioned(
-          right: gutter,
-          bottom: baseBottom + toolbarClearance + gutter,
+        AppDockChromeBuilder(
           child: MarkdownOutlineFab(controller: _outline),
+          builder: (_, dockInset, duration, curve, child) => AnimatedPositioned(
+            duration: duration,
+            curve: curve,
+            right: gutter,
+            bottom: baseFor(dockInset) + toolbarClearance + gutter,
+            child: child!,
+          ),
         ),
       if (editing)
         ValueListenableBuilder<TextSelection?>(
           valueListenable: _selection,
           builder: (BuildContext ctx, TextSelection? selection, Widget? _) {
             if (selection == null) return const SizedBox.shrink();
-            return Positioned(
-              left: gutter,
-              right: gutter,
-              bottom: baseBottom + toolbarClearance + gutter,
-              child: AiRefactorBar(
-                refactoring: _refactoring,
-                selectedCharCount: (selection.end - selection.start).abs(),
-                onQuickRefactor: () => _refactor(),
-                onCustomPrompt: _customPrompt,
-                onDismiss: () {
-                  _selection.value = null;
-                  _bodyFocus.requestFocus();
-                },
+            return AppDockChromeBuilder(
+              builder: (_, dockInset, duration, curve, _) => AnimatedPositioned(
+                duration: duration,
+                curve: curve,
+                left: gutter,
+                right: gutter,
+                bottom: baseFor(dockInset) + toolbarClearance + gutter,
+                child: AiRefactorBar(
+                  refactoring: _refactoring,
+                  selectedCharCount: (selection.end - selection.start).abs(),
+                  onQuickRefactor: () => _refactor(),
+                  onCustomPrompt: _customPrompt,
+                  onDismiss: () {
+                    _selection.value = null;
+                    _bodyFocus.requestFocus();
+                  },
+                ),
               ),
             );
           },
@@ -1892,24 +1926,25 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
           valueListenable: _slash,
           builder: (BuildContext ctx, String? query, Widget? _) {
             if (query == null) return const SizedBox.shrink();
-            return Positioned(
-              left: gutter,
-              bottom: baseBottom + toolbarClearance + gutter,
-              child: MarkdownSlashPalette(
-                query: query,
-                onSelect: _applySnippet,
-                onDismiss: _dismissSlash,
+            return AppDockChromeBuilder(
+              builder: (_, dockInset, duration, curve, _) => AnimatedPositioned(
+                duration: duration,
+                curve: curve,
+                left: gutter,
+                bottom: baseFor(dockInset) + toolbarClearance + gutter,
+                child: MarkdownSlashPalette(
+                  query: query,
+                  onSelect: _applySnippet,
+                  onDismiss: _dismissSlash,
+                ),
               ),
             );
           },
         ),
       // Phones and small tablets get the compact scrolling toolbar pinned above
-      // the keyboard; wide layouts already have the always-on ribbon.
+      // the keyboard or dock, gliding to the bottom edge when the dock hides.
       if (editing && !wide)
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: baseBottom + gutter,
+        AppDockChromeBuilder(
           child: MarkdownEditorToolbar(
             editorKey: _editorKey,
             onPickImage: _pickImage,
@@ -1934,6 +1969,14 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
             },
             onInsertJournal: _insertJournal,
             listening: _listening,
+          ),
+          builder: (_, dockInset, duration, curve, child) => AnimatedPositioned(
+            duration: duration,
+            curve: curve,
+            left: 0,
+            right: 0,
+            bottom: baseFor(dockInset) + gutter,
+            child: child!,
           ),
         ),
     ];

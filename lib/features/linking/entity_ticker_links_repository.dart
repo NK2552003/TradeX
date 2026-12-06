@@ -124,6 +124,14 @@ class EntityTickerLinksRepository {
   final StreamController<List<EntityTickerLink>> _streamController =
       StreamController<List<EntityTickerLink>>.broadcast();
 
+  /// Clears in-memory ticker links on sign-out / account switch.
+  void resetForSignOut() {
+    _links.clear();
+    if (!_streamController.isClosed) {
+      _streamController.add(const <EntityTickerLink>[]);
+    }
+  }
+
   /// Records ticker links for an entity directly into the repository and, when
   /// [syncRemote] is true, synchronizes to the backend `entity_ticker_links`
   /// table. Read-only hydration paths should pass `syncRemote: false` so local

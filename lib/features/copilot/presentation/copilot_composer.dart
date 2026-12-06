@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
@@ -134,8 +135,9 @@ class _CopilotComposerState extends State<CopilotComposer> {
             UiToast.warning(
               context,
               title: 'Microphone permission denied',
-              message:
-                  'Allow microphone access in your browser settings to dictate.',
+              message: kIsWeb
+                  ? 'Allow microphone access in your browser settings to dictate.'
+                  : 'Allow microphone access for AlphaJournal in your device Settings to dictate.',
             );
           } else if (lower.contains('audio-capture') ||
               lower.contains('no_microphone')) {

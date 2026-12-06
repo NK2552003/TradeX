@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../theme/ui_theme.dart';
 import 'ui_common.dart';
@@ -23,6 +24,7 @@ class UiToastScope extends StatefulWidget {
     required this.child,
     this.maxVisible = 3,
     this.mobileBottomInset = 88.0,
+    this.dockHiddenListenable,
   });
 
   final Widget child;
@@ -33,6 +35,10 @@ class UiToastScope extends StatefulWidget {
   /// Room reserved above the phone dock. The host sits above the app shell, so
   /// it cannot read the dock footprint the shell publishes to its own pages.
   final double mobileBottomInset;
+
+  /// Optional listenable reporting `true` when the floating bottom dock is
+  /// hidden (scrolled away or closed), so toasts glide smoothly to the bottom.
+  final ValueListenable<bool>? dockHiddenListenable;
 
   @override
   State<UiToastScope> createState() => UiToastScopeState();
@@ -194,56 +200,75 @@ class UiToastScopeState extends State<UiToastScope>
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
     final bool mobile = context.uiRes.isMobile;
+    final bool dockShell = context.uiRes.usesDockShell;
     final double keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-    final double bottomInset = mobile
-        ? (keyboardInset > 0
-              ? keyboardInset + context.sp(theme.spacing.md)
-              : widget.mobileBottomInset)
-        : context.sp(theme.spacing.lg);
+    final double safeBottom = MediaQuery.paddingOf(context).bottom;
+    final bool reducedMotion = MediaQuery.disableAnimationsOf(context);
 
     final List<_ToastEntry> live = _entries.toList();
     final int liveCount = live.where((_ToastEntry e) => !e.leaving).length;
+
+    Widget buildToastStack(BuildContext ctx, bool dockHidden) {
+      final double bottomInset = dockShell
+          ? (keyboardInset > 0
+                ? keyboardInset + ctx.sp(theme.spacing.md)
+                : safeBottom +
+                      (dockHidden
+                          ? ctx.sp(theme.spacing.md)
+                          : widget.mobileBottomInset))
+          : ctx.sp(theme.spacing.lg);
+      return AnimatedPositioned(
+        duration: (reducedMotion || keyboardInset > 0)
+            ? Duration.zero
+            : Duration(milliseconds: dockHidden ? 220 : 260),
+        curve: dockHidden ? Curves.easeInCubic : Curves.easeOutCubic,
+        left: mobile ? ctx.sp(theme.spacing.md) : null,
+        right: mobile ? ctx.sp(theme.spacing.md) : ctx.sp(theme.spacing.lg),
+        bottom: bottomInset,
+        child: SafeArea(
+          bottom: !dockShell,
+          child: Material(
+            type: MaterialType.transparency,
+            child: DefaultTextStyle(
+              style: TextStyle(
+                fontFamily: theme.typography.fontFamily,
+                decoration: TextDecoration.none,
+              ),
+              child: Column(
+                crossAxisAlignment: mobile
+                    ? CrossAxisAlignment.stretch
+                    : CrossAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  for (int i = 0; i < live.length; i++)
+                    _buildEntry(
+                      ctx,
+                      live[i],
+                      // Newest sits at the bottom; anything above it reads
+                      // as depth in the pile.
+                      depth: math.max(0, liveCount - 1 - i),
+                      isFirst: i == 0,
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     return Stack(
       children: <Widget>[
         widget.child,
         if (live.isNotEmpty)
-          Positioned(
-            left: mobile ? context.sp(theme.spacing.md) : null,
-            right: mobile
-                ? context.sp(theme.spacing.md)
-                : context.sp(theme.spacing.lg),
-            bottom: bottomInset,
-            child: SafeArea(
-              bottom: !mobile,
-              child: Material(
-                type: MaterialType.transparency,
-                child: DefaultTextStyle(
-                  style: TextStyle(
-                    fontFamily: theme.typography.fontFamily,
-                    decoration: TextDecoration.none,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: mobile
-                        ? CrossAxisAlignment.stretch
-                        : CrossAxisAlignment.end,
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      for (int i = 0; i < live.length; i++)
-                        _buildEntry(
-                          context,
-                          live[i],
-                          // Newest sits at the bottom; anything above it reads
-                          // as depth in the pile.
-                          depth: math.max(0, liveCount - 1 - i),
-                          isFirst: i == 0,
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
+          if (widget.dockHiddenListenable != null)
+            ValueListenableBuilder<bool>(
+              valueListenable: widget.dockHiddenListenable!,
+              builder: (BuildContext ctx, bool dockHidden, Widget? _) =>
+                  buildToastStack(ctx, dockHidden),
+            )
+          else
+            buildToastStack(context, false),
       ],
     );
   }

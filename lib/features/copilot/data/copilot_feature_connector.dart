@@ -534,7 +534,7 @@ class CopilotFeatureConnector {
     } catch (_) {}
     if (watchlist.isEmpty) {
       try {
-        final snap = await AssetMarketRepository.shared.snapshot();
+        final snap = await AssetMarketRepository.shared.snapshotForCurrentTier();
         watchlist = snap.instruments
             .take(5)
             .map(

@@ -223,6 +223,18 @@ class CalculatorHistoryStore extends ChangeNotifier {
       <CalculatorHistoryRecord>[];
   bool _loaded = false;
 
+  /// Clears cached & persisted logged calculator trades on sign-out so they
+  /// never leak across accounts sharing a device.
+  Future<void> clearForSignOut() async {
+    _localRecords.clear();
+    _loaded = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_prefsKey);
+    } catch (_) {}
+    notifyListeners();
+  }
+
   Future<void> _ensureLoaded() async {
     if (_loaded) return;
     _loaded = true;
@@ -361,15 +373,28 @@ class _CalculatorHistorySheetContentState
     super.dispose();
   }
 
+  String? _loadError;
+
   Future<void> _reload() async {
     if (!mounted) return;
-    setState(() => _loading = true);
-    final items = await CalculatorHistoryStore.instance.fetchHistory();
-    if (!mounted) return;
     setState(() {
-      _records = items;
-      _loading = false;
+      _loading = true;
+      _loadError = null;
     });
+    try {
+      final items = await CalculatorHistoryStore.instance.fetchHistory();
+      if (!mounted) return;
+      setState(() {
+        _records = items;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadError = 'Could not load logged calculator trades.';
+      });
+    }
   }
 
   Future<void> _openInEditor(CalculatorHistoryRecord record) async {
@@ -457,6 +482,17 @@ class _CalculatorHistorySheetContentState
                   child: Padding(
                     padding: EdgeInsets.all(context.sp(theme.spacing.lg)),
                     child: const UiSkeleton(width: 240, height: 80),
+                  ),
+                )
+              : _loadError != null
+              ? Padding(
+                  padding: EdgeInsets.all(context.sp(theme.spacing.lg)),
+                  child: UiEmptyState(
+                    icon: Icons.cloud_off_rounded,
+                    title: 'History unavailable',
+                    message: _loadError!,
+                    actionLabel: 'Retry',
+                    onActionPressed: _reload,
                   ),
                 )
               : filtered.isEmpty

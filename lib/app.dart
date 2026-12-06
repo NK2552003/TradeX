@@ -15,6 +15,8 @@ import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/core/linking/link_graph.dart';
 import 'package:alphajournal/core/navigation/customer_routes.dart';
+import 'package:alphajournal/core/notifications/notification_router.dart';
+import 'package:alphajournal/core/notifications/notification_target.dart';
 import 'package:alphajournal/core/navigation/feature_location_scope.dart';
 import 'package:alphajournal/core/update/app_update.dart';
 import 'package:alphajournal/core/widgets/not_found_page.dart';
@@ -107,6 +109,7 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
       for (final path in [
         '/',
         '/auth/:stage',
+        '/open/:kind/:id',
         '/community/:kind/:id',
         '/p/:kind/:id',
         '/:destination/:id',
@@ -155,6 +158,19 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
           primaryLabel: 'Back to workspace',
         ),
       );
+    }
+    if (route.openReviewSheet) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        NotificationRouter.instance.openTarget(
+          const NotificationTarget(kind: NotificationTargetKind.appReview),
+        );
+      });
+    } else if (route.notificationId != null &&
+        route.notificationId!.isNotEmpty) {
+      final nid = route.notificationId!;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        NotificationRouter.instance.openById(nid);
+      });
     }
     String location(Uri target) {
       final preview = state.uri.queryParameters['preview'];
@@ -697,6 +713,7 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
                       navigatorKey: _rootNavigatorKey,
                       enabled: EnvConfig.appUpdateChecksEnabled,
                       child: UiToastScope(
+                        dockHiddenListenable: AppDockVisibility.chromeHidden,
                         child: Material(
                           type: MaterialType.transparency,
                           child: DefaultTextStyle.merge(

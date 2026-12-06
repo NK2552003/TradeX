@@ -4,6 +4,8 @@ import 'package:alphajournal/features/market_data/presentation/market_instrument
 import 'watchlist_symbol_dialog.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/config/customer_limitations.dart';
+import 'package:alphajournal/core/data/app_entitlements.dart';
+import 'package:alphajournal/core/data/app_session.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/features/watchlists/data/watchlist_repository.dart';
@@ -113,6 +115,17 @@ class _WatchlistsPageState extends State<WatchlistsPage> {
   Future<void> _openTicker(AppTicker ticker) async {
     if (widget.onTickerTap != null) {
       widget.onTickerTap!(ticker);
+      return;
+    }
+    if (!AppEntitlement.marketIntelligence.allows(
+      AppSession.instance.tier.value,
+    )) {
+      await CustomerLimitations.showPlanUpgradeDialog(
+        context,
+        featureTitle: 'Market Intelligence · Basic or Pro',
+        reason:
+            'Full instrument dossiers, historical charts, and fundamentals require AlphaJournal Basic or Pro.',
+      );
       return;
     }
     try {

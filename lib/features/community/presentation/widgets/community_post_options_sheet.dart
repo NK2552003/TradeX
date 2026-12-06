@@ -1,6 +1,8 @@
 import 'package:alphajournal/core/utils/share_actions.dart';
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/notifications/push_service.dart';
+// ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
@@ -113,6 +115,35 @@ class CommunityPostOptionsSheet extends StatelessWidget {
             ),
           ),
         ),
+
+        // Per-trader notification bell preference for non-author viewers.
+        if (!isAuthor && post.author.id.isNotEmpty)
+          _optionRow(
+            context,
+            icon: Icons.notifications_active_outlined,
+            title: 'Post alerts for ${post.author.displayHandle}',
+            subtitle: 'Choose All posts, Highlights, Live rooms, or Snooze',
+            onTap: () async {
+              final BuildContext host = Navigator.of(context).context;
+              Navigator.of(context).pop();
+              final pref = await repository.loadTraderNotifyPreference(
+                post.author.id,
+                displayName: post.author.displayName,
+                handle: post.author.cleanHandle,
+                avatarUrl: post.author.avatarUrl,
+              );
+              if (!host.mounted) return;
+              await AppTraderNotifySheet.show(
+                host,
+                initial: pref,
+                pushDisabledHint:
+                    PushService.instance.isConfigured &&
+                    PushService.instance.status != 'subscribed',
+                onEnablePush: PushService.instance.enable,
+                onSave: repository.setTraderNotifyPreference,
+              );
+            },
+          ),
 
         // Shared Share & Copy Link options for all users
         _optionRow(

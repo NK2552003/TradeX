@@ -52,6 +52,15 @@ class EnvConfig {
     'GOOGLE_DIRECT_OAUTH_ENABLED': String.fromEnvironment(
       'GOOGLE_DIRECT_OAUTH_ENABLED',
     ),
+    'WEB_PUSH_PUBLIC_KEY': String.fromEnvironment('WEB_PUSH_PUBLIC_KEY'),
+    'FIREBASE_API_KEY': String.fromEnvironment('FIREBASE_API_KEY'),
+    'FIREBASE_APP_ID': String.fromEnvironment('FIREBASE_APP_ID'),
+    'FIREBASE_IOS_APP_ID': String.fromEnvironment('FIREBASE_IOS_APP_ID'),
+    'FIREBASE_MESSAGING_SENDER_ID': String.fromEnvironment(
+      'FIREBASE_MESSAGING_SENDER_ID',
+    ),
+    'FIREBASE_PROJECT_ID': String.fromEnvironment('FIREBASE_PROJECT_ID'),
+    'FIREBASE_IOS_BUNDLE_ID': String.fromEnvironment('FIREBASE_IOS_BUNDLE_ID'),
   };
 
   /// Only allowlisted public settings are bundled. Provider secrets belong in
@@ -182,6 +191,19 @@ class EnvConfig {
     if (flag == 'false' || flag == '0') return false;
     return googleWebClientId.isNotEmpty;
   }
+
+  /// Public VAPID key for Web Push subscriptions (never put the private VAPID
+  /// key, Firebase service account JSON, or dispatch secret in client config).
+  static String get webPushPublicKey => _get('WEB_PUSH_PUBLIC_KEY');
+
+  /// Public Firebase client identifiers for native FCM registration.
+  static String get firebaseApiKey => _get('FIREBASE_API_KEY');
+  static String get firebaseAppId => _get('FIREBASE_APP_ID');
+  static String get firebaseIosAppId => _get('FIREBASE_IOS_APP_ID');
+  static String get firebaseMessagingSenderId =>
+      _get('FIREBASE_MESSAGING_SENDER_ID');
+  static String get firebaseProjectId => _get('FIREBASE_PROJECT_ID');
+  static String get firebaseIosBundleId => _get('FIREBASE_IOS_BUNDLE_ID');
 
   static String get appUpdateManifestUrl => _get(
     'APP_UPDATE_MANIFEST_URL',

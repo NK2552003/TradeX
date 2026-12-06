@@ -250,24 +250,31 @@ class AppHeatTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
+    final bool isDark = theme.brightness == Brightness.dark;
     final Color base = AppTokens.pl(context, changePercent);
-    final double intensity = (changePercent.abs() / 5)
-        .clamp(0.10, 0.85)
+    final double normalized = (changePercent.abs() / 5)
+        .clamp(0.0, 1.0)
         .toDouble();
+    // Keep soft tinted backgrounds bounded so foreground label and signed
+    // return text always maintain strong WCAG AA readability in both themes.
+    final double fillAlpha = isDark
+        ? (0.10 + normalized * 0.14)
+        : (0.08 + normalized * 0.12);
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
     return UiInteractive(
       enabled: onTap != null,
       onTap: onTap,
       builder: (BuildContext ctx, UiInteractiveState s) => AnimatedContainer(
-        duration: theme.motion.fast,
+        duration: reduceMotion ? Duration.zero : theme.motion.fast,
         curve: theme.motion.curve,
         padding: EdgeInsets.all(ctx.sp(theme.spacing.md)),
         decoration: BoxDecoration(
           color: base.withValues(
-            alpha: s.hovered ? intensity + 0.1 : intensity,
+            alpha: s.hovered ? (fillAlpha + 0.06).clamp(0.0, 0.32) : fillAlpha,
           ),
           borderRadius: ctx.radius(theme.radii.lg),
           border: Border.all(
-            color: base.withValues(alpha: 0.4),
+            color: base.withValues(alpha: 0.35 + normalized * 0.25),
             width: theme.borders.hairline,
           ),
         ),
@@ -279,11 +286,14 @@ class AppHeatTile extends StatelessWidget {
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: ctx.uiText.label,
+              style: ctx.uiText.label.copyWith(color: theme.colors.foreground),
             ),
             Text(
               AppTokens.signedPercent(changePercent),
-              style: ctx.uiText.numeric.copyWith(color: base),
+              style: ctx.uiText.numeric.copyWith(
+                color: base,
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ],
         ),

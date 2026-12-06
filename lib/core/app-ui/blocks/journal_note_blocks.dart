@@ -743,7 +743,7 @@ class AppJournalNoteCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: context.uiText.caption.copyWith(
                           color: colors.foregroundMuted,
-                          fontFamily: 'monospace',
+                          fontFamily: theme.typography.monoFontFamily,
                           fontSize: 11,
                         ),
                       ),
@@ -763,7 +763,7 @@ class AppJournalNoteCard extends StatelessWidget {
                     AppTokens.signedMoney(entry.pnl, decimals: 0),
                     style: context.uiText.bodyStrong.copyWith(
                       color: plColor,
-                      fontFamily: 'monospace',
+                      fontFamily: theme.typography.monoFontFamily,
                     ),
                   ),
                 if (trailing != null) ...<Widget>[

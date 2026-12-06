@@ -252,6 +252,26 @@ class AppSession {
     );
   }
 
+  /// Fail-closed reset invoked on explicit sign-out and passive session expiry.
+  /// Always clears paid tier, admin/affiliate profile mode, quotas, and billing
+  /// state down to least-privileged Free / Trader Only so the next user on the
+  /// same device can never inherit the prior user's privileges.
+  void resetForSignOut() {
+    hasAuthoritativeTier = false;
+    tier.value = AppTier.free;
+    hasCustomProfileModeOverride = false;
+    profileMode.value = UserProfileMode.traderOnly;
+    activeRole.value = UserRole.customer;
+    aiQueriesUsed.value = 0;
+    aiQueriesLimit.value = null;
+    billingCycle = 'monthly';
+    cancelAtPeriodEnd = false;
+    renewedAt = DateTime.now();
+    expiresAt = DateTime.now();
+    discountCode = null;
+    discountPercent = 0;
+  }
+
   /// Restores the seed subscription. Used by tests and the prototype's reset
   /// action; every field above is covered so no state leaks between tests.
   void reset() {

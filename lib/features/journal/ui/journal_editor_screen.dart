@@ -450,66 +450,77 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
     }
     final AppTrade before = _entry;
     final AppTrade draft = _draft;
-    if (!silent && draft.entry > 0 && draft.size > 0) {
-      final CustomerLimitEvaluation eval =
-          await CustomerLimitations.evaluateTradeRisk(
-            symbol: draft.ticker,
-            entryPrice: draft.entry,
-            quantity: draft.size,
-            stopLoss: draft.stopLoss,
-          );
-      if (!mounted) return null;
-      if (eval.isCircuitBreakerHalted) {
-        UiToast.error(
-          context,
-          title: eval.title ?? 'Desk Execution Halted',
-          message: eval.message ?? 'New trades are temporarily halted.',
-        );
-        return null;
-      }
-      if (eval.exceedsPositionCap) {
-        final risk = await AdminConsoleRepository.instance.getDeskRiskConfig();
-        await AdminConsoleRepository.instance.recordRiskBreach(
-          symbol: draft.ticker,
-          breachType: 'Position Size Cap Breach',
-          metricValueInr: draft.entry * draft.size,
-          thresholdValueInr: risk.maxPositionPerTrader,
-          description: eval.message ?? 'Order notional exceeded position cap.',
-          severity: 'critical',
-        );
-        if (!mounted) return null;
-        UiToast.error(
-          context,
-          title: eval.title ?? 'Position Cap Breach',
-          message:
-              '${eval.message ?? ''} Logged to Admin Risk & Compliance incident queue.',
-        );
-        return null;
-      }
-      if (eval.requiresManagerApproval) {
-        await AdminConsoleRepository.instance.submitOrderForApproval(
-          symbol: draft.ticker,
-          side: draft.side == AppSide.long ? 'BUY' : 'SELL',
-          quantity: draft.size.round().clamp(1, 1000000),
-          orderPriceInr: draft.entry,
-          notionalValueInr: draft.entry * draft.size,
-          stopLossInr: draft.stopLoss ?? 0,
-          targetPriceInr: draft.target ?? 0,
-          strategyName: draft.strategy ?? 'Discretionary Setup',
-          reasonFlagged: eval.message ?? 'Exceeds approval threshold',
-        );
-        if (mounted) {
-          UiToast.info(
-            context,
-            title: eval.title ?? 'Queued for Desk Approval',
-            message:
-                eval.message ?? 'Order sent to Admin Pre-Trade Approval Queue.',
-          );
-        }
-      }
-    }
     setState(() => _saving = true);
     try {
+      if (!silent && draft.entry > 0 && draft.size > 0) {
+        final CustomerLimitEvaluation eval =
+            await CustomerLimitations.evaluateTradeRisk(
+              symbol: draft.ticker,
+              entryPrice: draft.entry,
+              quantity: draft.size,
+              stopLoss: draft.stopLoss,
+            );
+        if (!mounted) return null;
+        if (eval.isCircuitBreakerHalted) {
+          UiToast.error(
+            context,
+            title: eval.title ?? 'Desk Execution Halted',
+            message: eval.message ?? 'New trades are temporarily halted.',
+          );
+          return null;
+        }
+        if (eval.exceedsPositionCap) {
+          final risk = await AdminConsoleRepository.instance.getDeskRiskConfig();
+          await AdminConsoleRepository.instance.recordRiskBreach(
+            symbol: draft.ticker,
+            breachType: 'Position Size Cap Breach',
+            metricValueInr: draft.entry * draft.size,
+            thresholdValueInr: risk.maxPositionPerTrader,
+            description: eval.message ?? 'Order notional exceeded position cap.',
+            severity: 'critical',
+          );
+          if (!mounted) return null;
+          UiToast.error(
+            context,
+            title: eval.title ?? 'Position Cap Breach',
+            message:
+                '${eval.message ?? ''} Logged to Admin Risk & Compliance incident queue.',
+          );
+          return null;
+        }
+        if (!eval.allowed && !eval.requiresManagerApproval) {
+          UiToast.error(
+            context,
+            title: eval.title ?? 'Trade Risk Check Failed',
+            message:
+                eval.message ??
+                'This trade does not satisfy active desk risk policy (e.g. mandatory stop-loss).',
+          );
+          return null;
+        }
+        if (eval.requiresManagerApproval) {
+          await AdminConsoleRepository.instance.submitOrderForApproval(
+            symbol: draft.ticker,
+            side: draft.side == AppSide.long ? 'BUY' : 'SELL',
+            quantity: draft.size.round().clamp(1, 1000000),
+            orderPriceInr: draft.entry,
+            notionalValueInr: draft.entry * draft.size,
+            stopLossInr: draft.stopLoss ?? 0,
+            targetPriceInr: draft.target ?? 0,
+            strategyName: draft.strategy ?? 'Discretionary Setup',
+            reasonFlagged: eval.message ?? 'Exceeds approval threshold',
+          );
+          if (mounted) {
+            UiToast.info(
+              context,
+              title: eval.title ?? 'Queued for Desk Approval',
+              message:
+                  eval.message ??
+                  'Order sent to Admin Pre-Trade Approval Queue.',
+            );
+          }
+        }
+      }
       final JournalRepository repo = JournalRepositoryScope.repository;
       AppTrade saved = draft.id.isEmpty
           ? await repo.create(draft)
@@ -531,19 +542,23 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
       if (!mounted) return saved;
       setState(() {
         _entry = saved;
-        _saving = false;
       });
       if (!silent) UiToast.success(context, title: 'Entry saved');
       return saved;
     } catch (error) {
       if (!mounted) return null;
-      setState(() => _saving = false);
       UiToast.error(
         context,
         title: 'Could not save the entry',
         message: '$error',
       );
       return null;
+    } finally {
+      if (mounted) {
+        setState(() => _saving = false);
+      } else {
+        _saving = false;
+      }
     }
   }
 
@@ -645,46 +660,53 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
   /// The one case that cannot save is an entry with no instrument, and that is
   /// worth a dialog rather than a silent drop — the trader has written prose by
   /// then, and only they can say which symbol it belongs to.
+  bool _closing = false;
+
   Future<void> _closeAndSave() async {
-    if (_isBlank) {
-      final wasBootstrap = _createdAsSilentDraftForAttachment;
-      _discardUncommittedAttachments(deleteBootstrapDraft: true);
-      widget.onClose(_entry.id.isEmpty || wasBootstrap ? null : _entry);
-      return;
-    }
-    if (_ticker.text.trim().isEmpty) {
-      final bool discard = await UiDialog.confirm(
-        context,
-        title: 'This entry has no instrument',
-        description:
-            'The journal is filed by ticker, so an entry needs one before it '
-            'can be saved. Discard what you have written?',
-        confirmLabel: 'Discard',
-        cancelLabel: 'Keep editing',
-        confirmVariant: UiVariant.destructive,
-      );
-      if (!mounted) return;
-      if (!discard) {
-        _tickerFocus.requestFocus();
+    if (_closing || _saving) return;
+    _closing = true;
+    try {
+      if (_isBlank) {
+        final wasBootstrap = _createdAsSilentDraftForAttachment;
+        _discardUncommittedAttachments(deleteBootstrapDraft: true);
+        widget.onClose(_entry.id.isEmpty || wasBootstrap ? null : _entry);
         return;
       }
-      final wasBootstrap = _createdAsSilentDraftForAttachment;
-      _discardUncommittedAttachments(deleteBootstrapDraft: true);
-      widget.onClose(_entry.id.isEmpty || wasBootstrap ? null : _entry);
-      return;
+      if (_ticker.text.trim().isEmpty) {
+        final bool discard = await UiDialog.confirm(
+          context,
+          title: 'This entry has no instrument',
+          description:
+              'The journal is filed by ticker, so an entry needs one before it '
+              'can be saved. Discard what you have written?',
+          confirmLabel: 'Discard',
+          cancelLabel: 'Keep editing',
+          confirmVariant: UiVariant.destructive,
+        );
+        if (!mounted) return;
+        if (!discard) {
+          _tickerFocus.requestFocus();
+          return;
+        }
+        final wasBootstrap = _createdAsSilentDraftForAttachment;
+        _discardUncommittedAttachments(deleteBootstrapDraft: true);
+        widget.onClose(_entry.id.isEmpty || wasBootstrap ? null : _entry);
+        return;
+      }
+      final needsSave =
+          _dirty ||
+          (widget.detailsOnly &&
+              _entry.id.isEmpty &&
+              _ticker.text.trim().isNotEmpty &&
+              _entryValue > 0);
+      final AppTrade? saved = needsSave
+          ? await _save(silent: !widget.detailsOnly)
+          : (_entry.id.isEmpty ? null : _entry);
+      if (needsSave && saved == null) return;
+      if (mounted) widget.onClose(saved);
+    } finally {
+      _closing = false;
     }
-    if (_saving) return;
-    final needsSave =
-        _dirty ||
-        (widget.detailsOnly &&
-            _entry.id.isEmpty &&
-            _ticker.text.trim().isNotEmpty &&
-            _entryValue > 0);
-    final AppTrade? saved = needsSave
-        ? await _save(silent: !widget.detailsOnly)
-        : (_entry.id.isEmpty ? null : _entry);
-    if (needsSave && saved == null) return;
-    if (mounted) widget.onClose(saved);
   }
 
   Future<void> _delete() async {
@@ -955,6 +977,10 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
         imageQuality: 90,
       );
       if (picked == null) return;
+      const int maxImageBytes = 15 * 1024 * 1024;
+      if (await picked.length() > maxImageBytes) {
+        throw StateError('Images must be 15 MB or smaller.');
+      }
       final Uint8List bytes = await picked.readAsBytes();
       await _attachBytes(bytes, filename: picked.name);
     } catch (error) {
@@ -975,7 +1001,19 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
         allowedExtensions: <String>['md', 'txt', 'pdf', 'png', 'jpg', 'jpeg'],
       );
       if (pickedFile == null) return;
+      const int maxDocumentBytes = 25 * 1024 * 1024;
       final String name = pickedFile.name;
+      final String? preCheckPath = !kIsWeb ? pickedFile.path : null;
+      final int reportedSize =
+          pickedFile.lengthSync() ?? await pickedFile.length() ?? 0;
+      if (reportedSize > maxDocumentBytes) {
+        throw StateError('Files must be 25 MB or smaller.');
+      }
+      if (reportedSize <= 0 && preCheckPath != null) {
+        if (await File(preCheckPath).length() > maxDocumentBytes) {
+          throw StateError('Files must be 25 MB or smaller.');
+        }
+      }
       Uint8List bytes = await pickedFile.readAsBytes();
       if (bytes.isEmpty && !kIsWeb) {
         final String? filePath = pickedFile.path;
@@ -1948,41 +1986,52 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
   /// [UiPage] has no FAB slot, and they are ordered so the toolbar is on top.
   List<Widget> _overlays(BuildContext context, {required bool wide}) {
     final UiTheme theme = context.ui;
-    final double inset = MediaQuery.viewInsetsOf(context).bottom;
+    final double viewInset = MediaQuery.viewInsetsOf(context).bottom;
+    final double rawKeyboard = AppDockChromeScope.keyboardInsetOf(context);
+    final double inset = rawKeyboard > viewInset ? rawKeyboard : viewInset;
     final double safeBottom = MediaQuery.paddingOf(context).bottom;
-    // The host Scaffold already removes the keyboard from our constraints.
-    final double baseBottom = inset > 0 ? 0 : safeBottom;
     final double gutter = context.sp(theme.spacing.md);
     final bool editing = _mode != JournalEditorMode.read;
     // The mobile toolbar is docked at the bottom, so anything else that floats
     // has to clear it.
     final double toolbarClearance = wide || !editing ? 0 : context.sz(64);
+    double baseFor(double dockInset) =>
+        inset > 0 ? 0.0 : safeBottom + dockInset;
 
     return <Widget>[
       if (_mode != JournalEditorMode.write)
-        Positioned(
-          right: gutter,
-          bottom: baseBottom + toolbarClearance + gutter,
+        AppDockChromeBuilder(
           child: MarkdownOutlineFab(controller: _outline),
+          builder: (_, dockInset, duration, curve, child) => AnimatedPositioned(
+            duration: duration,
+            curve: curve,
+            right: gutter,
+            bottom: baseFor(dockInset) + toolbarClearance + gutter,
+            child: child!,
+          ),
         ),
       if (editing)
         ValueListenableBuilder<TextSelection?>(
           valueListenable: _selection,
           builder: (BuildContext ctx, TextSelection? selection, Widget? _) {
             if (selection == null) return const SizedBox.shrink();
-            return Positioned(
-              left: gutter,
-              right: gutter,
-              bottom: baseBottom + toolbarClearance + gutter,
-              child: AiRefactorBar(
-                refactoring: _refactoring,
-                selectedCharCount: (selection.end - selection.start).abs(),
-                onQuickRefactor: () => _refactor(),
-                onCustomPrompt: _customPrompt,
-                onDismiss: () {
-                  _selection.value = null;
-                  _bodyFocus.requestFocus();
-                },
+            return AppDockChromeBuilder(
+              builder: (_, dockInset, duration, curve, _) => AnimatedPositioned(
+                duration: duration,
+                curve: curve,
+                left: gutter,
+                right: gutter,
+                bottom: baseFor(dockInset) + toolbarClearance + gutter,
+                child: AiRefactorBar(
+                  refactoring: _refactoring,
+                  selectedCharCount: (selection.end - selection.start).abs(),
+                  onQuickRefactor: () => _refactor(),
+                  onCustomPrompt: _customPrompt,
+                  onDismiss: () {
+                    _selection.value = null;
+                    _bodyFocus.requestFocus();
+                  },
+                ),
               ),
             );
           },
@@ -1992,24 +2041,25 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
           valueListenable: _slash,
           builder: (BuildContext ctx, String? query, Widget? _) {
             if (query == null) return const SizedBox.shrink();
-            return Positioned(
-              left: gutter,
-              bottom: baseBottom + toolbarClearance + gutter,
-              child: MarkdownSlashPalette(
-                query: query,
-                onSelect: _applySnippet,
-                onDismiss: _dismissSlash,
+            return AppDockChromeBuilder(
+              builder: (_, dockInset, duration, curve, _) => AnimatedPositioned(
+                duration: duration,
+                curve: curve,
+                left: gutter,
+                bottom: baseFor(dockInset) + toolbarClearance + gutter,
+                child: MarkdownSlashPalette(
+                  query: query,
+                  onSelect: _applySnippet,
+                  onDismiss: _dismissSlash,
+                ),
               ),
             );
           },
         ),
       // Phones and small tablets get the compact scrolling toolbar pinned above
-      // the keyboard; wide layouts already have the always-on ribbon.
+      // the keyboard or dock, gliding to the bottom edge when the dock hides.
       if (editing && !wide)
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: baseBottom + gutter,
+        AppDockChromeBuilder(
           child: MarkdownEditorToolbar(
             editorKey: _editorKey,
             onPickImage: _pickImage,
@@ -2034,6 +2084,14 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
             },
             onInsertStrategy: _insertStrategy,
             listening: _listening,
+          ),
+          builder: (_, dockInset, duration, curve, child) => AnimatedPositioned(
+            duration: duration,
+            curve: curve,
+            left: 0,
+            right: 0,
+            bottom: baseFor(dockInset) + gutter,
+            child: child!,
           ),
         ),
     ];

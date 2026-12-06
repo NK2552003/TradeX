@@ -4,19 +4,18 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/auth/app_session_cleaner.dart';
 import 'package:alphajournal/core/billing/revenuecat_billing.dart';
 import 'package:alphajournal/core/config/cross_subdomain_storage.dart';
 import 'package:alphajournal/core/config/customer_data_policy.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/core/config/startup_ready.dart';
-import 'package:alphajournal/core/data/app_session.dart';
 import 'package:alphajournal/core/data/session_trader.dart';
 import 'package:alphajournal/core/linking/link_graph.dart';
 import 'package:alphajournal/core/navigation/customer_routes.dart';
 import 'package:alphajournal/core/privacy/legal_consent_repository.dart';
 import 'package:alphajournal/core/security/private_message_service.dart';
 import 'package:alphajournal/core/widgets/app_scaffold.dart';
-import 'package:alphajournal/features/settings/data/repositories/profile_settings_repository.dart';
 import 'package:alphajournal/features/affiliate_program/presentation/pages/affiliate_application_page.dart';
 import 'package:alphajournal/features/auth/data/repositories/auth_repository.dart';
 import 'package:alphajournal/features/auth/data/repositories/supabase_auth_otp_repository.dart';
@@ -179,6 +178,19 @@ class _AuthWrapperState extends State<AuthWrapper> {
     try {
       final client = SupabaseConfig.client;
       if (client != null) {
+        if (SupabaseConfig.consumePendingPasswordRecovery() && mounted) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            _restoreGeneration++;
+            _restoreTimeoutTimer?.cancel();
+            setState(() {
+              _isAuthLoading = false;
+              _sessionState = _sessionState.copyWith(
+                stage: AuthStage.forgotPassword,
+              );
+            });
+          });
+        }
         _authSubscription = client.auth.onAuthStateChange.listen((data) {
           final event = data.event;
           if (event == AuthChangeEvent.signedIn &&
@@ -187,6 +199,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
             return;
           }
           if (event == AuthChangeEvent.passwordRecovery) {
+            SupabaseConfig.consumePendingPasswordRecovery();
             if (mounted) {
               _restoreGeneration++;
               _restoreTimeoutTimer?.cancel();
@@ -467,12 +480,28 @@ class _AuthWrapperState extends State<AuthWrapper> {
                   _resolveTo(AuthStage.login);
                   return;
                 }
-              } catch (e) {
-                debugPrint('[AuthWrapper] Token refresh failed: $e');
+              } on AuthException catch (e) {
+                final code = int.tryParse(e.statusCode ?? '');
+                final msg = e.message.toLowerCase();
+                final bool terminalAuthError =
+                    code == 400 ||
+                    code == 401 ||
+                    code == 403 ||
+                    msg.contains('invalid_grant') ||
+                    msg.contains('refresh_token_not_found') ||
+                    msg.contains('invalid refresh token');
+                debugPrint('[AuthWrapper] Token refresh auth error: $code');
                 if (!mounted || gen != _restoreGeneration) return;
-                await AuthSessionStorage.clearSession();
-                _resolveTo(AuthStage.login);
-                return;
+                if (terminalAuthError) {
+                  await AuthSessionStorage.clearSession();
+                  _resolveTo(AuthStage.login);
+                  return;
+                }
+              } catch (_) {
+                // Transient offline / timeout error: preserve the local session
+                // so mobile users are not logged out while offline.
+                debugPrint('[AuthWrapper] Offline during token refresh; retaining cached session.');
+                if (!mounted || gen != _restoreGeneration) return;
               }
             }
 
@@ -727,8 +756,13 @@ class _AuthWrapperState extends State<AuthWrapper> {
       affiliateProfile: null,
     );
     AuthBackendService.instance.setCurrentProfile(null, affiliateProfile: null);
-    ProfileSettingsRepositoryImpl.instance.clearCachedProfile();
-    AppSession.instance.hasAuthoritativeTier = false;
+    final String? previousUserId = _sessionState.userId.isNotEmpty
+        ? _sessionState.userId
+        : null;
+    AppSessionCleaner.clearSyncState();
+    unawaited(
+      AppSessionCleaner.clearAll(previousUserId: previousUserId),
+    );
     CrossSubdomainState.removeFlag('ax_silent_nav');
     final nextRole =
         preservedRole ??
@@ -1105,9 +1139,25 @@ class _AuthWrapperState extends State<AuthWrapper> {
       ),
     );
 
-    return ColoredBox(
-      color: colors.background,
-      child: UiStaggeredPageTransition(child: stageWidget),
+    final bool returnToLoginOnBack = switch (_sessionState.stage) {
+      AuthStage.signup ||
+      AuthStage.signupVerification ||
+      AuthStage.forgotPassword ||
+      AuthStage.subscription => true,
+      _ => false,
+    };
+
+    return PopScope(
+      canPop: !returnToLoginOnBack,
+      onPopInvokedWithResult: (bool didPop, Object? _) {
+        if (!didPop && returnToLoginOnBack && mounted) {
+          _navigateToStage(AuthStage.login);
+        }
+      },
+      child: ColoredBox(
+        color: colors.background,
+        child: UiStaggeredPageTransition(child: stageWidget),
+      ),
     );
   }
 }

@@ -46,8 +46,14 @@ class RoleSelectorTab extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Invisible spacer to push the bulletin down
-              Opacity(opacity: 0.0, child: uiTabs),
+              // Invisible spacer to push the bulletin down (hidden from a11y/focus)
+              ExcludeSemantics(
+                child: ExcludeFocus(
+                  child: IgnorePointer(
+                    child: Opacity(opacity: 0.0, child: uiTabs),
+                  ),
+                ),
+              ),
               Transform.translate(
                 offset: const Offset(0, -10),
                 child: Container(
@@ -63,7 +69,9 @@ class RoleSelectorTab extends StatelessWidget {
                     ),
                   ),
                   child: AnimatedSwitcher(
-                    duration: theme.motion.fast,
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : theme.motion.fast,
                     transitionBuilder: (child, animation) {
                       return FadeTransition(
                         opacity: animation,

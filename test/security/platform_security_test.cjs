@@ -287,3 +287,30 @@ test('email signup without active session never selects authenticated-only profi
     /if \(hasActiveSession\)\s*\{\s*try\s*\{\s*await client\.from\('profiles'\)\.upsert/,
   );
 });
+
+test('web push service worker enforces origin allowlist, no-cache headers, and server secrets never ship to client', () => {
+  const sw = read('web/push-sw.js');
+  assert.match(sw, /https:\/\/alphajournal\.in/);
+  assert.match(sw, /https:\/\/app\.alphajournal\.in/);
+  assert.match(sw, /https:\/\/community\.alphajournal\.in/);
+  assert.match(sw, /sanitizeDeepLink/);
+  assert.match(sw, /sanitizeImageUrl/);
+
+  const headers = read('web/_headers');
+  assert.match(headers, /\/push-sw\.js\s+Cache-Control:\s*no-cache, no-store, must-revalidate/);
+  assert.match(headers, /\/push_notifications\.js\s+Cache-Control:\s*no-cache, no-store, must-revalidate/);
+
+  const prep = read('scripts/prepare_client_config.py');
+  assert.match(prep, /WEB_PUSH_PUBLIC_KEY/);
+  assert.doesNotMatch(prep, /WEB_PUSH_PRIVATE_KEY/);
+  assert.doesNotMatch(prep, /FIREBASE_SERVICE_ACCOUNT/);
+  assert.doesNotMatch(prep, /PUSH_DISPATCH_SECRET/);
+
+  const manifest = read('android/app/src/main/AndroidManifest.xml');
+  assert.match(manifest, /default_notification_channel_id/);
+  assert.match(manifest, /default_notification_icon/);
+  assert.match(manifest, /default_notification_color/);
+
+  const entitlements = read('ios/Runner/Runner.entitlements');
+  assert.match(entitlements, /<key>aps-environment<\/key>/);
+});

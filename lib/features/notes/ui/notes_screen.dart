@@ -552,7 +552,11 @@ class NotesScreenState extends State<NotesScreen> {
         final String title = _active == null || _active!.title.trim().isEmpty
             ? 'New note'
             : _active!.title.trim();
-        widget.onSubpageChanged?.call(title, Icons.edit_outlined, _backToList);
+        widget.onSubpageChanged?.call(
+          title,
+          Icons.edit_outlined,
+          _handleEditorHeaderBack,
+        );
         break;
       case _NotesView.list:
       default:
@@ -1533,6 +1537,28 @@ class NotesScreenState extends State<NotesScreen> {
     return _notesBody(context);
   }
 
+  String? _activeEditorKeyToken;
+  GlobalKey<NoteEditorScreenState>? _activeEditorKey;
+
+  GlobalKey<NoteEditorScreenState> _editorKeyFor(String token) {
+    if (_activeEditorKeyToken != token || _activeEditorKey == null) {
+      _activeEditorKeyToken = token;
+      _activeEditorKey = GlobalKey<NoteEditorScreenState>(
+        debugLabel: 'note_editor_$token',
+      );
+    }
+    return _activeEditorKey!;
+  }
+
+  void _handleEditorHeaderBack() {
+    final NoteEditorScreenState? state = _activeEditorKey?.currentState;
+    if (state != null) {
+      unawaited(state.close());
+      return;
+    }
+    _backToList();
+  }
+
   Widget _notesBody(BuildContext context) {
     final AppNote? active = _active;
 
@@ -1563,7 +1589,7 @@ class NotesScreenState extends State<NotesScreen> {
             _isPublicContext || _collection == _NotesCollection.public,
       ),
       _NotesView.editor when active != null => NoteEditorScreen(
-        key: ValueKey<String>('note_editor_${active.id}'),
+        key: _editorKeyFor('${active.id}_$_editorDetailsOnly'),
         note: active,
         initialMode: _editorMode,
         detailsOnly: _editorDetailsOnly,

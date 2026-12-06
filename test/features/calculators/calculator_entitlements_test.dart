@@ -39,7 +39,7 @@ void main() {
     expect(find.byType(BlackScholesCalculatorScreen), findsNothing);
     expect(find.text('Advanced calculators · Basic or Pro'), findsOneWidget);
 
-    await tester.tap(find.text('Close'));
+    await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox.shrink());
   });

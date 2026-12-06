@@ -82,6 +82,28 @@ class AppLinkGraphService {
     });
   }
 
+  /// Unsubscribes repository streams (releasing pinned Realtime channels) and
+  /// drops all cached user records on sign-out / account switch.
+  void resetForSignOut() {
+    _noteSub?.cancel();
+    _journalSub?.cancel();
+    _strategySub?.cancel();
+    _noteSub = null;
+    _journalSub = null;
+    _strategySub = null;
+    _listening = false;
+    _noteList = const <AppNote>[];
+    _journalList = const <AppTrade>[];
+    _strategyList = const <AppStrategy>[];
+    if (_loadCatalogue) {
+      _tickers = <AppTicker>[];
+    }
+    _graph = AppLinkGraph.empty;
+    if (!_out.isClosed) {
+      _out.add(_graph);
+    }
+  }
+
   void _listen() {
     if (_listening) return;
     _listening = true;
@@ -106,7 +128,7 @@ class AppLinkGraphService {
 
   Future<void> _refreshTickers() async {
     try {
-      final snapshot = await AssetMarketRepository.shared.snapshot();
+      final snapshot = await AssetMarketRepository.shared.snapshotForCurrentTier();
       if (_out.isClosed) return;
       _tickers = [
         for (final quote in snapshot.instruments)

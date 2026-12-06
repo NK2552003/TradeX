@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:alphajournal/core/config/customer_limitations.dart';
 import 'package:alphajournal/core/config/env_config.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 
@@ -93,6 +94,11 @@ class VoiceGatewayService {
     if (clean.isEmpty) {
       throw StateError('No text to speak.');
     }
+    if (CustomerLimitations.isAiQuotaExhausted()) {
+      throw StateError(
+        'Monthly AI query limit reached. Upgrade your plan to continue using AI voice.',
+      );
+    }
     final input = clean.length > 4000 ? clean.substring(0, 4000) : clean;
     final proxy = _proxyUri();
     final client = _clientFactory();
@@ -109,6 +115,9 @@ class VoiceGatewayService {
               }),
             )
             .timeout(const Duration(seconds: 20));
+        if (response.statusCode == 429) {
+          CustomerLimitations.markAiQuotaExhausted();
+        }
         if (response.statusCode >= 400) {
           throw StateError(
             _extractError(response.body, 'Voice playback failed.'),
@@ -161,6 +170,11 @@ class VoiceGatewayService {
     if (bytes.isEmpty) {
       throw StateError('No audio captured. Hold or tap to speak again.');
     }
+    if (CustomerLimitations.isAiQuotaExhausted()) {
+      throw StateError(
+        'Monthly AI query limit reached. Upgrade your plan to continue using AI voice.',
+      );
+    }
     final proxy = _proxyUri();
     final client = _clientFactory();
     try {
@@ -179,6 +193,9 @@ class VoiceGatewayService {
               }),
             )
             .timeout(const Duration(seconds: 30));
+        if (response.statusCode == 429) {
+          CustomerLimitations.markAiQuotaExhausted();
+        }
         if (response.statusCode >= 400) {
           throw StateError(
             _extractError(response.body, 'Could not transcribe audio.'),

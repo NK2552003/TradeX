@@ -62,11 +62,13 @@ Future<T?> showSettingsSideSheet<T>(
                 )
               : ctx.radius(theme.radii.xl);
 
-          final double mobileMaxHeight =
+          final double availableMobileHeight =
               (MediaQuery.sizeOf(ctx).height -
                       MediaQuery.paddingOf(ctx).top -
+                      bottomInset -
                       20.0)
-                  .clamp(320.0, MediaQuery.sizeOf(ctx).height * 0.94);
+                  .clamp(120.0, MediaQuery.sizeOf(ctx).height * 0.94);
+          final double mobileMaxHeight = availableMobileHeight;
 
           return AnimatedPadding(
             duration: MediaQuery.disableAnimationsOf(ctx)
@@ -225,9 +227,14 @@ Future<T?> showSettingsSideSheet<T>(
                                 removeTop: showHeader,
                                 child: scrollable
                                     ? SingleChildScrollView(
+                                        keyboardDismissBehavior:
+                                            ScrollViewKeyboardDismissBehavior
+                                                .onDrag,
                                         padding: EdgeInsets.only(
                                           bottom: isMobile
-                                              ? bottomInset + 16.0
+                                              ? MediaQuery.paddingOf(ctx)
+                                                        .bottom +
+                                                    16.0
                                               : ctx.sp(theme.spacing.lg),
                                         ),
                                         physics:

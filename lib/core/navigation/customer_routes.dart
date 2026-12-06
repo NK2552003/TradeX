@@ -59,11 +59,15 @@ class CustomerRoute {
     this.destination,
     this.request,
     this.profileHandle,
+    this.notificationId,
+    this.openReviewSheet = false,
     this.stage = AuthStage.splash,
     this.valid = true,
   });
   final String? destination;
   final String? profileHandle;
+  final String? notificationId;
+  final bool openReviewSheet;
   final AppLinkOpenRequest? request;
   final AuthStage stage;
   final bool valid;
@@ -274,6 +278,25 @@ class CustomerRoute {
       return const CustomerRoute(destination: 'community');
     }
     if (uri.scheme == AppDeepLink.scheme) {
+      final pathSegs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+      if (uri.host.toLowerCase() == 'open' && pathSegs.isNotEmpty) {
+        final sub = pathSegs.first.toLowerCase();
+        if (sub == 'review') {
+          return const CustomerRoute(
+            destination: 'community',
+            openReviewSheet: true,
+          );
+        }
+        if (sub == 'notification' && pathSegs.length >= 2) {
+          final nid = pathSegs[1].trim();
+          if (nid.isNotEmpty) {
+            return CustomerRoute(
+              destination: 'notifications',
+              notificationId: nid,
+            );
+          }
+        }
+      }
       final target = AppDeepLink.target(uri);
       return target == null
           ? const CustomerRoute(valid: false)
@@ -296,6 +319,31 @@ class CustomerRoute {
       );
     }
     final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    if (segments.length >= 2 && segments.first == 'open') {
+      final second = segments[1].toLowerCase();
+      if (second == 'review') {
+        return const CustomerRoute(
+          destination: 'community',
+          openReviewSheet: true,
+        );
+      }
+      if (second == 'notification' && segments.length >= 3) {
+        final notifId = segments[2].trim();
+        if (notifId.isNotEmpty) {
+          return CustomerRoute(
+            destination: 'notifications',
+            notificationId: notifId,
+          );
+        }
+      }
+      if (segments.length >= 3) {
+        final AppLinkKind? openKind = AppLinkKind.fromHost(segments[1]);
+        final String openId = segments.sublist(2).join('/').trim();
+        if (openKind != null && openId.isNotEmpty) {
+          return _record(openKind, openId, uri);
+        }
+      }
+    }
     if (segments.isEmpty) {
       final effectiveHost = (uri.host.isNotEmpty ? uri.host : (host ?? ''))
           .trim()

@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -137,8 +136,15 @@ class CopilotApi {
     return response.bodyBytes;
   }
 
-  Uri get voiceUri => baseUri
-      .resolve('/v1/voice')
-      .replace(scheme: baseUri.scheme == 'https' ? 'wss' : 'ws');
+  Uri get voiceUri {
+    if (!kDebugMode && baseUri.scheme != 'https') {
+      throw StateError(
+        'Cleartext WebSocket transport is disabled in non-debug builds.',
+      );
+    }
+    return baseUri
+        .resolve('/v1/voice')
+        .replace(scheme: baseUri.scheme == 'https' ? 'wss' : 'ws');
+  }
   void dispose() => _client.close();
 }

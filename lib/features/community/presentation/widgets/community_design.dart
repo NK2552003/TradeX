@@ -430,7 +430,7 @@ class CommunityFloatingTabShell extends StatelessWidget {
     body: body,
     banner: banner,
     belowTabBar: belowTabBar,
-    useSafeTop: context.uiRes.isMobile,
+    useSafeTop: context.uiRes.usesDockShell,
   );
 }
 

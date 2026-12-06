@@ -57,6 +57,14 @@ class AppDeepLink {
   /// `https://app.alphajournal.in/notes/...`, etc.) the app understands.
   static ({AppLinkKind kind, String id})? target(Uri uri) {
     if (uri.scheme == scheme) {
+      if (uri.host.toLowerCase() == 'open' && uri.pathSegments.length >= 2) {
+        final AppLinkKind? kind = AppLinkKind.fromHost(uri.pathSegments.first);
+        final String id = uri.pathSegments.sublist(1).join('/').trim();
+        if (kind != null && id.isNotEmpty) {
+          return (kind: kind, id: id);
+        }
+        return null;
+      }
       final AppLinkKind? kind = AppLinkKind.fromHost(uri.host);
       if (kind == null) return null;
       final String id = uri.pathSegments.isEmpty

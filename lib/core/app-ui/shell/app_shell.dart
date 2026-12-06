@@ -487,9 +487,14 @@ class _AppShellState extends State<AppShell> {
               bottom: mediaQuery.padding.bottom,
             ),
           );
-      final Widget dockSafeContent = MediaQuery(
-        data: dockSafeMedia,
-        child: contentSurface,
+      final Widget dockSafeContent = AppDockChromeScope(
+        dockVisible: !hideDock,
+        dockBottomInset: hideDock ? 0.0 : dockHeight + dockMargin + 8.0,
+        keyboardInset: mediaQuery.viewInsets.bottom,
+        child: MediaQuery(
+          data: dockSafeMedia,
+          child: contentSurface,
+        ),
       );
       final List<AppNavItem> destinations = _dockItems;
       final int selectedIndex = _dockIndexFor(widget.selectedId);
@@ -2525,7 +2530,7 @@ class AppTopBar extends StatelessWidget {
             ? RepaintBoundary(
                 child: Container(
                   key: const ValueKey<String>('app-header-surface'),
-                  height: 44,
+                  constraints: const BoxConstraints(minHeight: 44),
                   decoration: BoxDecoration(
                     borderRadius: headerRadius,
                     boxShadow: <BoxShadow>[

@@ -37,6 +37,8 @@ test('Flutter runtime files always revalidate across deployments', async () => {
     '/assets/fonts/MaterialIcons-Regular.otf',
     '/assets/assets/config/client.env',
     '/nav_transition.js',
+    '/push-sw.js',
+    '/push_notifications.js',
   ]) {
     const response = await worker.fetch(
       new Request(`https://app.alphajournal.in${pathname}`),
@@ -129,6 +131,8 @@ test('preserves static assets, auth callbacks, referral links, root, and preview
     'https://alphajournal.in/auth/login?next=/workspace',
     'https://alphajournal.in/r/TRADER50',
     'https://alphajournal.in/join/TRADER50',
+    'https://app.alphajournal.in/open/notification/12345678-1234-1234-1234-1234567890ab',
+    'https://app.alphajournal.in/open/review',
     'https://alphajournal.in/help/privacy',
     'https://app.alphajournal.in/flutter_bootstrap.js',
     'https://community.alphajournal.in/assets/AssetManifest.json',

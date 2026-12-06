@@ -59,6 +59,11 @@ if [[ "$SKIP_BUILD" -eq 0 ]]; then
     "--dart-define=APP_SEMVER_VERSION=${VERSION}"
     "--dart-define=APP_BUILD_NUMBER=${BUILD_NUMBER}"
   )
+  for push_key in FIREBASE_API_KEY FIREBASE_APP_ID FIREBASE_IOS_APP_ID FIREBASE_MESSAGING_SENDER_ID FIREBASE_PROJECT_ID FIREBASE_IOS_BUNDLE_ID; do
+    if [[ -n "${!push_key:-}" ]]; then
+      BUILD_ARGS+=("--dart-define=${push_key}=${!push_key}")
+    fi
+  done
   if [[ "$OBFUSCATE" -eq 1 ]]; then
     BUILD_ARGS+=(--obfuscate "--split-debug-info=${SYMBOLS_WORK}")
   fi

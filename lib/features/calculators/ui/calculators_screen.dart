@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/config/customer_limitations.dart';
@@ -73,6 +75,7 @@ class _CalculatorsScreenState extends State<CalculatorsScreen> {
   @override
   void initState() {
     super.initState();
+    AppSession.instance.tier.addListener(_onTierChanged);
     _activeId = widget.initialCalculatorId ?? kAllCalculators.first.id;
     final requestedOpen =
         widget.initiallyOpened || widget.initialCalculatorId != null;
@@ -130,8 +133,19 @@ class _CalculatorsScreenState extends State<CalculatorsScreen> {
     }
   }
 
+  void _onTierChanged() {
+    if (!mounted) return;
+    if (_opened && !_canOpen(_activeId)) {
+      _closeTool();
+      unawaited(_showAdvancedUpgrade());
+    } else {
+      setState(() {});
+    }
+  }
+
   @override
   void dispose() {
+    AppSession.instance.tier.removeListener(_onTierChanged);
     _indexScroll.dispose();
     if (_opened) {
       widget.onSubpageChanged?.call(null, null, null);

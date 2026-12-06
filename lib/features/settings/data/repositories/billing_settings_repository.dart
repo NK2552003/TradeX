@@ -2,6 +2,7 @@ import 'package:alphajournal/core/config/customer_data_policy.dart';
 import 'package:flutter/foundation.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/billing/billing_availability.dart';
+import 'package:alphajournal/core/billing/revenuecat_billing.dart';
 import 'package:alphajournal/core/config/env_config.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/core/config/customer_quota_usage.dart';
@@ -490,8 +491,9 @@ class BillingSettingsRepositoryImpl implements BillingSettingsRepository {
         _session.startPeriod(AppTier.enterprise, cycleStr);
       }
       _session.cancelAtPeriodEnd = false;
+      CustomerQuotaUsage.invalidate();
       try {
-        await CustomerQuotaUsage.fetch();
+        await CustomerQuotaUsage.fetch(forceRefresh: true);
       } catch (_) {}
     }
     return verified;
@@ -713,10 +715,29 @@ class BillingSettingsRepositoryImpl implements BillingSettingsRepository {
   @override
   Future<void> cancelSubscription({String? reason}) async {
     final client = SupabaseConfig.client;
-    if (client?.auth.currentUser == null) {
+    final userId = client?.auth.currentUser?.id;
+    if (client == null || userId == null) {
       throw StateError('Sign in to manage your subscription.');
     }
-    final response = await client!.functions.invoke(
+    final sub = await client
+        .from('subscriptions')
+        .select('billing_provider')
+        .eq('user_id', userId)
+        .maybeSingle();
+    final provider = sub?['billing_provider']?.toString().toLowerCase() ?? '';
+    if (provider == 'revenuecat' ||
+        provider == 'play_store' ||
+        provider == 'app_store') {
+      if (RevenueCatBilling.isConfigured) {
+        await RevenueCatBilling.presentCustomerCenter();
+        CustomerQuotaUsage.invalidate();
+        return;
+      }
+      throw StateError(
+        'This subscription is managed by Google Play or the App Store. Cancel it from your device store subscription settings.',
+      );
+    }
+    final response = await client.functions.invoke(
       'create-business-checkout',
       body: {'action': 'cancel', 'reason': ?reason},
     );
@@ -729,5 +750,6 @@ class BillingSettingsRepositoryImpl implements BillingSettingsRepository {
       );
     }
     _session.cancelAtPeriodEnd = true;
+    CustomerQuotaUsage.invalidate();
   }
 }

@@ -122,10 +122,17 @@ class MessageComposerState extends State<MessageComposer>
       _isRecording = true;
       _recordSeconds = 0;
     });
+    const int maxVoiceDurationSeconds = 300;
     _recordTimer?.cancel();
     _recordTimer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
       if (!mounted) {
         t.cancel();
+        return;
+      }
+      if (_recordSeconds + 1 >= maxVoiceDurationSeconds) {
+        t.cancel();
+        setState(() => _recordSeconds = maxVoiceDurationSeconds);
+        unawaited(_sendVoiceRecording());
         return;
       }
       setState(() => _recordSeconds++);
@@ -195,8 +202,9 @@ class MessageComposerState extends State<MessageComposer>
           UiToastScope.maybeOf(context)?.show(
             UiToastData(
               title: 'Microphone access required',
-              message:
-                  'Please click the lock or microphone icon in your browser address bar to allow audio recording.',
+              message: kIsWeb
+                  ? 'Please click the lock or microphone icon in your browser address bar to allow audio recording.'
+                  : 'Enable microphone permission for AlphaJournal in your device Settings to record voice notes.',
               intent: UiIntent.warning,
             ),
           );
@@ -223,13 +231,24 @@ class MessageComposerState extends State<MessageComposer>
     _pulseController.stop();
     _pulseController.reset();
     _recordTimer?.cancel();
-    setState(() {
+    if (mounted) {
+      setState(() {
+        _isRecording = false;
+        _recordSeconds = 0;
+      });
+    } else {
       _isRecording = false;
       _recordSeconds = 0;
-    });
+    }
     try {
       if (_audioRecorder != null && await _audioRecorder!.isRecording()) {
-        await _audioRecorder!.stop();
+        final String? cancelledPath = await _audioRecorder!.stop();
+        if (!kIsWeb && cancelledPath != null && cancelledPath.isNotEmpty) {
+          final file = io.File(cancelledPath);
+          if (await file.exists()) {
+            unawaited(file.delete().catchError((_) => file));
+          }
+        }
       }
     } catch (_) {}
   }
@@ -305,8 +324,8 @@ class MessageComposerState extends State<MessageComposer>
       ),
       child: SafeArea(
         top: false,
-        child: Padding(
-          padding: EdgeInsets.symmetric(
+        child: AppDockSafePadding(
+          basePadding: EdgeInsets.symmetric(
             horizontal: context.sp(theme.spacing.sm),
             vertical: context.sp(theme.spacing.xs),
           ),

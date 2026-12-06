@@ -3,6 +3,8 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/data/app_session.dart';
+import 'package:alphajournal/features/watchlists/data/watchlist_alerts_repository.dart';
 // Both UI libraries are required for feature views.
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
@@ -142,9 +144,46 @@ class _MarketInstrumentViewState extends State<MarketInstrumentView> {
           );
           final tabs = Padding(
             padding: EdgeInsets.fromLTRB(inset, inset, inset, 0),
-            child: _InstrumentNavigation(
-              section: _section,
-              onChanged: (section) => setState(() => _section = section),
+            child: Row(
+              children: [
+                Expanded(
+                  child: _InstrumentNavigation(
+                    section: _section,
+                    onChanged: (section) => setState(() => _section = section),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                ListenableBuilder(
+                  listenable: WatchlistAlertsRepository.instance,
+                  builder: (ctx, _) {
+                    final hasAlert = WatchlistAlertsRepository.instance
+                        .alertsForSymbol(data.instrument.symbol)
+                        .isNotEmpty;
+                    return ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minWidth: 44,
+                        minHeight: 44,
+                      ),
+                      child: Center(
+                        child: UiIconButton(
+                          icon: hasAlert
+                              ? Icons.notifications_active_rounded
+                              : Icons.add_alert_outlined,
+                          tooltip: 'Price alerts for ${data.instrument.symbol}',
+                          variant: hasAlert ? UiVariant.soft : UiVariant.outline,
+                          size: UiSize.sm,
+                          onPressed: () => AppTickerAlertSheet.show(
+                            ctx,
+                            symbol: data.instrument.symbol,
+                            tier: AppSession.instance.tier.value,
+                            currentPrice: data.instrument.price,
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ],
             ),
           );
           final double dockClearance = AppMobileDockMetrics.bottomClearance(

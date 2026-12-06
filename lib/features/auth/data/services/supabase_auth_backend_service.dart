@@ -1,6 +1,6 @@
+import 'package:alphajournal/core/auth/app_session_cleaner.dart';
 import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/data/app_session.dart';
-import 'package:alphajournal/core/notifications/push_service.dart';
 import 'package:alphajournal/features/market_data/data/asset_market_repository.dart';
 import 'package:alphajournal/features/settings/data/repositories/profile_settings_repository.dart';
 import 'package:alphajournal/core/privacy/legal_consent_record.dart';
@@ -833,18 +833,10 @@ class SupabaseAuthBackendService implements AuthRepository {
         (SupabaseConfig.isConfigured
             ? SupabaseConfig.client?.auth.currentUser?.id
             : null);
-    try {
-      await PushService.instance.disable();
-    } catch (_) {}
     _currentUserProfile = null;
     _currentAffiliateProfile = null;
-    ProfileSettingsRepositoryImpl.instance.clearCachedProfile();
-    AppSession.instance.hasAuthoritativeTier = false;
-
-    await PrivateMessageService.clearLocalUnlockCache(userId: previousUserId);
+    await AppSessionCleaner.clearAll(previousUserId: previousUserId);
     await AuthSessionStorage.clearSession();
-    await StaleCacheStore.clearAll();
-    await AssetMarketRepository.shared.clearPaidCache();
 
     if (SupabaseConfig.isConfigured) {
       try {

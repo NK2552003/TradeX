@@ -231,7 +231,7 @@ class MessageActionsSheet extends StatelessWidget {
           ),
         ],
       ),
-    );
+    ).whenComplete(controller.dispose);
   }
 
   void _analyzeWithAi(BuildContext context) {

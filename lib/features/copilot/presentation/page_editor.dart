@@ -242,17 +242,24 @@ class _CopilotPageEditorState extends State<CopilotPageEditor> {
           UiIconButton(
             icon: Icons.ios_share_outlined,
             tooltip: 'Export Markdown',
-            onPressed: () => SharePlus.instance.share(
-              ShareParams(
-                files: [
-                  XFile.fromData(
-                    utf8.encode('# ${_title.text}\n\n${_body.text}'),
-                    name: 'page.md',
-                    mimeType: 'text/markdown',
-                  ),
-                ],
-              ),
-            ),
+            onPressed: () {
+              final RenderObject? box = context.findRenderObject();
+              final Rect shareOrigin = box is RenderBox && box.hasSize
+                  ? box.localToGlobal(Offset.zero) & box.size
+                  : const Rect.fromLTWH(0, 0, 1, 1);
+              SharePlus.instance.share(
+                ShareParams(
+                  files: [
+                    XFile.fromData(
+                      utf8.encode('# ${_title.text}\n\n${_body.text}'),
+                      name: 'page.md',
+                      mimeType: 'text/markdown',
+                    ),
+                  ],
+                  sharePositionOrigin: shareOrigin,
+                ),
+              );
+            },
           ),
         ],
       ),

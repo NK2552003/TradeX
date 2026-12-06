@@ -364,31 +364,30 @@ void main() {
         expect(find.text('Notifications'), findsOneWidget);
         expect(find.text('Mark all read'), findsOneWidget);
 
-        // Check Filter Chips (All, People you follow, Comments, Follows, System)
+        // Check Unified Filter Chips (All, Following, Replies & @, Follows, Live, Messages, Markets, System)
         expect(find.text('All'), findsOneWidget);
-        expect(find.text('People you follow'), findsOneWidget);
-        expect(find.text('Comments'), findsOneWidget);
-        expect(find.text('Follows'), findsOneWidget);
-        expect(find.text('System'), findsOneWidget);
+        expect(find.textContaining('Following'), findsAtLeastNWidgets(1));
+        expect(find.textContaining('Replies & @'), findsOneWidget);
+        expect(find.textContaining('Follows'), findsOneWidget);
+        expect(find.textContaining('System'), findsOneWidget);
 
-        // Check Time Groupings
-        expect(find.text('Today'), findsOneWidget);
-        expect(find.text('This week'), findsOneWidget);
-        expect(find.text('This month'), findsOneWidget);
+        // Check Time Groupings (uppercase bucket headers in unified center)
+        expect(find.text('NEW'), findsOneWidget);
+        expect(find.text('THIS WEEK'), findsOneWidget);
+        expect(find.text('THIS MONTH'), findsOneWidget);
 
-        // Check Security Notification matching screenshot
+        // Check Security Notification
         expect(
           find.textContaining("Someone's trying to log into alphajournal"),
           findsOneWidget,
         );
 
-        // Check Follow Notification with "Follow Back" button
-        expect(find.text('Follow Back'), findsOneWidget);
-
-        // Tap "Follow Back" and verify it toggles to "Following"
-        await tester.tap(find.text('Follow Back'));
+        // Check Follow Notification with "Follow back" button -> switches to bell toggle after following back
+        expect(find.text('Follow back'), findsOneWidget);
+        await tester.tap(find.text('Follow back'));
         await tester.pumpAndSettle();
-        expect(find.text('Following'), findsOneWidget);
+        expect(find.text('Follow back'), findsNothing);
+        expect(find.byType(AppTraderNotifyBellButton), findsOneWidget);
 
         // Test Live Notification Callback
         CommunityNotificationItem? received;

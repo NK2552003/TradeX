@@ -42,6 +42,8 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
   String? _launchingDownload;
 
   bool get _usesPlayStore => !kIsWeb && widget.status.current.usesPlayStore;
+  bool get _usesAppStore => !kIsWeb && widget.status.current.usesAppStore;
+  bool get _usesMobileStore => _usesPlayStore || _usesAppStore;
 
   Uri? _resolvedTargetUri(Uri? overrideUri) {
     if (overrideUri != null) return overrideUri;
@@ -51,6 +53,15 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
         return updateUri;
       }
       return widget.status.current.playStoreUri;
+    }
+    if (_usesAppStore) {
+      final updateUri = widget.status.release?.updateUri;
+      if (updateUri != null &&
+          (updateUri.host == 'apps.apple.com' ||
+              updateUri.host.endsWith('.apple.com'))) {
+        return updateUri;
+      }
+      return widget.status.current.appStoreUri;
     }
     return widget.status.release?.resolvedUpdateUri;
   }
@@ -62,7 +73,12 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
       _launchingDownload = downloadId;
     });
     final targetUri = _resolvedTargetUri(overrideUri);
-    final opened = await installAppUpdate(targetUri);
+    bool opened = false;
+    try {
+      opened = await installAppUpdate(targetUri);
+    } catch (_) {
+      opened = false;
+    }
     if (!mounted) return;
     if (!opened) {
       setState(() {
@@ -73,10 +89,14 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
         context,
         title: _usesPlayStore
             ? 'Could not open Google Play'
-            : 'Could not start the update',
+            : (_usesAppStore
+                  ? 'Could not open the App Store'
+                  : 'Could not start the update'),
         message: _usesPlayStore
             ? 'Open Google Play and search for AlphaJournal to install the update.'
-            : 'Open the AlphaJournal Releases page to download the build.',
+            : (_usesAppStore
+                  ? 'Open the App Store and search for AlphaJournal to install the update.'
+                  : 'Open the AlphaJournal Releases page to download the build.'),
       );
       return;
     }
@@ -105,10 +125,12 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
     final required = status.isRequired;
     final spacing = context.ui.spacing;
     final bool usePlayStore = _usesPlayStore;
-    final primaryDownload = !kIsWeb && !usePlayStore
+    final bool useAppStore = _usesAppStore;
+    final bool useStore = _usesMobileStore;
+    final primaryDownload = !kIsWeb && !useStore
         ? release.primaryDownload
         : null;
-    final alternateDownloads = !kIsWeb && !usePlayStore
+    final alternateDownloads = !kIsWeb && !useStore
         ? release.downloads
               .where((item) => item.filename != primaryDownload?.filename)
               .toList(growable: false)
@@ -118,9 +140,11 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
         ? 'Reload latest version'
         : (usePlayStore
               ? 'Update on Google Play'
-              : (primaryDownload != null
-                    ? 'Download ${primaryDownload.format.toUpperCase()}'
-                    : 'Update now'));
+              : (useAppStore
+                    ? 'Update on App Store'
+                    : (primaryDownload != null
+                          ? 'Download ${primaryDownload.format.toUpperCase()}'
+                          : 'Update now')));
 
     return UiDialog(
       title: required ? 'AlphaJournal update required' : 'Update available',
@@ -230,7 +254,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
             ),
           ],
           if (!kIsWeb &&
-              !usePlayStore &&
+              !useStore &&
               (release.hasUnsignedDownloads || release.effectiveIsPrerelease)) ...<Widget>[
             UiGap.v(spacing.md),
             const UiCallout(
@@ -241,7 +265,7 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
             ),
           ],
           if (status.releaseNotesUri != null ||
-              (status.checksumsUri != null && !kIsWeb && !usePlayStore)) ...<Widget>[
+              (status.checksumsUri != null && !kIsWeb && !useStore)) ...<Widget>[
             UiGap.v(spacing.sm),
             Wrap(
               spacing: context.sp(spacing.xs),

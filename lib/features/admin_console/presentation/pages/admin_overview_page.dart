@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/engagement/app_experience_reviews_repository.dart';
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 
 import '../../data/admin_repository.dart';
@@ -378,6 +379,8 @@ class _OverviewBody extends StatelessWidget {
           ),
         ),
         const UiGap.v(20),
+        const _AdminExperienceRatingsSection(),
+        const UiGap.v(20),
         _RecentActivitySection(data: data),
         const UiGap.v(12),
         Text(
@@ -643,6 +646,8 @@ class _AnalyticsBody extends StatelessWidget {
             ],
           ),
         ),
+        const UiGap.v(20),
+        const _AdminExperienceRatingsSection(),
         const UiGap.v(20),
         _RecentActivitySection(data: data),
         const UiGap.v(12),
@@ -1154,4 +1159,85 @@ String _prettyLabel(String raw) {
   final text = raw.replaceAll('_', ' ').trim();
   if (text.isEmpty) return 'Other';
   return '${text[0].toUpperCase()}${text.substring(1)}';
+}
+
+class _AdminExperienceRatingsSection extends StatefulWidget {
+  const _AdminExperienceRatingsSection();
+
+  @override
+  State<_AdminExperienceRatingsSection> createState() =>
+      _AdminExperienceRatingsSectionState();
+}
+
+class _AdminExperienceRatingsSectionState
+    extends State<_AdminExperienceRatingsSection> {
+  AppReviewAdminSummary? _summary;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final summary =
+        await AppExperienceReviewsRepository.instance.fetchAdminSummary();
+    if (!mounted || summary == null) return;
+    setState(() => _summary = summary);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final summary = _summary;
+    if (summary == null) return const SizedBox.shrink();
+    final colors = context.ui.colors;
+    return AdminSection(
+      title: 'App experience ratings',
+      child: UiCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            UiCardGrid(
+              minTileWidth: 150,
+              children: [
+                UiMetricCard(
+                  title: 'Average rating',
+                  value: summary.totalReviews == 0
+                      ? '—'
+                      : '${summary.averageRating.toStringAsFixed(2)}★',
+                ),
+                UiMetricCard(
+                  title: 'Total reviews',
+                  value: '${summary.totalReviews}',
+                ),
+                UiMetricCard(
+                  title: 'Open 1–2★ triage',
+                  value: '${summary.openLowRatings}',
+                ),
+                UiMetricCard(
+                  title: 'Store prompt share',
+                  value: '${(summary.storePromptRate * 100).round()}%',
+                ),
+              ],
+            ),
+            if (summary.totalReviews > 0) ...[
+              const UiGap.v(12),
+              UiBarList(
+                items: [
+                  for (final star in const [5, 4, 3, 2, 1])
+                    UiBarListItem(
+                      label: '$star★',
+                      value: summary.starCounts[star] ?? 0,
+                      color: star >= 4
+                          ? colors.bullish
+                          : (star == 3 ? colors.warning : colors.bearish),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }

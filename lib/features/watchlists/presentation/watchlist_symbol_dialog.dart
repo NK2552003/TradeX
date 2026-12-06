@@ -20,7 +20,7 @@ class WatchlistSymbolDialog extends StatefulWidget {
 }
 
 class _WatchlistSymbolDialogState extends State<WatchlistSymbolDialog> {
-  late final Future<(List<String>, MarketSnapshot)> _data = _load();
+  late Future<(List<String>, MarketSnapshot)> _data = _load();
   String _query = '';
   String? _watchlist;
   MarketInstrument? _selected;
@@ -30,7 +30,7 @@ class _WatchlistSymbolDialogState extends State<WatchlistSymbolDialog> {
 
   Future<(List<String>, MarketSnapshot)> _load() async {
     final lists = await widget.repository.getWatchlists();
-    final market = await widget.marketRepository.snapshot();
+    final market = await widget.marketRepository.snapshotForCurrentTier();
     _createList = lists.isEmpty;
     _watchlist = lists.firstOrNull ?? 'Default Watchlist';
     return (lists, market);
@@ -80,10 +80,16 @@ class _WatchlistSymbolDialogState extends State<WatchlistSymbolDialog> {
       future: _data,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return const UiCallout(
+          return UiEmptyState(
+            icon: Icons.cloud_off_rounded,
             title: 'Catalogue unavailable',
-            message: 'Close this picker and retry.',
-            intent: UiIntent.warning,
+            message: 'Could not load the market catalogue right now.',
+            actionLabel: 'Retry',
+            onActionPressed: () {
+              setState(() {
+                _data = _load();
+              });
+            },
           );
         }
         if (!snapshot.hasData) return const UiSkeleton(height: 160);
@@ -136,6 +142,8 @@ class _WatchlistSymbolDialogState extends State<WatchlistSymbolDialog> {
               child: results.isEmpty
                   ? const UiEmptyState(title: 'No matching symbols')
                   : ListView.builder(
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
                       itemCount: results.length,
                       itemBuilder: (context, index) {
                         final item = results[index];

@@ -1584,36 +1584,9 @@ class CustomerLimitations {
             );
           }
 
-          return Dialog(
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-            insetPadding: EdgeInsets.symmetric(
-              horizontal: compact ? 12 : 24,
-              vertical: compact ? 16 : 24,
-            ),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: 1000,
-                maxHeight: MediaQuery.sizeOf(dialogCtx).height * 0.92,
-              ),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: modalBg,
-                  borderRadius: dialogCtx.radius(theme.radii.xl),
-                  border: Border.all(color: theme.colors.border),
-                  boxShadow: <BoxShadow>[
-                    BoxShadow(
-                      color: theme.colors.overlay.withValues(alpha: 0.4),
-                      blurRadius: 36,
-                      offset: const Offset(0, 16),
-                    ),
-                  ],
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    // Top header row
-                    Padding(
+          final double availableHeight = MediaQuery.sizeOf(dialogCtx).height;
+          final bool shortViewport = availableHeight < 520;
+          final Widget headerSection = Padding(
                       padding: EdgeInsets.fromLTRB(
                         compact ? 16 : 24,
                         compact ? 14 : 18,
@@ -1698,7 +1671,7 @@ class CustomerLimitations {
                             Text(
                               reason,
                               textAlign: TextAlign.center,
-                              maxLines: 2,
+                              maxLines: 4,
                               overflow: TextOverflow.ellipsis,
                               style: dialogCtx.uiText.caption.copyWith(
                                 fontSize: 12.5,
@@ -1728,93 +1701,128 @@ class CustomerLimitations {
                               ),
                             ),
                             padding: const EdgeInsets.all(3),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: <Widget>[
-                                buildCycleTogglePill(
-                                  label: 'Monthly',
-                                  selected: !isAnnual,
-                                  onTap: () =>
-                                      setDialogState(() => isAnnual = false),
-                                ),
-                                buildCycleTogglePill(
-                                  label: 'Billed annually',
-                                  badge: 'Save 20%',
-                                  selected: isAnnual,
-                                  onTap: () =>
-                                      setDialogState(() => isAnnual = true),
-                                ),
-                              ],
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  buildCycleTogglePill(
+                                    label: 'Monthly',
+                                    selected: !isAnnual,
+                                    onTap: () =>
+                                        setDialogState(() => isAnnual = false),
+                                  ),
+                                  buildCycleTogglePill(
+                                    label: 'Billed annually',
+                                    badge: 'Save 20%',
+                                    selected: isAnnual,
+                                    onTap: () =>
+                                        setDialogState(() => isAnnual = true),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ],
                       ),
-                    ),
+                    );
 
-                    // Scrollable cards body
-                    Flexible(
-                      child: SingleChildScrollView(
-                        padding: EdgeInsets.fromLTRB(
-                          compact ? 14 : 24,
-                          4,
-                          compact ? 14 : 24,
-                          16,
-                        ),
-                        child: compact
-                            ? Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: <Widget>[
-                                  for (
-                                    int i = 0;
-                                    i < AppTier.values.length;
-                                    i++
-                                  ) ...<Widget>[
-                                    if (i > 0) const SizedBox(height: 12),
-                                    buildTierCard(AppTier.values[i]),
-                                  ],
-                                ],
-                              )
-                            : IntrinsicHeight(
-                                child: Row(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: <Widget>[
-                                    for (
-                                      int i = 0;
-                                      i < AppTier.values.length;
-                                      i++
-                                    ) ...<Widget>[
-                                      if (i > 0) const SizedBox(width: 14),
-                                      Expanded(
-                                        child: buildTierCard(AppTier.values[i]),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                      ),
+          final Widget cardsSection = Padding(
+            padding: EdgeInsets.fromLTRB(
+              compact ? 14 : 24,
+              4,
+              compact ? 14 : 24,
+              16,
+            ),
+            child: compact
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      for (int i = 0; i < AppTier.values.length; i++) ...<Widget>[
+                        if (i > 0) const SizedBox(height: 12),
+                        buildTierCard(AppTier.values[i]),
+                      ],
+                    ],
+                  )
+                : IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        for (int i = 0; i < AppTier.values.length; i++) ...<Widget>[
+                          if (i > 0) const SizedBox(width: 14),
+                          Expanded(
+                            child: buildTierCard(AppTier.values[i]),
+                          ),
+                        ],
+                      ],
                     ),
+                  ),
+          );
 
-                    // Subtle footer note
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        compact ? 16 : 24,
-                        0,
-                        compact ? 16 : 24,
-                        14,
-                      ),
-                      child: Text(
-                        'Prices shown in INR inclusive of 18% GST. Cancel or change your plan anytime from Settings → Billing.',
-                        textAlign: TextAlign.center,
-                        style: dialogCtx.uiText.caption.copyWith(
-                          fontSize: 11,
-                          color: theme.colors.foregroundSubtle,
-                        ),
-                      ),
+          final Widget footerSection = Padding(
+            padding: EdgeInsets.fromLTRB(
+              compact ? 16 : 24,
+              0,
+              compact ? 16 : 24,
+              14,
+            ),
+            child: Text(
+              'Prices shown in INR inclusive of 18% GST. Cancel or change your plan anytime from Settings > Billing.',
+              textAlign: TextAlign.center,
+              style: dialogCtx.uiText.caption.copyWith(
+                fontSize: 11,
+                color: theme.colors.foregroundSubtle,
+              ),
+            ),
+          );
+
+          return Dialog(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            insetPadding: EdgeInsets.symmetric(
+              horizontal: compact ? 12 : 24,
+              vertical: shortViewport ? 8 : (compact ? 16 : 24),
+            ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: 1000,
+                maxHeight: availableHeight * 0.92,
+              ),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: modalBg,
+                  borderRadius: dialogCtx.radius(theme.radii.xl),
+                  border: Border.all(color: theme.colors.border),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: theme.colors.overlay.withValues(alpha: 0.4),
+                      blurRadius: 36,
+                      offset: const Offset(0, 16),
                     ),
                   ],
                 ),
+                child: shortViewport
+                    ? SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            headerSection,
+                            cardsSection,
+                            footerSection,
+                          ],
+                        ),
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          headerSection,
+                          Flexible(
+                            child: SingleChildScrollView(child: cardsSection),
+                          ),
+                          footerSection,
+                        ],
+                      ),
               ),
             ),
           );

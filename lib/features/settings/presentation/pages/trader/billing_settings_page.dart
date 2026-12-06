@@ -4,6 +4,7 @@ import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/billing/billing_availability.dart';
 import 'package:alphajournal/core/billing/revenuecat_billing.dart';
 import 'package:alphajournal/core/config/customer_limitations.dart';
+import 'package:alphajournal/core/config/customer_quota_usage.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/settings/data/repositories/billing_settings_repository.dart';
 import 'package:alphajournal/features/settings/models/billing_models.dart';
@@ -323,7 +324,7 @@ class _BillingSettingsPageState extends State<BillingSettingsPage> {
       child: UiKeyValueTable(
         labelHeader: 'Capability',
         valueHeader: 'Access',
-        valueWidth: 170,
+        valueWidth: context.uiRes.isMobile ? 116 : 170,
         showShareBars: false,
         rows: <UiKeyValueRow>[
           UiKeyValueRow(
@@ -718,13 +719,11 @@ class _BillingSettingsPageState extends State<BillingSettingsPage> {
                   onPressed: () async {
                     try {
                       final info = await RevenueCatBilling.restore();
+                      CustomerQuotaUsage.invalidate();
                       if (!context.mounted) return;
                       UiToast.show(
                         context,
-                        title:
-                            info.entitlements.active.containsKey(
-                              RevenueCatBilling.entitlementId,
-                            )
+                        title: RevenueCatBilling.infoHasProEntitlement(info)
                             ? 'Purchase restored'
                             : 'No active Pro purchase found',
                         intent: UiIntent.info,

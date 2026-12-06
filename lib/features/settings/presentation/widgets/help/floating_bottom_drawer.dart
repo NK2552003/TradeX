@@ -59,10 +59,16 @@ Future<T?> showFloatingBottomDrawer<T>(
     transitionDuration: reduceMotion
         ? Duration.zero
         : const Duration(milliseconds: 420),
-    pageBuilder: (BuildContext dialogContext, _, _) => _DraggableBottomDrawerHost(
-      contentMaxWidth: maxWidth,
-      reduceMotion: reduceMotion,
-      child: builder(dialogContext),
+    pageBuilder: (BuildContext dialogContext, _, _) => AnimatedPadding(
+      duration: reduceMotion ? Duration.zero : theme.motion.fast,
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.viewInsetsOf(dialogContext).bottom,
+      ),
+      child: _DraggableBottomDrawerHost(
+        contentMaxWidth: maxWidth,
+        reduceMotion: reduceMotion,
+        child: builder(dialogContext),
+      ),
     ),
     transitionBuilder: (
       BuildContext ctx,

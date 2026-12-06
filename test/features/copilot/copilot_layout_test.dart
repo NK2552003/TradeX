@@ -6,9 +6,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_quill/flutter_quill.dart' as quill;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/widgets/app_scaffold.dart';
 import 'package:alphajournal/features/copilot/copilot.dart';
 import 'package:alphajournal/features/copilot/data/copilot_api.dart';
 import 'package:alphajournal/features/copilot/models/workspace_mutations.dart';
@@ -325,6 +327,87 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
       controller.dispose();
+    },
+  );
+
+  testWidgets(
+    'Mobile AppScaffold omits duplicate Copilot heading and hosts icons in AppTopBar',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        UiApp(
+          theme: UiTheme.dark(),
+          builder: (_) => const MaterialApp(
+            home: AppScaffold(initialDestination: 'ai_copilot'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final topBar = find.byType(AppTopBar);
+      final copilotBody = find.byType(CopilotScreen);
+      expect(topBar, findsOneWidget);
+      expect(copilotBody, findsOneWidget);
+
+      // Duplicate in-body Copilot header icons & title are moved into AppTopBar.
+      expect(
+        find.descendant(
+          of: topBar,
+          matching: find.byKey(const ValueKey<String>('ai-global-header-settings')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: topBar,
+          matching: find.byKey(const ValueKey<String>('ai-global-header-library')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: copilotBody,
+          matching: find.byIcon(Icons.tune_rounded),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: copilotBody,
+          matching: find.byIcon(Icons.space_dashboard_outlined),
+        ),
+        findsNothing,
+      );
+
+      // Tapping Library inside the global header switches to workspace with Back.
+      await tester.tap(
+        find.byKey(const ValueKey<String>('ai-global-header-library')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: topBar,
+          matching: find.byIcon(Icons.arrow_back_rounded),
+        ),
+        findsOneWidget,
+      );
+
+      // Tapping Back returns to conversation cleanly.
+      await tester.tap(
+        find.descendant(
+          of: topBar,
+          matching: find.byIcon(Icons.arrow_back_rounded),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 }

@@ -45,6 +45,28 @@ class AdminConsoleRepository {
   List<DeskRiskBreach> _riskBreaches = _defaultRiskBreaches();
   List<AdminAuditLogEntry> _auditLogs = _defaultAuditLogs();
 
+  /// Clears cached admin seats, consumers, approvals, breaches, audit logs, and
+  /// persisted `SharedPreferences` keys on sign-out / account switch.
+  Future<void> resetForSignOut() async {
+    _hydrated = false;
+    _circuitBreakerState = 'armed';
+    _killswitchReason = null;
+    _seats = _defaultSeats();
+    _consumers = _defaultConsumers();
+    _orderApprovals = _defaultOrderApprovals();
+    _riskBreaches = _defaultRiskBreaches();
+    _auditLogs = _defaultAuditLogs();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_seatsPrefsKey);
+      await prefs.remove(_consumersPrefsKey);
+      await prefs.remove(_ordersPrefsKey);
+      await prefs.remove(_breachesPrefsKey);
+      await prefs.remove(_auditsPrefsKey);
+      await prefs.remove(_breakerPrefsKey);
+    } catch (_) {}
+  }
+
   Future<void> _ensureHydrated() async {
     if (_hydrated) return;
     _hydrated = true;

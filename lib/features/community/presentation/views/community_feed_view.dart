@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart' hide CommunityPostCard;
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
+import 'package:alphajournal/core/data/app_entitlements.dart';
+import 'package:alphajournal/core/data/app_session.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_widgets.dart';
@@ -276,6 +278,11 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
 
   Future<void> _checkForNewStories() async {
     if (_checkingNewStories) return;
+    if (!AppEntitlement.marketIntelligence.allows(
+      AppSession.instance.tier.value,
+    )) {
+      return;
+    }
     final allNews = <CommunityNewsItem>[
       ..._prependedStories,
       ...widget.repository.news,
@@ -431,7 +438,8 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
             ),
           ),
           _CommunityKeepAliveTab(
-            builder: (_) => _buildNewsTab(
+            builder: (BuildContext bodyCtx) => _buildNewsTab(
+              bodyCtx,
               topPadding: 0,
               mobileTopHeader: mobileScrollTop(),
             ),
@@ -470,7 +478,9 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
           // Tab 2: Signals & Setups
           _CommunityKeepAliveTab(builder: (_) => _buildSignalsTab()),
           // Tab 3: Market News
-          _CommunityKeepAliveTab(builder: (_) => _buildNewsTab()),
+          _CommunityKeepAliveTab(
+            builder: (BuildContext bodyCtx) => _buildNewsTab(bodyCtx),
+          ),
           // Tab 4: Crypto
           _CommunityKeepAliveTab(builder: (_) => _buildCryptoTab()),
           // Tab 5: Equities
@@ -879,24 +889,32 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
   // Tab 3: Market News
   // ---------------------------------------------------------------------------
 
-  Widget _buildNewsTab({double? topPadding, Widget? mobileTopHeader}) {
+  Widget _buildNewsTab(
+    BuildContext bodyContext, {
+    double? topPadding,
+    Widget? mobileTopHeader,
+  }) {
     final UiTheme theme = context.ui;
     final isMobile = context.uiRes.isMobile;
     final news = <CommunityNewsItem>[
       ..._prependedStories,
       ...widget.repository.news,
     ];
-    final EdgeInsets mediaPad = MediaQuery.paddingOf(context);
-    final double effectiveTop = isMobile
-        ? mediaPad.top + (topPadding ?? 0.0)
-        : (topPadding ?? context.sp(theme.spacing.sm));
+    // Read MediaQuery from inside CommunityFloatingTabShell so top/bottom
+    // insets reflect the floating header, pill tab bar, and bottom dock.
+    // UiLazyList applies `mediaPad.top` via SliverSafeArea, so keep `listTop`
+    // to the visual gap only to prevent double top padding on mobile.
+    final EdgeInsets mediaPad = MediaQuery.paddingOf(bodyContext);
+    final double listTop =
+        topPadding ??
+        context.sp(isMobile ? theme.spacing.xs : theme.spacing.sm);
 
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: context.sz(700)),
         child: RefreshIndicator(
-          edgeOffset: effectiveTop,
+          edgeOffset: mediaPad.top + listTop,
           onRefresh: () async {
             await _checkForNewStories();
             if (_pendingNewStories.isNotEmpty) {
@@ -904,13 +922,14 @@ class _CommunityFeedViewState extends State<CommunityFeedView>
             }
           },
           child: UiLazyList(
-          headerBuilder: mobileTopHeader != null ? (_) => mobileTopHeader : null,
-          padding: EdgeInsets.only(
-            top: effectiveTop,
-            left: isMobile ? 0 : context.sp(theme.spacing.md),
-            right: isMobile ? 0 : context.sp(theme.spacing.md),
-            bottom: mediaPad.bottom + context.sp(theme.spacing.xl),
-          ),
+            headerBuilder:
+                mobileTopHeader != null ? (_) => mobileTopHeader : null,
+            padding: EdgeInsets.only(
+              top: listTop,
+              left: isMobile ? 0 : context.sp(theme.spacing.md),
+              right: isMobile ? 0 : context.sp(theme.spacing.md),
+              bottom: mediaPad.bottom + context.sp(theme.spacing.xl),
+            ),
           itemCount: news.length,
           itemBuilder: (BuildContext context, int index) {
             final item = news[index];

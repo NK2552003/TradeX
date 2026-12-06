@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -14,7 +15,22 @@ class SupabaseConfig {
 
   static bool _isInitialized = false;
   static CrossSubdomainLocalStorage? _localStorage;
+  static StreamSubscription<AuthState>? _earlyAuthSub;
+  static bool _pendingPasswordRecovery = false;
   static bool get isInitialized => _isInitialized;
+
+  /// Returns `true` once if a cold-start `passwordRecovery` PKCE event fired
+  /// inside [initialize] before `AuthWrapper` attached its listener.
+  static bool consumePendingPasswordRecovery() {
+    if (!_pendingPasswordRecovery) return false;
+    _pendingPasswordRecovery = false;
+    return true;
+  }
+
+  @visibleForTesting
+  static void markPendingPasswordRecoveryForTest() {
+    _pendingPasswordRecovery = true;
+  }
 
   /// Returns true if valid Supabase credentials (not default placeholders) are present
   static bool get isConfigured {
@@ -60,6 +76,14 @@ class SupabaseConfig {
       );
       _localStorage = localStorage;
       _isInitialized = true;
+      await _earlyAuthSub?.cancel();
+      _earlyAuthSub = Supabase.instance.client.auth.onAuthStateChange.listen((
+        AuthState data,
+      ) {
+        if (data.event == AuthChangeEvent.passwordRecovery) {
+          _pendingPasswordRecovery = true;
+        }
+      });
       debugPrint(
         '[SupabaseConfig] Supabase SDK successfully initialized for $supabaseUrl.',
       );

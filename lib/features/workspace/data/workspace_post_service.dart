@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:alphajournal/core/app-ui/models/app_models.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
+import 'package:alphajournal/core/utils/app_visibility.dart';
 
 /// Metadata for a community/social post linked to a Writing Desk record.
 @immutable
@@ -68,6 +69,7 @@ class AppPostLinkInfo {
 /// analytics for notes, attached journal entries, and strategies.
 class WorkspacePostService {
   WorkspacePostService._() {
+    AppVisibility.instance.addListener(_onVisibilityChanged);
     if (SupabaseConfig.isConfigured) {
       unawaited(_initSupabase());
     } else {
@@ -84,6 +86,54 @@ class WorkspacePostService {
   RealtimeChannel? _realtimeChannel;
   Timer? _realtimeDebounceTimer;
   Future<void>? _inFlightFetch;
+  String? _boundUserId;
+
+  void _onVisibilityChanged(bool isVisible) {
+    if (!isVisible || !SupabaseConfig.isConfigured) return;
+    final uid = _resolveUserId();
+    if (uid.isEmpty) return;
+    _teardownRealtime();
+    _boundUserId = uid;
+    unawaited(_initSupabase());
+  }
+
+  void _teardownRealtime() {
+    _realtimeDebounceTimer?.cancel();
+    _realtimeDebounceTimer = null;
+    final ch = _realtimeChannel;
+    _realtimeChannel = null;
+    if (ch != null && SupabaseConfig.isConfigured) {
+      try {
+        SupabaseConfig.client?.removeChannel(ch);
+      } catch (_) {}
+    }
+  }
+
+  /// Clears User A's linked workspace posts and Realtime subscription on sign-out.
+  void resetForSignOut() {
+    _teardownRealtime();
+    _boundUserId = null;
+    _inFlightFetch = null;
+    _links.clear();
+    if (!_controller.isClosed) {
+      _controller.add(const <AppPostLinkInfo>[]);
+    }
+  }
+
+  /// Re-binds the service when a new user signs in after sign-out.
+  void rebindForCurrentUser() {
+    if (!SupabaseConfig.isConfigured) return;
+    final uid = _resolveUserId();
+    if (uid.isEmpty) {
+      resetForSignOut();
+      return;
+    }
+    if (_boundUserId == uid && _realtimeChannel != null) return;
+    _teardownRealtime();
+    _links.clear();
+    _boundUserId = uid;
+    unawaited(_initSupabase());
+  }
 
   Stream<List<AppPostLinkInfo>> watchLinks() => _controller.stream;
 
@@ -99,6 +149,9 @@ class WorkspacePostService {
   }
 
   Future<void> _initSupabase() async {
+    final uid = _resolveUserId();
+    if (uid.isEmpty) return;
+    _boundUserId = uid;
     await fetchFromSupabase();
     _subscribeRealtime();
   }
@@ -447,19 +500,30 @@ class WorkspacePostService {
     }
   }
 
-  /// Removes a link.
+  /// Removes a link owned by the signed-in user.
   void unlinkRecord(String postId) {
-    _links.removeWhere((AppPostLinkInfo p) => p.postId == postId);
+    final cleanId = postId.trim();
+    if (cleanId.isEmpty) return;
+    _links.removeWhere((AppPostLinkInfo p) => p.postId == cleanId);
     _controller.add(allLinks);
 
     if (SupabaseConfig.isConfigured) {
       unawaited(() async {
         try {
           final client = SupabaseConfig.client!;
+          final uid = _resolveUserId();
+          if (uid.isEmpty) return;
+          // Run two parameterized deletes scoped by user_id (no .or() interpolation).
           await client
               .from('universal_link_edges')
               .delete()
-              .or('source_id.eq.$postId,target_id.eq.$postId');
+              .eq('user_id', uid)
+              .eq('source_id', cleanId);
+          await client
+              .from('universal_link_edges')
+              .delete()
+              .eq('user_id', uid)
+              .eq('target_id', cleanId);
         } catch (e) {
           debugPrint('[WorkspacePostService] unlinkRecord error: $e');
         }
@@ -468,14 +532,8 @@ class WorkspacePostService {
   }
 
   void dispose() {
-    _realtimeDebounceTimer?.cancel();
-    _realtimeDebounceTimer = null;
-    if (_realtimeChannel != null && SupabaseConfig.isConfigured) {
-      try {
-        SupabaseConfig.client?.removeChannel(_realtimeChannel!);
-      } catch (_) {}
-      _realtimeChannel = null;
-    }
+    AppVisibility.instance.removeListener(_onVisibilityChanged);
+    _teardownRealtime();
     _controller.close();
   }
 }

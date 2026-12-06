@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../flutter-ui/flutter_ui.dart';
@@ -189,7 +191,7 @@ class _AppPillTabItem extends StatelessWidget {
 /// Floats a capsule pill tab bar over a full-bleed scrollable body so content
 /// starts cleanly below the global header and floating tab bar at rest and
 /// glides smoothly behind them while scrolling.
-class AppFloatingTabShell extends StatelessWidget {
+class AppFloatingTabShell extends StatefulWidget {
   const AppFloatingTabShell({
     super.key,
     required this.tabBar,
@@ -212,17 +214,58 @@ class AppFloatingTabShell extends StatelessWidget {
   final bool? useSafeTop;
 
   @override
+  State<AppFloatingTabShell> createState() => _AppFloatingTabShellState();
+}
+
+class _AppFloatingTabShellState extends State<AppFloatingTabShell> {
+  final GlobalKey _pinnedHeaderKey = GlobalKey();
+  double? _measuredHeaderHeight;
+  bool _measureScheduled = false;
+
+  @override
+  void didUpdateWidget(covariant AppFloatingTabShell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.banner == null && oldWidget.banner != null) {
+      _measuredHeaderHeight = null;
+    }
+    _scheduleHeaderMeasure();
+  }
+
+  void _scheduleHeaderMeasure() {
+    if (_measureScheduled) return;
+    _measureScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _measureScheduled = false;
+      if (!mounted) return;
+      final RenderObject? box = _pinnedHeaderKey.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.hasSize) return;
+      final double measured = box.size.height;
+      if (_measuredHeaderHeight == null ||
+          (measured - _measuredHeaderHeight!).abs() > 0.5) {
+        setState(() => _measuredHeaderHeight = measured);
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
     final bool isMobile = context.uiRes.isMobile;
-    final bool applySafeTop = useSafeTop ?? context.uiRes.usesDockShell;
+    final bool applySafeTop = widget.useSafeTop ?? context.uiRes.usesDockShell;
     final MediaQueryData media = MediaQuery.of(context);
     final double safeTop = applySafeTop ? media.padding.top : 0.0;
     final double topGap = isMobile ? 6.0 : context.sp(theme.spacing.md);
     final double hPad = isMobile ? 12.0 : context.sp(theme.spacing.md);
     final double barHeight = context.sz(44);
+    if (widget.banner != null || _measuredHeaderHeight != null) {
+      _scheduleHeaderMeasure();
+    }
+    final double headerHeight = math.max(
+      barHeight,
+      _measuredHeaderHeight ?? barHeight,
+    );
     final double contentTopOffset =
-        safeTop + topGap + barHeight + context.sp(theme.spacing.xs);
+        safeTop + topGap + headerHeight + context.sp(theme.spacing.xs);
 
     return Stack(
       children: <Widget>[
@@ -231,7 +274,7 @@ class AppFloatingTabShell extends StatelessWidget {
             data: media.copyWith(
               padding: media.padding.copyWith(top: contentTopOffset),
             ),
-            child: body,
+            child: widget.body,
           ),
         ),
         Positioned(
@@ -242,14 +285,23 @@ class AppFloatingTabShell extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              if (banner != null) ...<Widget>[
-                banner!,
+              KeyedSubtree(
+                key: _pinnedHeaderKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    if (widget.banner != null) ...<Widget>[
+                      widget.banner!,
+                      SizedBox(height: context.sp(theme.spacing.xs)),
+                    ],
+                    widget.tabBar,
+                  ],
+                ),
+              ),
+              if (widget.belowTabBar != null) ...<Widget>[
                 SizedBox(height: context.sp(theme.spacing.xs)),
-              ],
-              tabBar,
-              if (belowTabBar != null) ...<Widget>[
-                SizedBox(height: context.sp(theme.spacing.xs)),
-                belowTabBar!,
+                widget.belowTabBar!,
               ],
             ],
           ),

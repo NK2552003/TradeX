@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/data/app_session.dart';
+import 'package:alphajournal/core/widgets/app_scaffold.dart';
 import 'package:alphajournal/features/calculators/ui/calculators_screen.dart';
 import 'package:alphajournal/features/calculators/ui/position_size_screen.dart';
 
@@ -203,6 +206,56 @@ void main() {
       );
       final Rect readoutRect = tester.getRect(find.text('QUANTITY TO TRADE'));
       expect(readoutRect.top, greaterThanOrEqualTo(headerRect.bottom));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'First tap on a calculator in AppScaffold stays open without flashing back to Tools',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues({});
+      FlutterSecureStorage.setMockInitialValues({});
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      AppSession.instance.changeTier(AppTier.premium);
+
+      await tester.pumpWidget(
+        UiApp(
+          theme: UiTheme.dark(),
+          builder: (_) => const MaterialApp(
+            home: AppScaffold(initialDestination: 'workspace'),
+          ),
+        ),
+      );
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pumpAndSettle();
+
+      // Switch to Calculators from the bottom dock (first visit in session).
+      await tester.tap(find.byIcon(Icons.calculate_outlined).last);
+      await tester.pump();
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pumpAndSettle();
+
+      expect(find.text('Tools'), findsOneWidget);
+      expect(find.text('Position Size'), findsOneWidget);
+
+      // Single tap must open Position Size AND survive AppScaffold's
+      // post-frame _onSubpageChanged setState without remounting back to Tools.
+      await tester.tap(find.text('Position Size'));
+      await tester.pump();
+      expect(find.byType(PositionSizeCalculatorScreen), findsOneWidget);
+
+      await tester.pumpAndSettle();
+      expect(find.byType(PositionSizeCalculatorScreen), findsOneWidget);
+      expect(find.text('QUANTITY TO TRADE'), findsOneWidget);
+      expect(find.text('Tools'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

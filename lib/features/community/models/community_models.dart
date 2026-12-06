@@ -1106,13 +1106,182 @@ enum CommunityNotificationType {
   reply,
   repost,
   follow,
+  followBack,
   mention,
+  followerPost,
+  followerSetup,
+  followerPoll,
+  followerArticle,
+  followerNote,
+  followerJournal,
+  followerStrategy,
+  followerMilestone,
+  liveRoomStarted,
+  liveRoomReminder,
+  pollEnded,
+  recordComment,
+  recordReply,
+  recordLike,
   signal,
-  system,
-  security,
+  priceAlert,
+  watchlistMover,
+  marketBrief,
+  tickerNews,
   tradeExecution,
   marginAlert,
   message,
+  messageRequest,
+  messageReaction,
+  groupAdded,
+  aiInsight,
+  subscriptionUpdate,
+  paymentFailed,
+  affiliateUpdate,
+  exportReady,
+  experienceCheckin,
+  reviewResolved,
+  milestone,
+  adminQueue,
+  system,
+  security;
+
+  /// Wire string sent by Postgres notification triggers and `push-dispatch`.
+  String get wireValue => switch (this) {
+    like => 'like',
+    comment => 'comment',
+    reply => 'reply',
+    repost => 'repost',
+    follow => 'follow',
+    followBack => 'follow_back',
+    mention => 'mention',
+    followerPost => 'follower_post',
+    followerSetup => 'follower_setup',
+    followerPoll => 'follower_poll',
+    followerArticle => 'follower_article',
+    followerNote => 'follower_note',
+    followerJournal => 'follower_journal',
+    followerStrategy => 'follower_strategy',
+    followerMilestone => 'follower_milestone',
+    liveRoomStarted => 'live_room_started',
+    liveRoomReminder => 'live_room_reminder',
+    pollEnded => 'poll_ended',
+    recordComment => 'record_comment',
+    recordReply => 'record_reply',
+    recordLike => 'record_like',
+    signal => 'signal',
+    priceAlert => 'price_alert',
+    watchlistMover => 'watchlist_mover',
+    marketBrief => 'market_brief',
+    tickerNews => 'ticker_news',
+    tradeExecution => 'trade_execution',
+    marginAlert => 'margin_alert',
+    message => 'message',
+    messageRequest => 'message_request',
+    messageReaction => 'message_reaction',
+    groupAdded => 'group_added',
+    aiInsight => 'ai_ready',
+    subscriptionUpdate => 'subscription_updated',
+    paymentFailed => 'payment_failed',
+    affiliateUpdate => 'affiliate_update',
+    exportReady => 'export_ready',
+    experienceCheckin => 'experience_checkin_2h',
+    reviewResolved => 'review_resolved',
+    milestone => 'journal_milestone',
+    adminQueue => 'admin_queue',
+    system => 'system',
+    security => 'security',
+  };
+
+  /// Parses an arbitrary server `type` string with graceful fallback to
+  /// [CommunityNotificationType.system] so older/newer backend subtypes never
+  /// crash deserialization.
+  static CommunityNotificationType fromWire(String? raw) {
+    final normalized = (raw ?? '').trim().toLowerCase();
+    return switch (normalized) {
+      'like' => like,
+      'comment' => comment,
+      'reply' => reply,
+      'repost' => repost,
+      'follow' || 'follow_request' => follow,
+      'follow_back' => followBack,
+      'mention' => mention,
+      'follower_post' => followerPost,
+      'follower_setup' => followerSetup,
+      'follower_poll' => followerPoll,
+      'follower_article' => followerArticle,
+      'follower_note' => followerNote,
+      'follower_journal' => followerJournal,
+      'follower_strategy' => followerStrategy,
+      'follower_milestone' => followerMilestone,
+      'live_room_started' || 'live_room_live' => liveRoomStarted,
+      'live_room_reminder' || 'live_room_scheduled' => liveRoomReminder,
+      'poll_ended' => pollEnded,
+      'record_comment' => recordComment,
+      'record_reply' => recordReply,
+      'record_like' => recordLike,
+      'signal' => signal,
+      'price_alert' => priceAlert,
+      'watchlist_mover' || 'volume_spike' => watchlistMover,
+      'market_brief' => marketBrief,
+      'ticker_news' => tickerNews,
+      'trade_execution' => tradeExecution,
+      'margin_alert' => marginAlert,
+      'message' => message,
+      'message_request' => messageRequest,
+      'message_reaction' => messageReaction,
+      'group_added' || 'group_renamed' => groupAdded,
+      'security' || 'security_login' || 'password_changed' || 'e2ee_reset' =>
+        security,
+      'payment_failed' => paymentFailed,
+      'export_ready' => exportReady,
+      'review_resolved' => reviewResolved,
+      _ when normalized.startsWith('ai_') => aiInsight,
+      _ when normalized.startsWith('subscription_') => subscriptionUpdate,
+      _ when normalized.startsWith('affiliate_') => affiliateUpdate,
+      _ when normalized.startsWith('experience_checkin') => experienceCheckin,
+      _ when normalized.endsWith('_milestone') => milestone,
+      _ when normalized.startsWith('admin_') => adminQueue,
+      _ when normalized.startsWith('live_room_') => liveRoomStarted,
+      _ when normalized.startsWith('follower_') => followerPost,
+      _ => system,
+    };
+  }
+
+  bool get isFollowingAlert => switch (this) {
+    followerPost ||
+    followerSetup ||
+    followerPoll ||
+    followerArticle ||
+    followerNote ||
+    followerJournal ||
+    followerStrategy => true,
+    _ => false,
+  };
+
+  bool get isLiveAlert => this == liveRoomStarted || this == liveRoomReminder;
+
+  bool get isMessageAlert => switch (this) {
+    message || messageRequest || messageReaction || groupAdded => true,
+    _ => false,
+  };
+
+  bool get isMarketAlert => switch (this) {
+    signal ||
+    priceAlert ||
+    watchlistMover ||
+    marketBrief ||
+    tickerNews ||
+    tradeExecution ||
+    marginAlert => true,
+    _ => false,
+  };
+
+  bool get isReplyOrMention => switch (this) {
+    comment || reply || mention || recordComment || recordReply => true,
+    _ => false,
+  };
+
+  bool get isFollowAlert => this == follow || this == followBack;
 }
 
 @immutable
@@ -1122,11 +1291,23 @@ class CommunityNotificationItem {
     this.actor,
     required this.type,
     required this.createdAt,
+    this.rawType,
+    this.category,
     this.title,
     this.body,
     this.postSnippet,
     this.postId,
     this.postImageUrl,
+    this.targetKind,
+    this.targetId,
+    this.deepLink,
+    this.groupKey,
+    this.actorCount = 1,
+    this.secondaryActorIds = const <String>[],
+    this.secondaryAvatarUrls = const <String>[],
+    this.imageUrl,
+    this.priority,
+    this.archivedAt,
     this.data = const <String, dynamic>{},
     this.read = false,
     this.isFollowingBack = false,
@@ -1136,25 +1317,53 @@ class CommunityNotificationItem {
   final CommunityAuthor? actor;
   final CommunityNotificationType type;
   final DateTime createdAt;
+  final String? rawType;
+  final String? category;
   final String? title;
   final String? body;
   final String? postSnippet;
   final String? postId;
   final String? postImageUrl;
+  final String? targetKind;
+  final String? targetId;
+  final String? deepLink;
+  final String? groupKey;
+  final int actorCount;
+  final List<String> secondaryActorIds;
+  final List<String> secondaryAvatarUrls;
+  final String? imageUrl;
+  final String? priority;
+  final DateTime? archivedAt;
   final Map<String, dynamic> data;
   final bool read;
   final bool isFollowingBack;
+
+  bool get isArchived => archivedAt != null;
+  String? get thumbnailUrl => imageUrl ?? postImageUrl;
 
   CommunityNotificationItem copyWith({
     String? id,
     CommunityAuthor? actor,
     CommunityNotificationType? type,
     DateTime? createdAt,
+    String? rawType,
+    String? category,
     String? title,
     String? body,
     String? postSnippet,
     String? postId,
     String? postImageUrl,
+    String? targetKind,
+    String? targetId,
+    String? deepLink,
+    String? groupKey,
+    int? actorCount,
+    List<String>? secondaryActorIds,
+    List<String>? secondaryAvatarUrls,
+    String? imageUrl,
+    String? priority,
+    DateTime? archivedAt,
+    bool clearArchivedAt = false,
     Map<String, dynamic>? data,
     bool? read,
     bool? isFollowingBack,
@@ -1164,11 +1373,23 @@ class CommunityNotificationItem {
       actor: actor ?? this.actor,
       type: type ?? this.type,
       createdAt: createdAt ?? this.createdAt,
+      rawType: rawType ?? this.rawType,
+      category: category ?? this.category,
       title: title ?? this.title,
       body: body ?? this.body,
       postSnippet: postSnippet ?? this.postSnippet,
       postId: postId ?? this.postId,
       postImageUrl: postImageUrl ?? this.postImageUrl,
+      targetKind: targetKind ?? this.targetKind,
+      targetId: targetId ?? this.targetId,
+      deepLink: deepLink ?? this.deepLink,
+      groupKey: groupKey ?? this.groupKey,
+      actorCount: actorCount ?? this.actorCount,
+      secondaryActorIds: secondaryActorIds ?? this.secondaryActorIds,
+      secondaryAvatarUrls: secondaryAvatarUrls ?? this.secondaryAvatarUrls,
+      imageUrl: imageUrl ?? this.imageUrl,
+      priority: priority ?? this.priority,
+      archivedAt: clearArchivedAt ? null : (archivedAt ?? this.archivedAt),
       data: data ?? this.data,
       read: read ?? this.read,
       isFollowingBack: isFollowingBack ?? this.isFollowingBack,
@@ -1176,34 +1397,97 @@ class CommunityNotificationItem {
   }
 
   IconData get icon => switch (type) {
-    CommunityNotificationType.like => Icons.favorite_rounded,
+    CommunityNotificationType.like ||
+    CommunityNotificationType.recordLike => Icons.favorite_rounded,
     CommunityNotificationType.comment ||
-    CommunityNotificationType.reply => Icons.chat_bubble_rounded,
+    CommunityNotificationType.reply ||
+    CommunityNotificationType.recordComment ||
+    CommunityNotificationType.recordReply => Icons.chat_bubble_rounded,
     CommunityNotificationType.repost => Icons.repeat_rounded,
-    CommunityNotificationType.follow => Icons.person_add_rounded,
+    CommunityNotificationType.follow ||
+    CommunityNotificationType.followBack => Icons.person_add_rounded,
     CommunityNotificationType.mention => Icons.alternate_email_rounded,
+    CommunityNotificationType.followerPost ||
+    CommunityNotificationType.followerArticle =>
+      Icons.notifications_active_rounded,
+    CommunityNotificationType.followerSetup => Icons.candlestick_chart_rounded,
+    CommunityNotificationType.followerPoll ||
+    CommunityNotificationType.pollEnded => Icons.poll_rounded,
+    CommunityNotificationType.followerNote => Icons.description_outlined,
+    CommunityNotificationType.followerJournal => Icons.menu_book_rounded,
+    CommunityNotificationType.followerStrategy => Icons.route_rounded,
+    CommunityNotificationType.liveRoomStarted ||
+    CommunityNotificationType.liveRoomReminder => Icons.podcasts_rounded,
     CommunityNotificationType.signal => Icons.auto_graph_rounded,
-    CommunityNotificationType.system => Icons.info_outline_rounded,
-    CommunityNotificationType.security => Icons.phone_android_rounded,
+    CommunityNotificationType.priceAlert => Icons.alarm_on_rounded,
+    CommunityNotificationType.watchlistMover => Icons.trending_up_rounded,
+    CommunityNotificationType.marketBrief ||
+    CommunityNotificationType.tickerNews => Icons.newspaper_rounded,
     CommunityNotificationType.tradeExecution =>
       Icons.check_circle_outline_rounded,
     CommunityNotificationType.marginAlert => Icons.shield_outlined,
-    CommunityNotificationType.message => Icons.mark_chat_unread_rounded,
+    CommunityNotificationType.message ||
+    CommunityNotificationType.messageRequest ||
+    CommunityNotificationType.groupAdded => Icons.mark_chat_unread_rounded,
+    CommunityNotificationType.messageReaction => Icons.add_reaction_outlined,
+    CommunityNotificationType.aiInsight => Icons.auto_awesome_rounded,
+    CommunityNotificationType.subscriptionUpdate => Icons.workspace_premium_outlined,
+    CommunityNotificationType.paymentFailed => Icons.credit_card_off_rounded,
+    CommunityNotificationType.affiliateUpdate => Icons.handshake_outlined,
+    CommunityNotificationType.exportReady => Icons.download_done_rounded,
+    CommunityNotificationType.experienceCheckin ||
+    CommunityNotificationType.reviewResolved => Icons.star_rounded,
+    CommunityNotificationType.followerMilestone ||
+    CommunityNotificationType.milestone => Icons.emoji_events_rounded,
+    CommunityNotificationType.adminQueue => Icons.admin_panel_settings_outlined,
+    CommunityNotificationType.security => Icons.shield_outlined,
+    CommunityNotificationType.system => Icons.info_outline_rounded,
   };
 
   String get label => switch (type) {
     CommunityNotificationType.like => 'liked your post',
-    CommunityNotificationType.comment ||
-    CommunityNotificationType.reply => 'replied to your post',
+    CommunityNotificationType.recordLike => 'liked your shared record',
+    CommunityNotificationType.comment => 'commented on your post',
+    CommunityNotificationType.reply => 'replied to your thread',
+    CommunityNotificationType.recordComment => 'commented on your shared record',
+    CommunityNotificationType.recordReply => 'replied on your shared record',
     CommunityNotificationType.repost => 'reposted your setup',
     CommunityNotificationType.follow => 'followed you',
+    CommunityNotificationType.followBack => 'followed you back',
     CommunityNotificationType.mention => 'mentioned you',
+    CommunityNotificationType.followerPost => 'published a new post',
+    CommunityNotificationType.followerSetup => 'shared a new trade setup',
+    CommunityNotificationType.followerPoll => 'started a new poll',
+    CommunityNotificationType.followerArticle => 'published a new article',
+    CommunityNotificationType.followerNote => 'shared a public trader note',
+    CommunityNotificationType.followerJournal => 'shared a journal entry',
+    CommunityNotificationType.followerStrategy => 'shared a strategy playbook',
+    CommunityNotificationType.followerMilestone => 'reached a follower milestone',
+    CommunityNotificationType.liveRoomStarted => 'started a live room',
+    CommunityNotificationType.liveRoomReminder => 'live room starting soon',
+    CommunityNotificationType.pollEnded => 'poll results are in',
     CommunityNotificationType.signal => 'published a new signal',
-    CommunityNotificationType.system => 'AlphaJournal System Alert',
-    CommunityNotificationType.security => 'Security Alert',
+    CommunityNotificationType.priceAlert => 'price alert triggered',
+    CommunityNotificationType.watchlistMover => 'watchlist mover alert',
+    CommunityNotificationType.marketBrief => 'market session brief',
+    CommunityNotificationType.tickerNews => 'watchlist news update',
     CommunityNotificationType.tradeExecution => 'Trade Execution',
     CommunityNotificationType.marginAlert => 'Margin Alert',
-    CommunityNotificationType.message => 'sent you a direct message',
+    CommunityNotificationType.message => 'sent you a private message',
+    CommunityNotificationType.messageRequest => 'sent you a message request',
+    CommunityNotificationType.messageReaction => 'reacted to your message',
+    CommunityNotificationType.groupAdded => 'added you to a group chat',
+    CommunityNotificationType.aiInsight => 'AI Copilot insight ready',
+    CommunityNotificationType.subscriptionUpdate => 'Subscription updated',
+    CommunityNotificationType.paymentFailed => 'Action needed on billing',
+    CommunityNotificationType.affiliateUpdate => 'Partner Hub update',
+    CommunityNotificationType.exportReady => 'Data export ready',
+    CommunityNotificationType.experienceCheckin => 'Share your experience rating',
+    CommunityNotificationType.reviewResolved => 'Your feedback was resolved',
+    CommunityNotificationType.milestone => 'Milestone unlocked',
+    CommunityNotificationType.adminQueue => 'Admin queue item waiting',
+    CommunityNotificationType.security => 'Security Alert',
+    CommunityNotificationType.system => 'AlphaJournal System Alert',
   };
 }
 

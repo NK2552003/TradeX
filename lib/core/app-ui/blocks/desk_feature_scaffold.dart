@@ -239,7 +239,7 @@ class DeskStatsOverview extends StatelessWidget {
                         data.value,
                         style: context.uiText.title.copyWith(
                           color: data.valueColor ?? colors.foreground,
-                          fontFamily: 'monospace',
+                          fontFamily: theme.typography.monoFontFamily,
                           fontWeight: FontWeight.bold,
                           fontSize: 18,
                         ),
@@ -251,7 +251,7 @@ class DeskStatsOverview extends StatelessWidget {
                           style: context.uiText.caption.copyWith(
                             color:
                                 data.secondaryColor ?? colors.foregroundMuted,
-                            fontFamily: 'monospace',
+                            fontFamily: theme.typography.monoFontFamily,
                             fontWeight: FontWeight.w600,
                           ),
                         ),

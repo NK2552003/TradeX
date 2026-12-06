@@ -32,9 +32,12 @@ class SupabaseCopilotApi extends CopilotApi {
     http.Client? client,
     CloudWorkspaceStore Function()? store,
   }) : _http = client ?? http.Client(),
+       _ownsHttpClient = client == null,
        _storeOverride = store;
   final http.Client _http;
+  final bool _ownsHttpClient;
   final Map<String, Completer<void>> _stops = {};
+  final Map<String, http.Client> _activeRunClients = {};
   final CloudWorkspaceStore Function()? _storeOverride;
   int? _lastRevision;
   String? _lastRevisionOwner;
@@ -337,9 +340,16 @@ class SupabaseCopilotApi extends CopilotApi {
     final runKey = '${store.owner}:$threadId';
     final stopped = Completer<void>();
     _stops[runKey] = stopped;
+    // Use a dedicated per-run client when not overridden in tests so `stop()`
+    // genuinely aborts the underlying 170s HTTP POST and stops token burn.
+    final http.Client requestClient = _ownsHttpClient ? http.Client() : _http;
+    if (_ownsHttpClient) {
+      _activeRunClients[runKey]?.close();
+      _activeRunClients[runKey] = requestClient;
+    }
     yield {'type': 'started', 'messageId': messageId};
     try {
-      final pending = _http
+      final pending = requestClient
           .post(
             Uri.parse('${store.url}/functions/v1/ai-gateway'),
             headers: {
@@ -351,10 +361,16 @@ class SupabaseCopilotApi extends CopilotApi {
           )
           .timeout(const Duration(seconds: 170));
       final response = await Future.any<http.Response?>([
-        pending,
+        pending.then<http.Response?>((r) => r, onError: (Object err, StackTrace st) {
+          if (stopped.isCompleted) return null;
+          Error.throwWithStackTrace(err, st);
+        }),
         stopped.future.then((_) => null),
       ]);
       if (response == null) {
+        if (_ownsHttpClient) {
+          requestClient.close();
+        }
         yield {'type': 'done'};
         return;
       }
@@ -452,6 +468,12 @@ class SupabaseCopilotApi extends CopilotApi {
       yield {'type': 'error', 'message': message};
     } finally {
       if (identical(_stops[runKey], stopped)) _stops.remove(runKey);
+      if (_ownsHttpClient) {
+        if (identical(_activeRunClients[runKey], requestClient)) {
+          _activeRunClients.remove(runKey);
+        }
+        requestClient.close();
+      }
     }
   }
 
@@ -564,8 +586,11 @@ class SupabaseCopilotApi extends CopilotApi {
       }
       return {'stopped': true};
     });
-    final pending = _stops['${store.owner}:$id'];
+    final runKey = '${store.owner}:$id';
+    final pending = _stops[runKey];
     if (pending != null && !pending.isCompleted) pending.complete();
+    final activeClient = _activeRunClients.remove(runKey);
+    activeClient?.close();
     return result;
   }
 
@@ -591,6 +616,10 @@ class SupabaseCopilotApi extends CopilotApi {
     for (final pending in _stops.values) {
       if (!pending.isCompleted) pending.complete();
     }
+    for (final client in _activeRunClients.values) {
+      client.close();
+    }
+    _activeRunClients.clear();
     _http.close();
     super.dispose();
   }

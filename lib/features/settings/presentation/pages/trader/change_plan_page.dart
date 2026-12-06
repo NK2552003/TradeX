@@ -264,16 +264,20 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
           if (!mounted) return;
           await _loadData();
           if (!mounted) return;
-          widget.onPlanChanged?.call(plan.tier);
+          if (verified) {
+            widget.onPlanChanged?.call(plan.tier);
+          }
           UiToast.show(
             context,
-            title: verified ? 'Subscription Active' : 'Payment Received',
+            title: verified ? 'Subscription Active' : 'Payment Pending',
             message: verified
                 ? 'You are now on AlphaJournal ${plan.name}.'
-                : 'Your payment is being confirmed by Razorpay.',
-            intent: UiIntent.success,
+                : 'Your payment is being confirmed. Your plan will activate once verified by the server.',
+            intent: verified ? UiIntent.success : UiIntent.info,
           );
-          closeSettingsSubpage(context);
+          if (verified) {
+            closeSettingsSubpage(context);
+          }
           return;
         }
 

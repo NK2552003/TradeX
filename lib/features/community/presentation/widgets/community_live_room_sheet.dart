@@ -192,7 +192,15 @@ class _CommunityLiveRoomSheetState extends State<CommunityLiveRoomSheet>
     AppVisibility.instance.addListener(_onVisibilityChanged);
     _loadRoomData();
 
-    // Stage simulation timer
+    // Stage simulation timer (paused automatically while app is backgrounded).
+    _startStageTimer();
+
+    // Visibility-aware polling sync timer with exponential backoff
+    _scheduleSync();
+  }
+
+  void _startStageTimer() {
+    _stageTimer?.cancel();
     _stageTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted || !AppVisibility.instance.isVisible) return;
       setState(() {
@@ -211,9 +219,6 @@ class _CommunityLiveRoomSheetState extends State<CommunityLiveRoomSheet>
         }
       });
     });
-
-    // Visibility-aware polling sync timer with exponential backoff
-    _scheduleSync();
   }
 
   @override
@@ -235,9 +240,12 @@ class _CommunityLiveRoomSheetState extends State<CommunityLiveRoomSheet>
   void _onVisibilityChanged(bool isVisible) {
     if (!mounted) return;
     if (!isVisible) {
+      _stageTimer?.cancel();
+      _stageTimer = null;
       _syncTimer?.cancel();
       _syncTimer = null;
     } else {
+      if (_stageTimer == null) _startStageTimer();
       _syncFailures = 0;
       _syncDataSilently();
     }

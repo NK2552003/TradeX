@@ -9,6 +9,12 @@ import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/core/data/app_session.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+/// Thrown when the authenticated AI gateway explicitly rejects a request with
+/// HTTP 401 or 403 so callers never bypass authorization via client fallbacks.
+class _AiGatewayAuthDenial extends StateError {
+  _AiGatewayAuthDenial(super.message);
+}
+
 /// Centralized, production-grade AI intelligence service with multi-provider
 /// fallback: OpenRouter (free models prioritized) -> Gemini -> OpenAI -> Claude -> Dynamic Engine.
 class UnifiedAiService {
@@ -81,6 +87,9 @@ class UnifiedAiService {
     'gpt-4o-mini',
   ];
 
+  static const int maxPromptCharacters = 64000;
+  static const Duration _serverGatewayTimeout = Duration(seconds: 90);
+
   /// Complete a single text prompt using multi-provider fallback.
   Future<String> complete({
     required String prompt,
@@ -91,6 +100,11 @@ class UnifiedAiService {
     String mode = 'auto',
     bool? allowWebSearch,
   }) async {
+    if (prompt.length > maxPromptCharacters) {
+      throw ArgumentError(
+        'Prompt exceeds maximum supported length ($maxPromptCharacters characters).',
+      );
+    }
     if (CustomerLimitations.isAiQuotaExhausted()) {
       final limit = CustomerLimitations.effectiveAiQueriesLimit;
       throw StateError(
@@ -108,6 +122,8 @@ class UnifiedAiService {
           'temperature': temperature,
           'max_tokens': maxTokens,
         });
+      } on _AiGatewayAuthDenial {
+        rethrow;
       } on StateError catch (e) {
         final msg = e.message.toLowerCase();
         // Do not bypass auth, quota, or account status restrictions
@@ -268,6 +284,8 @@ class UnifiedAiService {
           ],
         });
         return;
+      } on _AiGatewayAuthDenial {
+        rethrow;
       } on StateError catch (e) {
         final msg = e.message.toLowerCase();
         if (CustomerLimitations.isQuotaErrorMessage(msg)) {
@@ -412,13 +430,21 @@ class UnifiedAiService {
   Future<String> _completeOnServer(Map<String, dynamic> body) async {
     final client = SupabaseConfig.client!;
     final actor = client.auth.currentUser?.id;
-    if (actor == null) throw StateError('Sign in to use AI.');
+    if (actor == null) throw _AiGatewayAuthDenial('Sign in to use AI.');
     try {
-      final response = await client.functions.invoke('ai-gateway', body: body);
+      final response = await client.functions
+          .invoke('ai-gateway', body: body)
+          .timeout(_serverGatewayTimeout);
       if (client.auth.currentUser?.id != actor) {
-        throw StateError('Your account changed. Please retry.');
+        throw _AiGatewayAuthDenial('Your account changed. Please retry.');
       }
       final data = response.data;
+      if (response.status == 401 || response.status == 403) {
+        final errText = data is Map && data['error'] != null
+            ? '${data['error']}'
+            : 'AI access denied for your current account or plan.';
+        throw _AiGatewayAuthDenial(errText);
+      }
       if (response.status == 429) {
         CustomerLimitations.markAiQuotaExhausted();
         throw StateError(
@@ -451,6 +477,13 @@ class UnifiedAiService {
           : (error.status == 429
                 ? 'Monthly AI quota exceeded. Upgrade your plan for more AI credits.'
                 : 'AI service is unavailable. Please retry.');
+      if (error.status == 401 || error.status == 403) {
+        throw _AiGatewayAuthDenial(
+          details is Map && details['error'] != null
+              ? '${details['error']}'
+              : 'AI access denied for your current account or plan.',
+        );
+      }
       if (error.status == 429 ||
           CustomerLimitations.isQuotaErrorMessage(errText)) {
         CustomerLimitations.markAiQuotaExhausted();

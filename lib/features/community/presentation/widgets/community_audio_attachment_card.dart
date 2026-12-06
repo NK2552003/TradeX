@@ -1477,10 +1477,21 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
               ],
             );
             if (file == null) {
-              setDialogState(() => picking = false);
+              if (ctx.mounted) setDialogState(() => picking = false);
+              return;
+            }
+            final int preSize = file.lengthSync() ?? await file.length() ?? 0;
+            if (preSize > maxAudioBytes) {
+              if (ctx.mounted) {
+                setDialogState(() {
+                  picking = false;
+                  errorText = 'Audio attachment exceeds the 20 MB limit.';
+                });
+              }
               return;
             }
             final bytes = await file.readAsBytes();
+            if (!ctx.mounted) return;
             if (bytes.isEmpty) {
               setDialogState(() {
                 picking = false;

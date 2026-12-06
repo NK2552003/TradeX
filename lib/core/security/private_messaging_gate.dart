@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
@@ -6,6 +7,7 @@ import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/features/auth/widgets/auth_carousel_panel.dart';
 import 'private_message_service.dart';
+import 'screen_privacy_shield.dart';
 
 typedef PrivateMessagingStatusCheck =
     Future<({bool unlocked, bool hasIdentity})> Function();
@@ -60,6 +62,7 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
   @override
   void initState() {
     super.initState();
+    unawaited(ScreenPrivacyShield.acquire());
     if (widget.checkStatus == null) {
       PrivateMessageService.instance.unlockRevision.addListener(
         _onUnlockRevisionChanged,
@@ -127,6 +130,7 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
 
   @override
   void dispose() {
+    unawaited(ScreenPrivacyShield.release());
     if (widget.checkStatus == null) {
       PrivateMessageService.instance.unlockRevision.removeListener(
         _onUnlockRevisionChanged,
@@ -410,8 +414,8 @@ class _PrivateMessagingGateState extends State<PrivateMessagingGate> {
                       minHeight: constraints.maxHeight,
                     ),
                     child: Center(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(
+                      child: AppDockSafePadding(
+                        basePadding: EdgeInsets.symmetric(
                           horizontal: constraints.maxWidth < 360
                               ? context.sp(theme.spacing.sm)
                               : context.sp(theme.spacing.md),

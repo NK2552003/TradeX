@@ -584,6 +584,7 @@ class CopilotController extends ChangeNotifier {
       AppVisibility.instance.removeListener(_onVisibilityChanged);
     }
     api.dispose();
+    CopilotScope.clearIfCurrent(this);
     super.dispose();
   }
 }
@@ -595,4 +596,9 @@ class CopilotScope {
       _repository ??= CopilotController();
   static set repository(CopilotController repository) =>
       _repository = repository;
+  static void clearIfCurrent(CopilotController controller) {
+    if (identical(_repository, controller)) {
+      _repository = null;
+    }
+  }
 }

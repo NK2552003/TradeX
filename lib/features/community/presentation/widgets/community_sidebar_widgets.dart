@@ -731,16 +731,29 @@ class _CommunityPushNotificationsCardState
   String _friendlyPushError(Object error) {
     final raw = error.toString().replaceFirst('Bad state: ', '').trim();
     final lower = raw.toLowerCase();
-    if (lower.contains('web push key') || lower.contains('vapid')) {
-      return 'Browser web push keys are not configured for this host yet. Category switches below still control in-app & email alerts.';
+    final isNative = _push.isNativePlatform;
+    if (lower.contains('web push key') ||
+        lower.contains('vapid') ||
+        lower.contains('not configured')) {
+      return isNative
+          ? 'Mobile push credentials are not configured in this build yet. Switches below still control in-app & local reminders.'
+          : 'Web push keys are not configured for this host yet. Switches below still control in-app & email alerts.';
     }
-    if (lower.contains('denied') || lower.contains('permission')) {
-      return 'Browser notification permission is blocked. Enable notifications in your browser site settings and retry.';
+    if (lower.contains('denied') ||
+        lower.contains('permission') ||
+        lower.contains('blocked')) {
+      return isNative
+          ? 'Notification permission is off. Allow notifications in your device settings and retry.'
+          : 'Notification permission is blocked. Allow notifications in your browser site settings and retry.';
     }
     if (lower.contains('unsupported') || lower.contains('service worker')) {
-      return 'Push notifications require HTTPS and a browser with service-worker support.';
+      return isNative
+          ? 'Notifications are unavailable on this device platform.'
+          : 'Push notifications require HTTPS and a supported browser.';
     }
-    return raw.isEmpty ? 'Could not update browser push status.' : raw;
+    return raw.isEmpty
+        ? 'Could not update device notification status.'
+        : raw;
   }
 
   Future<void> _enable() async {
@@ -751,7 +764,9 @@ class _CommunityPushNotificationsCardState
           UiToast.show(
             context,
             title: 'Push notifications disabled',
-            message: 'This browser will no longer receive push alerts.',
+            message: _push.isNativePlatform
+                ? 'This device will no longer receive push alerts.'
+                : 'This browser will no longer receive push alerts.',
             intent: UiIntent.info,
           );
         }

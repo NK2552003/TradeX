@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+// ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
@@ -84,6 +85,8 @@ class CommunityTraderCard extends StatelessWidget {
     required this.trader,
     this.onTap,
     this.onFollow,
+    this.notifyPreference,
+    this.onNotifyTap,
     this.showWinRate = false,
     this.borderless = false,
   });
@@ -91,6 +94,8 @@ class CommunityTraderCard extends StatelessWidget {
   final CommunityAuthor trader;
   final VoidCallback? onTap;
   final VoidCallback? onFollow;
+  final TraderNotifyPreference? notifyPreference;
+  final VoidCallback? onNotifyTap;
   final bool showWinRate;
   final bool borderless;
 
@@ -115,6 +120,8 @@ class CommunityTraderCard extends StatelessWidget {
               winRate: showWinRate ? trader.winRate : null,
               onTap: null,
               onFollow: onFollow,
+              notifyPreference: notifyPreference,
+              onNotifyTap: onNotifyTap,
               outlinedFollowButton: false,
             ),
           ),
@@ -132,6 +139,8 @@ class CommunityTraderCard extends StatelessWidget {
         winRate: showWinRate ? trader.winRate : null,
         onTap: null,
         onFollow: onFollow,
+        notifyPreference: notifyPreference,
+        onNotifyTap: onNotifyTap,
         outlinedFollowButton: false,
       ),
     );
@@ -148,6 +157,8 @@ class CommunityTraderRow extends StatelessWidget {
     this.winRate,
     this.onTap,
     this.onFollow,
+    this.notifyPreference,
+    this.onNotifyTap,
     this.showBio = true,
     this.outlinedFollowButton = false,
   });
@@ -157,6 +168,8 @@ class CommunityTraderRow extends StatelessWidget {
   final double? winRate;
   final VoidCallback? onTap;
   final VoidCallback? onFollow;
+  final TraderNotifyPreference? notifyPreference;
+  final VoidCallback? onNotifyTap;
   final bool showBio;
 
   /// When true, renders the compact outlined "Follow" pill (used in the right
@@ -297,6 +310,18 @@ class CommunityTraderRow extends StatelessWidget {
                   ],
                   if (onFollow != null) ...<Widget>[
                     SizedBox(width: context.sp(theme.spacing.xs)),
+                    if (trader.isFollowing && onNotifyTap != null)
+                      AppTraderNotifyBellButton(
+                        preference: notifyPreference ??
+                            TraderNotifyPreference(
+                              traderId: trader.id,
+                              displayName: trader.displayName,
+                              handle: trader.cleanHandle,
+                              avatarUrl: trader.avatarUrl,
+                            ),
+                        size: UiSize.xs,
+                        onPressed: onNotifyTap,
+                      ),
                     _FollowSuggestionPillButton(
                       isFollowing: trader.isFollowing,
                       handleLabel: trader.displayHandle,

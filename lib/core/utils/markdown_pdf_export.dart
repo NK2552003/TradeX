@@ -191,7 +191,7 @@ class MarkdownPdfExporter {
       );
     }
     try {
-      final dir = await getApplicationDocumentsDirectory();
+      final dir = await getTemporaryDirectory();
       final file = File(p.join(dir.path, 'exports', '$safeName.pdf'));
       await file.parent.create(recursive: true);
       await file.writeAsBytes(bytes);
@@ -200,6 +200,26 @@ class MarkdownPdfExporter {
       debugPrint('MarkdownPdfExporter: saving failed — $error');
       return null;
     }
+  }
+
+  /// Removes temporary exported PDF files on sign-out so financial reports do
+  /// not remain on shared devices.
+  static Future<void> purgeTempExports() async {
+    if (kIsWeb) return;
+    try {
+      final tmpDir = await getTemporaryDirectory();
+      final exportsDir = Directory(p.join(tmpDir.path, 'exports'));
+      if (await exportsDir.exists()) {
+        await exportsDir.delete(recursive: true);
+      }
+    } catch (_) {}
+    try {
+      final docsDir = await getApplicationDocumentsDirectory();
+      final legacyExports = Directory(p.join(docsDir.path, 'exports'));
+      if (await legacyExports.exists()) {
+        await legacyExports.delete(recursive: true);
+      }
+    } catch (_) {}
   }
 
   /// Convenience: export then immediately open the OS share sheet so the

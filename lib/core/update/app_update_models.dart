@@ -153,8 +153,11 @@ class AppBuildIdentity {
   String get channelDisplay => version.channelDisplay;
   bool get isPrerelease => version.isPrerelease;
   bool get isAndroid => platform == 'android';
+  bool get isIos => platform == 'ios';
   bool get usesPlayStore => isAndroid;
+  bool get usesAppStore => isIos;
   Uri get playStoreUri => playStoreUriForPackage(packageName);
+  Uri get appStoreUri => Uri.https('apps.apple.com', '/app/alphajournal');
 }
 
 @immutable

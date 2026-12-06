@@ -170,7 +170,11 @@ class _AccountAccessGateState extends State<AccountAccessGate> {
         ),
       );
     }
-    if (_error == null && _access?.isActive == true) {
+    // Keep an already-verified active session mounted across transient offline
+    // or background-resume timeouts so mobile users never lose unsaved drafts.
+    // Authoritative server status changes (suspended / deleted) set
+    // `_access.isActive == false` and gate immediately.
+    if (_access?.isActive == true) {
       return widget.builder(context);
     }
 

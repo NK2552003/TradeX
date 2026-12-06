@@ -144,6 +144,8 @@ class _YahooMarketRibbonState extends State<YahooMarketRibbon> {
     _fetchLiveYahooQuotes();
   }
 
+  final Set<String> _liveSymbols = <String>{};
+
   @override
   void didUpdateWidget(covariant YahooMarketRibbon oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -159,46 +161,28 @@ class _YahooMarketRibbonState extends State<YahooMarketRibbon> {
 
   void _syncQuotesFromInstruments() {
     if (widget.instruments.isEmpty) return;
-    final totalAvg =
-        widget.instruments.fold<double>(
-          0.0,
-          (sum, inst) => sum + inst.changePercent,
-        ) /
-        widget.instruments.length;
-    final techAvg = widget.instruments
-        .where((i) => '${i.raw['sector'] ?? ''}'.toLowerCase().contains('tech'))
-        .fold<double>(0.0, (s, i) => s + i.changePercent);
+    final bySymbol = <String, MarketInstrument>{};
+    final byName = <String, MarketInstrument>{};
+    for (final inst in widget.instruments) {
+      if (inst.price <= 0) continue;
+      bySymbol[inst.symbol] = inst;
+      byName[inst.name.toLowerCase()] = inst;
+    }
 
     for (final cat in _marketData.keys) {
       final list = _marketData[cat]!;
       for (var i = 0; i < list.length; i++) {
         final item = list[i];
-        final match = widget.instruments
-            .where(
-              (inst) =>
-                  inst.symbol == item.symbol ||
-                  inst.name.toLowerCase() == item.name.toLowerCase(),
-            )
-            .firstOrNull;
-        if (match != null && match.price > 0) {
+        // Never overwrite verified live quotes from YahooFinanceService with
+        // snapshot or synthetic figures when parent search/filter rebuilds.
+        if (_liveSymbols.contains(item.symbol)) continue;
+        final match = bySymbol[item.symbol] ?? byName[item.name.toLowerCase()];
+        if (match != null) {
           list[i] = item.copyWith(
             price: match.price,
             change: match.change ?? (match.price * match.changePercent / 100),
             changePercent: match.changePercent,
             spark: match.spark.isNotEmpty ? match.spark : [match.price],
-          );
-        } else {
-          // Dynamic calculation based on instrument market performance
-          final pct = item.symbol.contains('IXIC')
-              ? (techAvg != 0.0 ? techAvg : totalAvg)
-              : totalAvg;
-          final p = item.price > 0 ? item.price : 100.0;
-          final c = p * (pct / 100);
-          list[i] = item.copyWith(
-            price: p,
-            change: c,
-            changePercent: pct,
-            spark: [p - c, p - c * 0.5, p + c * 0.2, p],
           );
         }
       }
@@ -223,6 +207,9 @@ class _YahooMarketRibbonState extends State<YahooMarketRibbon> {
         for (var i = 0; i < list.length; i++) {
           final q = quotes[list[i].symbol];
           if (q != null) {
+            if (q.isLive && q.price > 0) {
+              _liveSymbols.add(q.symbol);
+            }
             list[i] = q;
           }
         }
@@ -232,11 +219,16 @@ class _YahooMarketRibbonState extends State<YahooMarketRibbon> {
 
   void _scrollLeft() {
     if (!_scrollController.hasClients) return;
+    final double target = (_scrollController.offset - 260).clamp(
+      0,
+      _scrollController.position.maxScrollExtent,
+    );
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scrollController.jumpTo(target);
+      return;
+    }
     _scrollController.animateTo(
-      (_scrollController.offset - 260).clamp(
-        0,
-        _scrollController.position.maxScrollExtent,
-      ),
+      target,
       duration: const Duration(milliseconds: 250),
       curve: Curves.easeOut,
     );
@@ -244,11 +236,16 @@ class _YahooMarketRibbonState extends State<YahooMarketRibbon> {
 
   void _scrollRight() {
     if (!_scrollController.hasClients) return;
+    final double target = (_scrollController.offset + 260).clamp(
+      0,
+      _scrollController.position.maxScrollExtent,
+    );
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scrollController.jumpTo(target);
+      return;
+    }
     _scrollController.animateTo(
-      (_scrollController.offset + 260).clamp(
-        0,
-        _scrollController.position.maxScrollExtent,
-      ),
+      target,
       duration: const Duration(milliseconds: 250),
       curve: Curves.easeOut,
     );
@@ -302,7 +299,8 @@ class _YahooMarketRibbonState extends State<YahooMarketRibbon> {
           ),
           const UiDivider(spacing: 0),
           SizedBox(
-            height: context.sz(60),
+            height: context.sz(60) *
+                MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 2.0),
             child: Row(
               children: <Widget>[
                 Padding(

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/notifications/push_service.dart';
+// ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
@@ -98,18 +100,39 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
     }
   }
 
-  Widget _networkState(Widget child) {
+  Widget _networkState(
+    Widget child, {
+    required double topPadding,
+    double bottomPadding = 0,
+  }) {
+    final UiTheme theme = context.ui;
     if (widget.repository.isLoading && !widget.repository.hasLoadedFollows) {
-      return UiSkeleton.settingsList(showHeader: false, rows: 6);
+      return Padding(
+        padding: EdgeInsets.only(
+          top: topPadding + context.sp(theme.spacing.xs),
+          bottom: bottomPadding,
+        ),
+        child: UiSkeleton.settingsList(showHeader: false, rows: 6),
+      );
     }
     if (widget.repository.refreshError != null &&
         !widget.repository.isLoading) {
-      return UiEmptyState(
-        icon: Icons.cloud_off_outlined,
-        title: 'Could not refresh your network',
-        message: 'Check your connection and try again.',
-        actionLabel: 'Retry',
-        onActionPressed: _refreshNetwork,
+      return Center(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            context.sp(theme.spacing.xl),
+            topPadding + context.sp(theme.spacing.xl),
+            context.sp(theme.spacing.xl),
+            bottomPadding + context.sp(theme.spacing.xl),
+          ),
+          child: UiEmptyState(
+            icon: Icons.cloud_off_outlined,
+            title: 'Could not refresh your network',
+            message: 'Check your connection and try again.',
+            actionLabel: 'Retry',
+            onActionPressed: _refreshNetwork,
+          ),
+        ),
       );
     }
     return child;
@@ -124,7 +147,9 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
       tabBar: _buildFloatingBar(context, theme, isMobile),
       body: Builder(
         builder: (BuildContext bodyCtx) {
-          final double innerTop = MediaQuery.paddingOf(bodyCtx).top;
+          final EdgeInsets innerPad = MediaQuery.paddingOf(bodyCtx);
+          final double innerTop = innerPad.top;
+          final double innerBottom = innerPad.bottom;
           return TabBarView(
             controller: _tabController,
             physics: context.uiRes.isDesktop
@@ -134,20 +159,29 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
               _CommunityKeepAliveTab(
                 child: _networkState(
                   _buildSuggestedTab(topPadding: innerTop),
+                  topPadding: innerTop,
+                  bottomPadding: innerBottom,
                 ),
               ),
               _CommunityKeepAliveTab(
                 child: _networkState(
                   _buildFollowingTab(topPadding: innerTop),
+                  topPadding: innerTop,
+                  bottomPadding: innerBottom,
                 ),
               ),
               _CommunityKeepAliveTab(
                 child: _networkState(
                   _buildFollowersTab(topPadding: innerTop),
+                  topPadding: innerTop,
+                  bottomPadding: innerBottom,
                 ),
               ),
               _CommunityKeepAliveTab(
-                child: _buildLeaderboardTab(topPadding: innerTop),
+                child: _buildLeaderboardTab(
+                  topPadding: innerTop,
+                  bottomPadding: innerBottom,
+                ),
               ),
             ],
           );
@@ -244,7 +278,12 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
     if (traders.isEmpty) {
       return Center(
         child: Padding(
-          padding: EdgeInsets.all(context.sp(theme.spacing.xl)),
+          padding: EdgeInsets.fromLTRB(
+            context.sp(theme.spacing.xl),
+            topPadding + context.sp(theme.spacing.xl),
+            context.sp(theme.spacing.xl),
+            context.sp(theme.spacing.xl),
+          ),
           child: UiEmptyState(
             icon: Icons.person_add_disabled_outlined,
             title: _effectiveQuery.isNotEmpty
@@ -287,14 +326,24 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
     }).toList();
 
     if (traders.isEmpty) {
-      return UiEmptyState(
-        icon: Icons.people_outline_rounded,
-        title: _effectiveQuery.isNotEmpty
-            ? 'No matching traders'
-            : 'No followers yet',
-        message: _effectiveQuery.isNotEmpty
-            ? 'Try another name, handle, or trading style.'
-            : 'People who follow your profile will appear here.',
+      return Center(
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(
+            context.sp(theme.spacing.xl),
+            topPadding + context.sp(theme.spacing.xl),
+            context.sp(theme.spacing.xl),
+            context.sp(theme.spacing.xl),
+          ),
+          child: UiEmptyState(
+            icon: Icons.people_outline_rounded,
+            title: _effectiveQuery.isNotEmpty
+                ? 'No matching traders'
+                : 'No followers yet',
+            message: _effectiveQuery.isNotEmpty
+                ? 'Try another name, handle, or trading style.'
+                : 'People who follow your profile will appear here.',
+          ),
+        ),
       );
     }
     return _buildTraderList(
@@ -309,7 +358,10 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
   // Tab 3: Leaderboard
   // ---------------------------------------------------------------------------
 
-  Widget _buildLeaderboardTab({double topPadding = 0}) {
+  Widget _buildLeaderboardTab({
+    double topPadding = 0,
+    double bottomPadding = 0,
+  }) {
     final UiTheme theme = context.ui;
     final isMobile = context.uiRes.isMobile;
     final rawEntries = widget.repository.leaderboardForPeriod(
@@ -388,8 +440,12 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
         else
           Expanded(
             child: ListView.separated(
-              padding: EdgeInsets.all(
+              padding: EdgeInsets.fromLTRB(
                 context.sp(isMobile ? theme.spacing.sm : theme.spacing.md),
+                context.sp(isMobile ? theme.spacing.sm : theme.spacing.md),
+                context.sp(isMobile ? theme.spacing.sm : theme.spacing.md),
+                context.sp(isMobile ? theme.spacing.sm : theme.spacing.md) +
+                    bottomPadding,
               ),
               itemCount: entries.length,
               separatorBuilder: (_, _) =>
@@ -416,6 +472,16 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
                     onFollow: isSelf
                         ? null
                         : () => widget.repository.toggleFollow(trader.id),
+                    notifyPreference: widget.repository
+                        .traderNotifyPreferenceFor(
+                          trader.id,
+                          displayName: trader.displayName,
+                          handle: trader.cleanHandle,
+                          avatarUrl: trader.avatarUrl,
+                        ),
+                    onNotifyTap: isSelf
+                        ? null
+                        : () => _openTraderNotifySheet(context, trader),
                   ),
                 );
               },
@@ -436,6 +502,28 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
   // ---------------------------------------------------------------------------
   // Responsive Trader List / Grid with Dynamic Card Heights
   // ---------------------------------------------------------------------------
+
+  Future<void> _openTraderNotifySheet(
+    BuildContext context,
+    CommunityAuthor trader,
+  ) async {
+    final pref = await widget.repository.loadTraderNotifyPreference(
+      trader.id,
+      displayName: trader.displayName,
+      handle: trader.cleanHandle,
+      avatarUrl: trader.avatarUrl,
+    );
+    if (!context.mounted) return;
+    await AppTraderNotifySheet.show(
+      context,
+      initial: pref,
+      pushDisabledHint:
+          PushService.instance.isConfigured &&
+          PushService.instance.status != 'subscribed',
+      onEnablePush: PushService.instance.enable,
+      onSave: widget.repository.setTraderNotifyPreference,
+    );
+  }
 
   Widget _buildTraderList(
     List<CommunityAuthor> traders,
@@ -517,6 +605,15 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
             onFollow: isSelf
                 ? null
                 : () => widget.repository.toggleFollow(trader.id),
+            notifyPreference: widget.repository.traderNotifyPreferenceFor(
+              trader.id,
+              displayName: trader.displayName,
+              handle: trader.cleanHandle,
+              avatarUrl: trader.avatarUrl,
+            ),
+            onNotifyTap: isSelf
+                ? null
+                : () => _openTraderNotifySheet(ctx, trader),
           );
         },
       ),

@@ -118,7 +118,7 @@ class _ConversationInfoSheetState extends State<ConversationInfoSheet> {
           ),
         ],
       ),
-    );
+    ).whenComplete(controller.dispose);
   }
 
   void _showAddMemberDialog(BuildContext context, MessageThread thread) {
@@ -526,7 +526,55 @@ class _ConversationInfoSheetState extends State<ConversationInfoSheet> {
                 : Icons.notifications_none_rounded,
             label: thread.muted ? 'Muted' : 'Mute',
             active: thread.muted,
-            onTap: () => widget.repository.toggleMute(thread.id),
+            onTap: () {
+              if (thread.muted) {
+                widget.repository.setMuteUntil(thread.id, null);
+                UiToast.show(
+                  context,
+                  title: 'Notifications unmuted',
+                  message: 'Alerts resumed for this conversation.',
+                );
+                return;
+              }
+              AppCompactBottomSheet.show<void>(
+                context,
+                builder: (ctx) => AppCompactBottomSheet(
+                  title: 'Mute conversation',
+                  subtitle: 'Pause alerts for this chat thread',
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (label, duration) in const [
+                        ('For 1 hour', Duration(hours: 1)),
+                        ('For 8 hours', Duration(hours: 8)),
+                        ('For 7 days', Duration(days: 7)),
+                        ('Until I turn it back on', Duration(days: 3650)),
+                      ]) ...[
+                        UiButton(
+                          label: label,
+                          variant: UiVariant.outline,
+                          expand: true,
+                          onPressed: () {
+                            widget.repository.setMuteUntil(
+                              thread.id,
+                              DateTime.now().toUtc().add(duration),
+                            );
+                            Navigator.of(ctx).pop();
+                            UiToast.show(
+                              context,
+                              title: 'Conversation muted',
+                              message: 'Paused alerts ($label).',
+                            );
+                          },
+                        ),
+                        UiGap.v(ctx.ui.spacing.xs),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         ),
         SizedBox(width: context.sp(theme.spacing.sm)),

@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
+import 'package:alphajournal/core/data/app_entitlements.dart';
+import 'package:alphajournal/core/data/app_session.dart';
 import 'package:alphajournal/features/market_data/models/market_snapshot.dart';
 
 class MarketPageResult<T> {
@@ -37,10 +39,33 @@ class AssetMarketRepository {
   final AssetBundle _bundle;
   final bool _enableDiskCache;
   final Map<String, Future<dynamic>> _cache = {};
+  static const int _maxDetailCacheEntries = 80;
+  static const int _maxSparkCacheEntries = 250;
+
   final Map<String, List<MarketArticle>> _topicCache = {};
   final Map<String, List<MarketInstrument>> _screenerCache = {};
   final Map<String, Map<String, dynamic>> _detailCache = {};
   final Map<String, List<double>> _sparkCache = {};
+  final ValueNotifier<MarketSnapshot?> _liveSnapshotNotifier =
+      ValueNotifier<MarketSnapshot?>(null);
+
+  /// Emits refreshed [MarketSnapshot] instances whenever initial or background
+  /// stale-while-revalidate fetches succeed, allowing mounted screens to update.
+  ValueListenable<MarketSnapshot?> get liveSnapshot => _liveSnapshotNotifier;
+
+  static void _putBounded<K, V>(
+    Map<K, V> map,
+    K key,
+    V value,
+    int maxEntries,
+  ) {
+    if (map.containsKey(key)) {
+      map.remove(key);
+    } else if (map.length >= maxEntries) {
+      map.remove(map.keys.first);
+    }
+    map[key] = value;
+  }
   final Map<String, Future<List<double>>> _inFlightSparks = {};
   final Map<String, Completer<List<double>>> _pendingSparkCompleters = {};
   bool _sparkBatchScheduled = false;
@@ -83,6 +108,7 @@ class AssetMarketRepository {
     _coveragePageInFlight.clear();
     _snapshot = null;
     _snapshotExpiresAt = null;
+    _liveSnapshotNotifier.value = null;
     if (_enableDiskCache) {
       await StaleCacheStore.remove(
         _paidOverviewCacheNamespace,
@@ -97,15 +123,27 @@ class AssetMarketRepository {
   bool get usesDatabase =>
       _customBundle == null && (client != null || SupabaseConfig.isConfigured);
 
-  Future<dynamic> read(String path) => _cache.putIfAbsent(path, () async {
-    if (usesDatabase) {
-      return _readFromDatabase(path);
-    }
-    if (_customBundle == null) {
-      throw StateError('Market database is not configured.');
-    }
-    return jsonDecode(await _bundle.loadString('assets/data/$path.json'));
-  });
+  Future<dynamic> read(String path) {
+    final existing = _cache[path];
+    if (existing != null) return existing;
+    late final Future<dynamic> future;
+    future = () async {
+      if (usesDatabase) {
+        return _readFromDatabase(path);
+      }
+      if (_customBundle == null) {
+        throw StateError('Market database is not configured.');
+      }
+      return jsonDecode(await _bundle.loadString('assets/data/$path.json'));
+    }().catchError((Object error, StackTrace stackTrace) {
+      if (identical(_cache[path], future)) {
+        _cache.remove(path);
+      }
+      Error.throwWithStackTrace(error, stackTrace);
+    });
+    _cache[path] = future;
+    return future;
+  }
 
   Future<List<Map<String, dynamic>>> _fetchPaged(
     Future<dynamic> Function(int from, int to) fetchPage, {
@@ -980,7 +1018,26 @@ class AssetMarketRepository {
     }
     final active = _communityPreviewSnapshot;
     if (active != null) return active;
-    final future = _loadCommunityPreview(forceNetwork: refresh);
+    late final Future<MarketSnapshot> future;
+    future = _loadCommunityPreview(forceNetwork: refresh).then(
+      (MarketSnapshot value) {
+        // Do not poison the 15-minute preview cache with an empty fallback
+        // produced by a transient offline/network error.
+        if (value.manifest['offline_fallback'] == true &&
+            identical(_communityPreviewSnapshot, future)) {
+          _communityPreviewSnapshot = null;
+          _communityPreviewExpiresAt = null;
+        }
+        return value;
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (identical(_communityPreviewSnapshot, future)) {
+          _communityPreviewSnapshot = null;
+          _communityPreviewExpiresAt = null;
+        }
+        Error.throwWithStackTrace(error, stackTrace);
+      },
+    );
     _communityPreviewSnapshot = future;
     _communityPreviewExpiresAt = now.add(_communityPreviewTtl);
     return future;
@@ -1151,11 +1208,27 @@ class AssetMarketRepository {
         manifest: <String, dynamic>{
           'data_source': 'community_preview',
           'limited': true,
+          'offline_fallback': true,
         },
         instruments: <MarketInstrument>[],
         articles: <MarketArticle>[],
       );
     }
+  }
+
+  /// Returns the full paid [snapshot] when the active session is entitled to
+  /// [AppEntitlement.marketIntelligence] (or when an offline test [AssetBundle]
+  /// is injected), and strictly routes Free users to the bounded
+  /// [communityPreview] so paid Market Intelligence egress is never started for
+  /// ineligible accounts.
+  Future<MarketSnapshot> snapshotForCurrentTier({bool refresh = false}) {
+    final bool hasPaidAccess =
+        _customBundle != null ||
+        AppEntitlement.marketIntelligence.allows(AppSession.instance.tier.value);
+    if (!hasPaidAccess) {
+      return communityPreview(refresh: refresh);
+    }
+    return snapshot(refresh: refresh);
   }
 
   Future<MarketSnapshot> snapshot({bool refresh = false}) {
@@ -1178,6 +1251,7 @@ class AssetMarketRepository {
     guardedSnapshot = _loadSnapshot(forceNetwork: refresh).then(
       (MarketSnapshot value) {
         _snapshotExpiresAt = DateTime.now().add(_snapshotTtl);
+        _liveSnapshotNotifier.value = value;
         return value;
       },
       onError: (Object error, StackTrace stackTrace) {
@@ -1471,6 +1545,7 @@ class AssetMarketRepository {
                   .then((fresh) {
                     _snapshot = Future<MarketSnapshot>.value(fresh);
                     _snapshotExpiresAt = DateTime.now().add(_snapshotTtl);
+                    _liveSnapshotNotifier.value = fresh;
                   })
                   .catchError((_) {}),
             );
@@ -2189,7 +2264,7 @@ class AssetMarketRepository {
           fundRow['updated_at'] ??
           storedDetail['updated_at'],
     };
-    _detailCache[symbol] = res;
+    _putBounded(_detailCache, symbol, res, _maxDetailCacheEntries);
     return res;
   }
 
@@ -2207,7 +2282,7 @@ class AssetMarketRepository {
     final singleFile = await safeRead('stock_detail/$symbol');
     if (singleFile is Map) {
       final res = Map<String, dynamic>.from(singleFile);
-      _detailCache[symbol] = res;
+      _putBounded(_detailCache, symbol, res, _maxDetailCacheEntries);
       return res;
     }
 
@@ -2215,7 +2290,7 @@ class AssetMarketRepository {
     final allDetails = await safeRead('stock_detail');
     if (allDetails is Map && allDetails[symbol] is Map) {
       final res = Map<String, dynamic>.from(allDetails[symbol] as Map);
-      _detailCache[symbol] = res;
+      _putBounded(_detailCache, symbol, res, _maxDetailCacheEntries);
       return res;
     }
 
@@ -2269,7 +2344,7 @@ class AssetMarketRepository {
             'chart': {'data': []},
             'data_source': 'directory_only',
           };
-          _detailCache[symbol] = res;
+          _putBounded(_detailCache, symbol, res, _maxDetailCacheEntries);
           return res;
         }
       }
@@ -2293,7 +2368,7 @@ class AssetMarketRepository {
       'data_source': 'quote_and_history',
       'fetched_at': quote?['updated_at'],
     };
-    _detailCache[symbol] = res;
+    _putBounded(_detailCache, symbol, res, _maxDetailCacheEntries);
     return res;
   }
 
@@ -2397,7 +2472,7 @@ class AssetMarketRepository {
           .whereType<double>()
           .where((v) => v.isFinite)
           .toList();
-      _sparkCache[symbol] = spark;
+      _putBounded(_sparkCache, symbol, spark, _maxSparkCacheEntries);
       return spark;
     }();
     _inFlightSparks[symbol] = future;
@@ -2438,7 +2513,7 @@ class AssetMarketRepository {
             .whereType<double>()
             .where((v) => v.isFinite)
             .toList(growable: false);
-        _sparkCache[symbol] = spark;
+        _putBounded(_sparkCache, symbol, spark, _maxSparkCacheEntries);
         if (!entry.value.isCompleted) {
           entry.value.complete(spark);
         }

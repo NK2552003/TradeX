@@ -50,6 +50,10 @@ class AppVisibility with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Ignore transient `inactive` interruptions (notification shade, Face ID,
+    // Control Center, OS share sheet) so mobile resume doesn't fire unnecessary
+    // sync bursts.
+    if (state == AppLifecycleState.inactive) return;
     final bool next = state == AppLifecycleState.resumed;
     if (_lifecycleVisible == next) return;
     _lifecycleVisible = next;

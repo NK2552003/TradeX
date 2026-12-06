@@ -41,6 +41,32 @@
     }
     return JSON.stringify(sub.toJSON());
   };
+  const pendingClicks = [];
+  let clickListener = null;
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('message', (event) => {
+      const msg = event.data;
+      if (!msg || msg.type !== 'alphajournal:open-notification') return;
+      const serialized = JSON.stringify({
+        notification_id: typeof msg.notificationId === 'string' ? msg.notificationId : '',
+        deep_link: typeof msg.deepLink === 'string' ? msg.deepLink : '',
+      });
+      if (typeof clickListener === 'function') {
+        try { clickListener(serialized); } catch (_) {}
+      } else {
+        pendingClicks.push(serialized);
+      }
+    });
+  }
+  window.alphajournalPushOnClick = (callback) => {
+    clickListener = typeof callback === 'function' ? callback : null;
+    if (clickListener && pendingClicks.length > 0) {
+      while (pendingClicks.length > 0) {
+        const next = pendingClicks.shift();
+        try { clickListener(next); } catch (_) {}
+      }
+    }
+  };
   window.alphajournalPushDisable = async () => {
     if (!supported()) return '';
     const reg = await registration();

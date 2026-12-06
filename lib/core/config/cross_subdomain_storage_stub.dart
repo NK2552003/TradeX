@@ -15,6 +15,9 @@ class CrossSubdomainLocalStorage extends LocalStorage {
 
   final String persistSessionKey;
   static const _storage = FlutterSecureStorage(
+    iOptions: IOSOptions(
+      accessibility: KeychainAccessibility.first_unlock_this_device,
+    ),
     mOptions: MacOsOptions(usesDataProtectionKeychain: false),
   );
   Future<void>? _initialization;
@@ -76,12 +79,24 @@ class CrossSubdomainLocalStorage extends LocalStorage {
       try {
         await preferences.remove(persistSessionKey);
       } finally {
-        await _storage.delete(key: persistSessionKey);
+        try {
+          await _storage.delete(key: persistSessionKey);
+        } on PlatformException {
+          // Credential store temporarily locked; clear on next run.
+        } on MissingPluginException {
+          // Runtime lacks native credential store.
+        }
       }
       return;
     }
-    await _storage.write(key: persistSessionKey, value: session);
-    await preferences.remove(persistSessionKey);
+    try {
+      await _storage.write(key: persistSessionKey, value: session);
+      await preferences.remove(persistSessionKey);
+    } on PlatformException {
+      // Credential store temporarily locked (e.g. locked iOS background wake).
+    } on MissingPluginException {
+      // Runtime lacks native credential store.
+    }
   }
 }
 

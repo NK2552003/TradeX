@@ -351,7 +351,9 @@ class CopilotVoiceController extends ChangeNotifier {
       microphoneMuted = true;
       stage = CopilotVoiceStage.muted;
       error =
-          'Microphone permission was denied. Allow microphone access in your browser or system settings and unmute to speak.';
+          kIsWeb
+              ? 'Microphone permission was denied. Allow microphone access in your browser settings and unmute to speak.'
+              : 'Microphone permission was denied. Allow microphone access in your device Settings and unmute to speak.';
       _updateWaveform();
       _notify();
       return;
@@ -390,7 +392,9 @@ class CopilotVoiceController extends ChangeNotifier {
         microphoneMuted = true;
         stage = CopilotVoiceStage.muted;
         error =
-            'Microphone permission is required for voice calls. Allow microphone access in your browser settings.';
+            kIsWeb
+                ? 'Microphone permission is required for voice calls. Allow microphone access in your browser settings.'
+                : 'Microphone permission is required for voice calls. Allow microphone access in your device Settings.';
         _updateWaveform();
         _notify();
         return false;

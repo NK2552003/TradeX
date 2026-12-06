@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
+import 'package:alphajournal/core/engagement/app_usage_tracker.dart';
+import 'package:alphajournal/core/notifications/local_reminder_scheduler.dart';
 import 'package:alphajournal/features/auth/data/services/supabase_auth_backend_service.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/settings/models/notification_prefs_model.dart';
@@ -69,38 +71,129 @@ class NotificationPrefsRepositoryImpl implements NotificationPrefsRepository {
   void _applyPrefs(NotificationPrefsModel prefs) {
     _prefs = prefs;
     notifier.value = prefs;
+    unawaited(
+      LocalReminderScheduler.instance
+          .syncAll(
+            LocalReminderConfig(
+              preMarketEnabled: prefs.preMarketReminderEnabled,
+              preMarketTime: prefs.preMarketReminderTime,
+              postMarketEnabled: prefs.postMarketReminderEnabled,
+              postMarketTime: prefs.postMarketReminderTime,
+              weeklyReflectionEnabled: prefs.weeklyReflectionEnabled,
+              streakSaverEnabled: prefs.streakSaverEnabled,
+              disciplineNudgeEnabled: prefs.disciplineNudgeEnabled,
+              experienceCheckinEnabled: prefs.experiencePromptsEnabled,
+              skipMarketHolidays: prefs.skipMarketHolidays,
+              currentStreakDays:
+                  AppUsageTracker.instance.snapshot.currentStreakDays,
+            ),
+          )
+          .catchError((Object _) {}),
+    );
   }
 
-  /// Evaluates whether an incoming live notification banner/toast should be
-  /// surfaced according to the trader's push category switches and Quiet Hours.
+  /// Toggles or extends 1-tap Desk Focus Mode (`focus_until`).
+  Future<NotificationPrefsModel> setFocusMode(Duration? duration) {
+    final next = duration == null
+        ? _prefs.copyWith(clearFocusUntil: true)
+        : _prefs.copyWith(focusUntil: DateTime.now().toUtc().add(duration));
+    return updatePreferences(next);
+  }
+
+  static String? _subtypeFor(CommunityNotificationType type) => switch (type) {
+    CommunityNotificationType.followerPost ||
+    CommunityNotificationType.followerArticle ||
+    CommunityNotificationType.followerPoll => 'follower_posts',
+    CommunityNotificationType.followerSetup ||
+    CommunityNotificationType.followerStrategy => 'follower_setups',
+    CommunityNotificationType.followerNote ||
+    CommunityNotificationType.followerJournal => 'follower_workspace',
+    CommunityNotificationType.liveRoomStarted ||
+    CommunityNotificationType.liveRoomReminder => 'live_rooms',
+    CommunityNotificationType.follow ||
+    CommunityNotificationType.followBack => 'follows',
+    CommunityNotificationType.comment ||
+    CommunityNotificationType.reply ||
+    CommunityNotificationType.recordComment ||
+    CommunityNotificationType.recordReply => 'comments',
+    CommunityNotificationType.mention => 'mentions',
+    CommunityNotificationType.like ||
+    CommunityNotificationType.repost ||
+    CommunityNotificationType.recordLike => 'likes',
+    CommunityNotificationType.message ||
+    CommunityNotificationType.messageRequest => 'dm_messages',
+    CommunityNotificationType.groupAdded => 'dm_groups',
+    CommunityNotificationType.messageReaction => 'dm_reactions',
+    CommunityNotificationType.priceAlert ||
+    CommunityNotificationType.watchlistMover ||
+    CommunityNotificationType.signal => 'price_alerts',
+    CommunityNotificationType.tickerNews => 'market_news',
+    CommunityNotificationType.marketBrief => 'market_brief',
+    CommunityNotificationType.aiInsight => 'ai_insights',
+    CommunityNotificationType.subscriptionUpdate ||
+    CommunityNotificationType.paymentFailed => 'billing',
+    CommunityNotificationType.affiliateUpdate => 'affiliate',
+    CommunityNotificationType.followerMilestone ||
+    CommunityNotificationType.milestone ||
+    CommunityNotificationType.reviewResolved => 'milestones',
+    _ => null,
+  };
+
+  static bool _isFocusExempt(CommunityNotificationType type) => switch (type) {
+    CommunityNotificationType.security ||
+    CommunityNotificationType.priceAlert ||
+    CommunityNotificationType.marginAlert ||
+    CommunityNotificationType.paymentFailed => true,
+    _ => false,
+  };
+
+  /// Evaluates whether an incoming live notification banner should be surfaced
+  /// according to granular subtype switches, Focus Mode, cadence, and Quiet
+  /// Hours (mirroring `supabase/functions/push-dispatch/policy.ts`).
   bool shouldSurfaceInApp(CommunityNotificationType type, {DateTime? now}) {
     if (type == CommunityNotificationType.security ||
         type == CommunityNotificationType.system) {
       return true;
     }
 
+    final clock = now ?? DateTime.now();
+    if (_prefs.isFocusModeActive(clock) && !_isFocusExempt(type)) {
+      return false;
+    }
+
+    if (_prefs.followingCadence == 'digest' && type.isFollowingAlert) {
+      return false;
+    }
+
     final category = switch (type) {
       CommunityNotificationType.tradeExecution ||
       CommunityNotificationType.marginAlert => 'trade',
-      CommunityNotificationType.signal => 'price_alert',
-      CommunityNotificationType.message => 'message',
-      CommunityNotificationType.like ||
-      CommunityNotificationType.comment ||
-      CommunityNotificationType.reply ||
-      CommunityNotificationType.repost ||
-      CommunityNotificationType.follow ||
-      CommunityNotificationType.mention => 'community',
+      CommunityNotificationType.signal ||
+      CommunityNotificationType.priceAlert ||
+      CommunityNotificationType.watchlistMover ||
+      CommunityNotificationType.marketBrief ||
+      CommunityNotificationType.tickerNews => 'price_alert',
+      CommunityNotificationType.message ||
+      CommunityNotificationType.messageRequest ||
+      CommunityNotificationType.messageReaction ||
+      CommunityNotificationType.groupAdded => 'message',
+      CommunityNotificationType.affiliateUpdate => 'affiliate',
       CommunityNotificationType.security ||
       CommunityNotificationType.system => 'system',
+      _ => 'community',
     };
-
     if (_prefs.pushByCategory[category] == false) {
+      return false;
+    }
+
+    final subtype = _subtypeFor(type);
+    if (subtype != null && _prefs.pushBySubtype[subtype] == false) {
       return false;
     }
 
     if (_prefs.quietHoursEnabled &&
         isWithinQuietHours(
-          now ?? DateTime.now(),
+          clock,
           start: _prefs.quietHoursStart,
           end: _prefs.quietHoursEnd,
         )) {

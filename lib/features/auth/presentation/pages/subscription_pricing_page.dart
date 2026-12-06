@@ -6,6 +6,7 @@ import 'package:alphajournal/core/billing/billing_availability.dart';
 import 'package:alphajournal/core/billing/razorpay_web_checkout.dart';
 import 'package:alphajournal/core/billing/revenuecat_billing.dart';
 import 'package:alphajournal/core/config/app_constants.dart';
+import 'package:alphajournal/core/config/customer_quota_usage.dart';
 import 'package:alphajournal/core/config/env_config.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/core/data/app_session.dart';
@@ -109,6 +110,7 @@ class _SubscriptionPricingPageState extends State<SubscriptionPricingPage> {
               await RevenueCatBilling.hasProEntitlement();
           if (!mounted) return;
           if (!hasEntitlement) return;
+          CustomerQuotaUsage.invalidate();
           await BillingSettingsRepositoryImpl().getSubscription();
           if (!mounted) return;
           widget.onSelectPlan?.call(plan, _annual);
@@ -161,12 +163,22 @@ class _SubscriptionPricingPageState extends State<SubscriptionPricingPage> {
           );
           if (!mounted) return;
           if (modalResult.isSuccess) {
-            await billingRepo.verifyCheckout(
+            final bool verified = await billingRepo.verifyCheckout(
               subscriptionId: modalResult.subscriptionId ?? session.sessionId,
               paymentId: modalResult.paymentId,
               signature: modalResult.signature,
             );
             if (!mounted) return;
+            if (!verified) {
+              UiToast.show(
+                context,
+                title: 'Payment pending verification',
+                message:
+                    'Your payment was received and is awaiting server confirmation. Please check again shortly.',
+                intent: UiIntent.info,
+              );
+              return;
+            }
             widget.onSelectPlan?.call(plan, _annual);
             widget.onContinue();
             return;

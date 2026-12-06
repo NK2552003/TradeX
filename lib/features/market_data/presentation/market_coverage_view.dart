@@ -86,7 +86,16 @@ class _MarketCoverageViewState extends State<MarketCoverageView> {
     future: _future,
     builder: (context, result) {
       if (result.hasError) {
-        return const UiEmptyState(title: 'Directory unavailable');
+        return UiEmptyState(
+          title: 'Directory unavailable',
+          message: 'Check your connection and try loading the directory again.',
+          actionLabel: 'Retry',
+          onActionPressed: () {
+            setState(() {
+              _future = _loadDirectory();
+            });
+          },
+        );
       }
       if (!result.hasData) {
         return UiSkeleton.card(

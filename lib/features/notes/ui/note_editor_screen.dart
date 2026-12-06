@@ -87,10 +87,13 @@ class NoteEditorScreen extends StatefulWidget {
   final void Function(AppLinkRef ref)? onOpenLink;
 
   @override
-  State<NoteEditorScreen> createState() => _NoteEditorScreenState();
+  State<NoteEditorScreen> createState() => NoteEditorScreenState();
 }
 
-class _NoteEditorScreenState extends State<NoteEditorScreen> {
+class NoteEditorScreenState extends State<NoteEditorScreen> {
+  /// Triggers the same save-on-exit flow as the Android back button or inline
+  /// close control so shell header back taps never discard unsaved note edits.
+  Future<void> close() => _closeAndSave();
   final TextEditingController _title = TextEditingController();
   final TextEditingController _body = TextEditingController();
   final GlobalKey<RichMarkdownEditorFieldState> _editorKey =
@@ -446,23 +449,30 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// Leaving the editor saves silently. Losing a paragraph because a back
   /// gesture was read as "discard" is the worst thing a notes app can do, and an
   /// unwanted save is one tap away from being deleted.
+  bool _closing = false;
+
   Future<void> _closeAndSave() async {
-    if (_saving) return;
-    if (_isBlank) {
-      final wasBootstrap = _createdAsSilentDraftForAttachment;
-      _discardUncommittedAttachments(deleteBootstrapDraft: true);
-      if (mounted) {
-        widget.onClose(_note.id.isEmpty || wasBootstrap ? null : _note);
+    if (_closing || _saving) return;
+    _closing = true;
+    try {
+      if (_isBlank) {
+        final wasBootstrap = _createdAsSilentDraftForAttachment;
+        _discardUncommittedAttachments(deleteBootstrapDraft: true);
+        if (mounted) {
+          widget.onClose(_note.id.isEmpty || wasBootstrap ? null : _note);
+        }
+        return;
       }
-      return;
+      final needsSave = _dirty && !_isBlank;
+      final AppNote? saved = needsSave
+          ? await _save(silent: true)
+          : (_note.id.isEmpty ? null : _note);
+      // A failed save must keep the draft mounted so the writer can retry.
+      if (needsSave && saved == null) return;
+      if (mounted) widget.onClose(saved);
+    } finally {
+      _closing = false;
     }
-    final needsSave = _dirty && !_isBlank;
-    final AppNote? saved = needsSave
-        ? await _save(silent: true)
-        : (_note.id.isEmpty ? null : _note);
-    // A failed save must keep the draft mounted so the writer can retry.
-    if (needsSave && saved == null) return;
-    if (mounted) widget.onClose(saved);
   }
 
   Future<void> _delete() async {
@@ -710,13 +720,26 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
         allowedExtensions: <String>['md', 'txt', 'pdf', 'png', 'jpg', 'jpeg'],
       );
       if (pickedFile == null) return;
+      const int maxDocumentBytes = 25 * 1024 * 1024;
       final String name = pickedFile.name;
-      Uint8List bytes = await pickedFile.readAsBytes();
-      if (bytes.isEmpty && !kIsWeb) {
-        final String? filePath = pickedFile.path;
-        if (filePath != null) {
-          bytes = await File(filePath).readAsBytes();
+      final String? filePath = !kIsWeb ? pickedFile.path : null;
+      final int reportedSize =
+          pickedFile.lengthSync() ?? await pickedFile.length() ?? 0;
+      if (reportedSize > maxDocumentBytes) {
+        throw StateError('Files must be 25 MB or smaller.');
+      }
+      if (reportedSize <= 0 && filePath != null) {
+        final int diskSize = await File(filePath).length();
+        if (diskSize > maxDocumentBytes) {
+          throw StateError('Files must be 25 MB or smaller.');
         }
+      }
+      Uint8List bytes = await pickedFile.readAsBytes();
+      if (bytes.isEmpty && filePath != null) {
+        bytes = await File(filePath).readAsBytes();
+      }
+      if (bytes.length > maxDocumentBytes) {
+        throw StateError('Files must be 25 MB or smaller.');
       }
       if (bytes.isEmpty) {
         throw StateError('Could not read file data.');
@@ -1513,41 +1536,52 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
   /// [UiPage] has no FAB slot, and they are ordered so the toolbar is on top.
   List<Widget> _overlays(BuildContext context, {required bool wide}) {
     final UiTheme theme = context.ui;
-    final double inset = MediaQuery.viewInsetsOf(context).bottom;
+    final double viewInset = MediaQuery.viewInsetsOf(context).bottom;
+    final double rawKeyboard = AppDockChromeScope.keyboardInsetOf(context);
+    final double inset = rawKeyboard > viewInset ? rawKeyboard : viewInset;
     final double safeBottom = MediaQuery.paddingOf(context).bottom;
-    // The host Scaffold already removes the keyboard from our constraints.
-    final double baseBottom = inset > 0 ? 0 : safeBottom;
     final double gutter = context.sp(theme.spacing.md);
     final bool editing = _mode != NoteEditorMode.read;
     // The mobile toolbar is docked at the bottom, so anything else that floats
     // has to clear it.
     final double toolbarClearance = wide || !editing ? 0 : context.sz(64);
+    double baseFor(double dockInset) =>
+        inset > 0 ? 0.0 : safeBottom + dockInset;
 
     return <Widget>[
       if (_mode != NoteEditorMode.write)
-        Positioned(
-          right: gutter,
-          bottom: baseBottom + toolbarClearance + gutter,
+        AppDockChromeBuilder(
           child: MarkdownOutlineFab(controller: _outline),
+          builder: (_, dockInset, duration, curve, child) => AnimatedPositioned(
+            duration: duration,
+            curve: curve,
+            right: gutter,
+            bottom: baseFor(dockInset) + toolbarClearance + gutter,
+            child: child!,
+          ),
         ),
       if (editing)
         ValueListenableBuilder<TextSelection?>(
           valueListenable: _selection,
           builder: (BuildContext ctx, TextSelection? selection, Widget? _) {
             if (selection == null) return const SizedBox.shrink();
-            return Positioned(
-              left: gutter,
-              right: gutter,
-              bottom: baseBottom + toolbarClearance + gutter,
-              child: AiRefactorBar(
-                refactoring: _refactoring,
-                selectedCharCount: (selection.end - selection.start).abs(),
-                onQuickRefactor: () => _refactor(),
-                onCustomPrompt: _customPrompt,
-                onDismiss: () {
-                  _selection.value = null;
-                  _bodyFocus.requestFocus();
-                },
+            return AppDockChromeBuilder(
+              builder: (_, dockInset, duration, curve, _) => AnimatedPositioned(
+                duration: duration,
+                curve: curve,
+                left: gutter,
+                right: gutter,
+                bottom: baseFor(dockInset) + toolbarClearance + gutter,
+                child: AiRefactorBar(
+                  refactoring: _refactoring,
+                  selectedCharCount: (selection.end - selection.start).abs(),
+                  onQuickRefactor: () => _refactor(),
+                  onCustomPrompt: _customPrompt,
+                  onDismiss: () {
+                    _selection.value = null;
+                    _bodyFocus.requestFocus();
+                  },
+                ),
               ),
             );
           },
@@ -1557,24 +1591,25 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
           valueListenable: _slash,
           builder: (BuildContext ctx, String? query, Widget? _) {
             if (query == null) return const SizedBox.shrink();
-            return Positioned(
-              left: gutter,
-              bottom: baseBottom + toolbarClearance + gutter,
-              child: MarkdownSlashPalette(
-                query: query,
-                onSelect: _applySnippet,
-                onDismiss: _dismissSlash,
+            return AppDockChromeBuilder(
+              builder: (_, dockInset, duration, curve, _) => AnimatedPositioned(
+                duration: duration,
+                curve: curve,
+                left: gutter,
+                bottom: baseFor(dockInset) + toolbarClearance + gutter,
+                child: MarkdownSlashPalette(
+                  query: query,
+                  onSelect: _applySnippet,
+                  onDismiss: _dismissSlash,
+                ),
               ),
             );
           },
         ),
       // Phones and small tablets get the compact scrolling toolbar pinned above
-      // the keyboard; wide layouts already have the always-on ribbon.
+      // the keyboard or dock, gliding to the bottom edge when the dock hides.
       if (editing && !wide)
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: baseBottom + gutter,
+        AppDockChromeBuilder(
           child: MarkdownEditorToolbar(
             editorKey: _editorKey,
             onPickImage: _pickImage,
@@ -1600,6 +1635,14 @@ class _NoteEditorScreenState extends State<NoteEditorScreen> {
             },
             onInsertStrategy: _insertStrategy,
             listening: _listening,
+          ),
+          builder: (_, dockInset, duration, curve, child) => AnimatedPositioned(
+            duration: duration,
+            curve: curve,
+            left: 0,
+            right: 0,
+            bottom: baseFor(dockInset) + gutter,
+            child: child!,
           ),
         ),
     ];

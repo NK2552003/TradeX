@@ -45,11 +45,15 @@ class RevenueCatBilling {
     return Purchases.getCustomerInfo();
   }
 
-  static Future<bool> hasProEntitlement() async {
-    final info = await customerInfo();
+  static bool infoHasProEntitlement(CustomerInfo? info) {
     final active = info?.entitlements.active;
     return active?.containsKey(entitlementId) == true ||
         active?.containsKey(legacyEntitlementId) == true;
+  }
+
+  static Future<bool> hasProEntitlement() async {
+    final info = await customerInfo();
+    return infoHasProEntitlement(info);
   }
 
   static Future<Offering?> currentOffering() async {
@@ -86,6 +90,11 @@ class RevenueCatBilling {
     if (!_configured) {
       throw StateError('Mobile store billing is not configured.');
     }
+    final userId = SupabaseConfig.client?.auth.currentUser?.id;
+    if (userId == null || userId.isEmpty) {
+      throw StateError('Sign in before restoring store purchases.');
+    }
+    await identify(userId);
     return Purchases.restorePurchases();
   }
 
@@ -93,6 +102,11 @@ class RevenueCatBilling {
     if (!_configured) {
       throw StateError('Mobile store billing is not configured.');
     }
+    final userId = SupabaseConfig.client?.auth.currentUser?.id;
+    if (userId == null || userId.isEmpty) {
+      throw StateError('Sign in to manage your store subscription.');
+    }
+    await identify(userId);
     await RevenueCatUI.presentCustomerCenter();
   }
 }

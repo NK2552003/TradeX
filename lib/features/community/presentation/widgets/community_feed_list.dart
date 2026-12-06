@@ -128,10 +128,8 @@ class CommunityFeedList extends StatelessWidget {
     final EdgeInsets resolvedPad =
         padding?.resolve(Directionality.of(context)) ?? EdgeInsets.zero;
     final EdgeInsets mediaPad = MediaQuery.paddingOf(context);
-    final double topEdgeOffset = isMobile
-        ? mediaPad.top + resolvedPad.top
-        : resolvedPad.top;
-    final double mobileBottomInset =
+    final double topEdgeOffset = mediaPad.top + resolvedPad.top;
+    final double unframedBottomInset =
         mediaPad.bottom +
         (resolvedPad.bottom > 0
             ? resolvedPad.bottom
@@ -159,16 +157,28 @@ class CommunityFeedList extends StatelessWidget {
             : (isMobile
                   ? EdgeInsets.only(
                       top: topEdgeOffset,
-                      bottom: mobileBottomInset,
+                      bottom: unframedBottomInset,
                     )
-                  : (padding ?? EdgeInsets.zero));
+                  : EdgeInsets.fromLTRB(
+                      resolvedPad.left,
+                      topEdgeOffset,
+                      resolvedPad.right,
+                      unframedBottomInset,
+                    ));
         // UiLazyList wraps its sliver content in SliverSafeArea, so adding the
-        // mobile media top inset here would place the same inset twice.
-        final EdgeInsetsGeometry lazyListPadding = isMobile && !useStickyFrame
-            ? EdgeInsets.only(
-                top: resolvedPad.top,
-                bottom: mobileBottomInset,
-              )
+        // media top inset here would place the same inset twice.
+        final EdgeInsetsGeometry lazyListPadding = !useStickyFrame
+            ? (isMobile
+                  ? EdgeInsets.only(
+                      top: resolvedPad.top,
+                      bottom: unframedBottomInset,
+                    )
+                  : EdgeInsets.fromLTRB(
+                      resolvedPad.left,
+                      resolvedPad.top,
+                      resolvedPad.right,
+                      unframedBottomInset,
+                    ))
             : innerScrollPadding;
 
         // 1. Loading skeletons

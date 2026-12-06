@@ -14,7 +14,7 @@ const HANDLE_PATH = /^\/@([a-zA-Z0-9_][a-zA-Z0-9_.-]*)\/?$/;
 const STATIC_EXT = /\.[a-zA-Z0-9]{1,8}$/;
 
 const ASSET_PREFIXES = ['/assets/', '/canvaskit/', '/icons/', '/.well-known/'];
-const NEUTRAL_PREFIXES = ['/auth/', '/r/', '/join/', '/help'];
+const NEUTRAL_PREFIXES = ['/auth/', '/r/', '/join/', '/open/', '/help'];
 const FLUTTER_RUNTIME_PATH = /^\/main\.dart\.js(?:_\d+\.part\.js)?$/;
 const FLUTTER_FONT_PATH = /^\/assets\/fonts\/.+\.(?:otf|ttf|woff2?)$/i;
 const FRESH_RUNTIME_PATHS = new Set([
@@ -28,6 +28,8 @@ const FRESH_RUNTIME_PATHS = new Set([
   '/flutter_service_worker.js',
   '/manifest.json',
   '/nav_transition.js',
+  '/push-sw.js',
+  '/push_notifications.js',
   '/razorpay_checkout.js',
   '/version.json',
 ]);
