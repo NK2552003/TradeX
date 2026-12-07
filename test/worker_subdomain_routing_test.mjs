@@ -154,6 +154,16 @@ test('upgrades http and canonicalizes www to apex', () => {
     resolveRedirectUrl('https://www.alphajournal.in/r/CODE123?utm_campaign=fall'),
     'https://alphajournal.in/r/CODE123?utm_campaign=fall',
   );
+  assert.equal(
+    resolveRedirectUrl('https://www.alphajournal.in/.well-known/assetlinks.json'),
+    null,
+    'the Digital Asset Links file must be served directly from www',
+  );
+  assert.equal(
+    resolveRedirectUrl('http://www.alphajournal.in/.well-known/assetlinks.json'),
+    'https://www.alphajournal.in/.well-known/assetlinks.json',
+    'HTTP may upgrade to HTTPS without changing the host',
+  );
 });
 
 test('canonicalizes community, affiliate, admin, and app routes', () => {

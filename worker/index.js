@@ -231,6 +231,10 @@ export function resolveRedirectUrl(requestUrl, method = 'GET') {
     (upperMethod === 'GET' || upperMethod === 'HEAD') &&
     !url.searchParams.has('preview');
   const targetHost = canSubdomainRedirect ? canonicalSubdomainHost(url) : null;
+  // Android fetches Digital Asset Links from each declared host directly.
+  // Keep the www host for this well-known file while still upgrading HTTP.
+  const preserveWwwForAssetLinks =
+    url.pathname.toLowerCase() === '/.well-known/assetlinks.json';
 
   // Clipboard, cookies, and Web Share require HTTPS. Combine protocol upgrade
   // and canonical subdomain resolution into a single 308 hop when possible.
@@ -238,7 +242,7 @@ export function resolveRedirectUrl(requestUrl, method = 'GET') {
     url.protocol = 'https:';
     if (targetHost) {
       url.hostname = targetHost;
-    } else if (host === `www.${ROOT_DOMAIN}`) {
+    } else if (host === `www.${ROOT_DOMAIN}` && !preserveWwwForAssetLinks) {
       url.hostname = ROOT_DOMAIN;
     }
     return url.toString();
@@ -249,7 +253,7 @@ export function resolveRedirectUrl(requestUrl, method = 'GET') {
     return url.toString();
   }
 
-  if (host === `www.${ROOT_DOMAIN}`) {
+  if (host === `www.${ROOT_DOMAIN}` && !preserveWwwForAssetLinks) {
     url.hostname = ROOT_DOMAIN;
     return url.toString();
   }
