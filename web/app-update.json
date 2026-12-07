@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-07T13:58:32+00:00",
+  "generated_at": "2026-12-07T14:05:14+00:00",
   "release_notes_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.7",
   "platforms": {
     "web": {
@@ -59,7 +59,7 @@
       "latest_build_number": 8,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.7",
       "summary": "Download the latest AlphaJournal iOS beta archive (.ipa) or release notes from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
@@ -72,7 +72,7 @@
       "latest_build_number": 8,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-macos-universal.dmg",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.7",
       "summary": "Download the latest AlphaJournal macOS beta disk image (.dmg) or portable .zip from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
@@ -109,7 +109,7 @@
       "latest_build_number": 8,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-windows-x64-portable.zip",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.7",
       "summary": "Download the latest AlphaJournal Windows beta installer (.exe), portable .zip, or .msix from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
@@ -146,7 +146,7 @@
       "latest_build_number": 8,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-linux-x64.AppImage",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.7",
       "summary": "Download the latest AlphaJournal Linux beta package (.AppImage, .deb, .rpm, or .tar.gz) from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
