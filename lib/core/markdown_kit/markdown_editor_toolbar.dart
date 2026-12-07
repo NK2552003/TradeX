@@ -18,6 +18,7 @@ class MarkdownEditorToolbar extends StatelessWidget {
     this.onInsertTicker,
     this.onInsertStrategy,
     this.onInsertJournal,
+    this.onInsertDiscussion,
     this.onInsertRecord,
     this.listening = false,
   });
@@ -38,6 +39,9 @@ class MarkdownEditorToolbar extends StatelessWidget {
   /// playbook cites the trades that tested it; an entry cites the playbook it
   /// followed. Both directions of the same edge.
   final VoidCallback? onInsertJournal;
+
+  /// Opens the Community Discussion picker and embeds a live discussion card.
+  final VoidCallback? onInsertDiscussion;
   final VoidCallback? onInsertRecord;
   final bool listening;
 
@@ -128,6 +132,15 @@ class MarkdownEditorToolbar extends StatelessWidget {
                               onTap: () {
                                 Navigator.pop(sheetContext);
                                 onInsertJournal?.call();
+                              },
+                            ),
+                          if (onInsertDiscussion != null)
+                            _MoreTile(
+                              icon: Icons.forum_outlined,
+                              label: 'Discussion',
+                              onTap: () {
+                                Navigator.pop(sheetContext);
+                                onInsertDiscussion?.call();
                               },
                             ),
                         ],

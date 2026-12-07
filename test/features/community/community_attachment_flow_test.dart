@@ -60,6 +60,7 @@ class _Repository extends CommunityRepository {
     List<String> tags = const [],
     String? topic,
     CommunityTradeSetup? tradeSetup,
+    CommunityLinkPreview? linkPreview,
     String? imageUrl,
     List<String> imageUrls = const [],
     String? videoUrl,
@@ -67,10 +68,15 @@ class _Repository extends CommunityRepository {
     AppWritingPostAttachment? attachment,
     CommunityPoll? poll,
     CommunityPost? quoted,
+    CommunityDiscussionSummary? quotedDiscussion,
     CommunitySentiment? sentiment,
     CommunityReplyAudience replyAudience = CommunityReplyAudience.everyone,
     bool isDeskAlert = false,
     DateTime? scheduledFor,
+    String? contentWarning,
+    bool isNfaDisclosed = false,
+    String? threadRootId,
+    int threadPosition = 0,
     required CommunityAuthor author,
   }) async {
     if (failCreatePostOnce) {

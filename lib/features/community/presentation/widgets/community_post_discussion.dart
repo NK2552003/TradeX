@@ -17,8 +17,12 @@ class CommunityPostDiscussion extends StatefulWidget {
     this.onLikeComment,
     this.onAuthorTap,
     this.onTagTap,
+    this.onPostTap,
     this.repository,
+    this.postId,
     this.postAuthorId,
+    this.replyAudience = CommunityReplyAudience.everyone,
+    this.canReply = true,
     this.showComposer = true,
     this.isLoading = false,
     this.expectedCount = 0,
@@ -34,8 +38,12 @@ class CommunityPostDiscussion extends StatefulWidget {
   final void Function(String id, {String? reaction})? onLikeComment;
   final ValueChanged<CommunityAuthor>? onAuthorTap;
   final ValueChanged<String>? onTagTap;
+  final ValueChanged<CommunityPost>? onPostTap;
   final CommunityRepository? repository;
+  final String? postId;
   final String? postAuthorId;
+  final CommunityReplyAudience replyAudience;
+  final bool canReply;
   final bool showComposer;
   final bool isLoading;
   final int expectedCount;
@@ -72,6 +80,7 @@ class _CommunityPostDiscussionState extends State<CommunityPostDiscussion> {
     final theme = context.ui;
     final comments = buildCommunityCommentTree(widget.comments)
       ..sort((a, b) {
+        if (a.isPinned != b.isPinned) return a.isPinned ? -1 : 1;
         if (_sort == 'Most relevant') {
           final score = (b.likes + b.replies.length).compareTo(
             a.likes + a.replies.length,
@@ -80,21 +89,31 @@ class _CommunityPostDiscussionState extends State<CommunityPostDiscussion> {
         }
         return b.createdAt.compareTo(a.createdAt);
       });
+    final String? effectivePostId =
+        widget.postId ?? widget.comments.firstOrNull?.postId;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
         if (widget.showComposer) ...[
-          CommunityCommentComposer(
-            key: const ValueKey('root-comment-editor'),
-            author: widget.currentUser,
-            repository: widget.repository,
-            onSubmit: (text) => widget.onAddComment(text),
-            onSubmitted: () => setState(() {
-              _sort = 'Newest';
-              _visible = 5;
-            }),
-          ),
+          if (!widget.canReply)
+            UiCallout(
+              title: 'Replies restricted',
+              message: widget.replyAudience.label,
+              intent: UiIntent.info,
+            )
+          else
+            CommunityCommentComposer(
+              key: const ValueKey('root-comment-editor'),
+              author: widget.currentUser,
+              repository: widget.repository,
+              currentPostId: effectivePostId,
+              onSubmit: (text) => widget.onAddComment(text),
+              onSubmitted: () => setState(() {
+                _sort = 'Newest';
+                _visible = 5;
+              }),
+            ),
           UiGap.v(theme.spacing.sm),
         ],
         Align(
@@ -139,6 +158,8 @@ class _CommunityPostDiscussionState extends State<CommunityPostDiscussion> {
               onLike: widget.onLikeComment,
               onAuthorTap: widget.onAuthorTap,
               onTagTap: widget.onTagTap,
+              onPostTap: widget.onPostTap,
+              canReply: widget.canReply,
             ),
           if (_visible < comments.length)
             Align(

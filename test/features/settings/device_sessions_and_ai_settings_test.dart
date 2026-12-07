@@ -7,6 +7,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/navigation/customer_routes.dart';
 import 'package:alphajournal/core/navigation/role_navigation_config.dart';
+import 'package:alphajournal/core/widgets/app_scaffold.dart';
+import 'package:alphajournal/features/admin_console/presentation/pages/admin_settings_page.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/auth/models/user_profile_model.dart';
 import 'package:alphajournal/features/copilot/copilot.dart';
@@ -20,6 +22,7 @@ import 'package:alphajournal/features/settings/models/connected_account_model.da
 import 'package:alphajournal/features/settings/presentation/pages/shared/account_security_page.dart';
 import 'package:alphajournal/features/settings/presentation/pages/shared/ai_copilot_settings_page.dart';
 import 'package:alphajournal/features/settings/presentation/pages/shared/appearance_settings_page.dart';
+import 'package:alphajournal/features/settings/presentation/pages/shared/profile_settings_page.dart';
 import 'package:alphajournal/features/settings/presentation/pages/shared/settings_root_page.dart';
 import 'package:alphajournal/features/settings/presentation/pages/trader/trading_preferences_page.dart';
 
@@ -580,6 +583,70 @@ void main() {
         expect(find.text('Clock & Execution Time Format'), findsOneWidget);
         expect(find.text('Show Live Market Ticker Strip'), findsOneWidget);
         expect(find.text('Reduce Motion & Transitions'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'AppScaffold on desktop opens active Settings section directly instead of redundant chooser, while mobile keeps chooser',
+      (tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        // 1. Desktop Customer (> 1024px) lands directly on Profile (active secondary sidebar item)
+        tester.view.physicalSize = const Size(1280, 900);
+        await tester.pumpWidget(
+          const MaterialApp(home: AppScaffold(initialDestination: 'settings')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(find.byType(ProfileSettingsPage), findsOneWidget);
+        expect(find.text('Account & Security (Customer)'), findsNothing);
+        expect(find.text('Platform Preferences'), findsNothing);
+        expect(
+          find.byKey(const ValueKey<String>('sublist-active-dot-settings_profile')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+
+        // 2. Desktop Admin lands directly on App settings (first item in Admin Settings sidebar)
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: AppScaffold(
+              key: ValueKey<String>('admin-settings-desktop'),
+              userRole: UserRole.userAdmin,
+              initialDestination: 'settings',
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(find.byType(AdminSettingsPage), findsOneWidget);
+        expect(find.text('Account & Security (Admin)'), findsNothing);
+        expect(tester.takeException(), isNull);
+
+        // 3. Mobile (<= 1024px dock shell, no secondary sidebar) keeps Settings overview chooser
+        tester.view.physicalSize = const Size(390, 844);
+        await tester.pumpWidget(
+          const MaterialApp(
+            home: AppScaffold(
+              key: ValueKey<String>('customer-settings-mobile'),
+              initialDestination: 'settings',
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(find.text('Account & Security (Customer)'), findsOneWidget);
+        expect(find.text('Platform Preferences'), findsOneWidget);
+        expect(find.byType(ProfileSettingsPage), findsNothing);
+        expect(tester.takeException(), isNull);
+
+        await tester.pumpWidget(const SizedBox.shrink());
       },
     );
   });

@@ -1,5 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 64 64" width="64" height="64">
-  <rect width="64" height="64" rx="14" fill="#151312"/>
-  <path transform="translate(32 28) scale(0.1557) translate(-316 -270)" fill="#FAFAF9" fill-rule="evenodd" d="M325 170 L434 168 L436 184 C420 222 402 268 392 300 C386 332 402 366 424 348 C434 340 438 322 438 306 L426 306 C425 322 420 338 410 336 C398 334 392 314 384 290 C372 330 318 374 262 372 C214 372 190 336 194 290 C200 224 262 168 325 170 Z M332 194 C288 196 244 240 241 296 C239 328 252 347 273 347 C302 347 330 312 348 268 C362 232 360 206 332 194 Z"/>
-  <path d="M39 47 H47 V60 L43 57 L39 60 Z" fill="#6B7FD7"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="AlphaJournal">
+  <defs>
+    <linearGradient id="aj-tile" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1E1C1A"/>
+      <stop offset="1" stop-color="#0D0C0B"/>
+    </linearGradient>
+    <linearGradient id="aj-pages" x1="0" y1="72" x2="0" y2="90" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#F5F5F4"/>
+      <stop offset="1" stop-color="#D6D3D1"/>
+    </linearGradient>
+    <linearGradient id="aj-ribbon" x1="61" y1="78" x2="73" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8B9FE8"/>
+      <stop offset="1" stop-color="#4F63C4"/>
+    </linearGradient>
+    <linearGradient id="aj-cover" x1="12" y1="8" x2="88" y2="78" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3A3734"/>
+      <stop offset="0.55" stop-color="#22201E"/>
+      <stop offset="1" stop-color="#151312"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="63" height="63" rx="14.4" fill="url(#aj-tile)" stroke="#A8A29E" stroke-opacity="0.24" stroke-width="1"/>
+  <g transform="translate(8.96 8.32) scale(0.4608)">
+    <path d="M18 72 H82 A4 4 0 0 1 86 76 V80 A10 10 0 0 1 76 90 H24 A10 10 0 0 1 14 80 V76 A4 4 0 0 1 18 72 Z" fill="url(#aj-pages)"/>
+    <path d="M61 78 H73 V96 L67 92 L61 96 Z" fill="url(#aj-ribbon)"/>
+    <path d="M21 8 H73 A15 15 0 0 1 88 23 V63 A15 15 0 0 1 73 78 H21 A9 9 0 0 1 12 69 V17 A9 9 0 0 1 21 8 Z" fill="url(#aj-cover)" stroke="#A8A29E" stroke-opacity="0.35" stroke-width="2.5"/>
+    <line x1="23" y1="9" x2="23" y2="77" stroke="#090807" stroke-opacity="0.65" stroke-width="2"/>
+    <path d="M69 29 C61 45 54 57 44 57 C33 57 30 48 30 42 C30 35 35 28 45 28 C55 28 60 38 64 48 C67 54 70 57 75 56" fill="none" stroke="#FAF9F6" stroke-width="8.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
 </svg>

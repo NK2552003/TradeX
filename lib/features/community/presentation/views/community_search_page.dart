@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart' hide CommunityPostCard;
 // Both unified libraries are required by the project UI contract.
@@ -42,16 +43,26 @@ class _CommunitySearchPageState extends State<CommunitySearchPage> {
   String _query = '';
   int _selectedCategory = 0; // All, Posts, Traders
   final List<String> _recentSearches = [];
+  Timer? _searchDebounce;
+  int _searchReqId = 0;
+  bool _searchingRemote = false;
+  String? _searchError;
+  List<CommunityPost> _remotePosts = const <CommunityPost>[];
+  List<CommunityAuthor> _remoteUsers = const <CommunityAuthor>[];
 
   @override
   void initState() {
     super.initState();
     _query = widget.initialQuery;
     widget.repository.addListener(_onRepositoryChanged);
+    if (_query.trim().isNotEmpty) {
+      _triggerRemoteSearch(_query);
+    }
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     widget.repository.removeListener(_onRepositoryChanged);
     super.dispose();
   }
@@ -69,7 +80,57 @@ class _CommunitySearchPageState extends State<CommunitySearchPage> {
     if (mounted) setState(() {});
   }
 
-  void _onSearch(String value) => setState(() => _query = value);
+  void _onSearch(String value) {
+    setState(() {
+      _query = value;
+      _searchError = null;
+      if (value.trim().isEmpty) {
+        _remotePosts = const <CommunityPost>[];
+        _remoteUsers = const <CommunityAuthor>[];
+        _searchingRemote = false;
+      }
+    });
+    _triggerRemoteSearch(value);
+  }
+
+  void _triggerRemoteSearch(String raw) {
+    _searchDebounce?.cancel();
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return;
+    final int req = ++_searchReqId;
+    _searchDebounce = Timer(const Duration(milliseconds: 250), () async {
+      if (!mounted || req != _searchReqId) return;
+      setState(() {
+        _searchingRemote = true;
+        _searchError = null;
+      });
+      try {
+        final bool isTag = trimmed.startsWith('#');
+        final bool isTicker = trimmed.startsWith(r'$');
+        final results = await Future.wait<dynamic>(<Future<dynamic>>[
+          widget.repository.searchPostsRemote(
+            query: (!isTag && !isTicker) ? trimmed : null,
+            tag: isTag ? trimmed.substring(1) : null,
+            ticker: isTicker ? trimmed.substring(1) : null,
+            limit: 30,
+          ),
+          widget.repository.searchProfilesRemote(trimmed, limit: 15),
+        ]);
+        if (!mounted || req != _searchReqId) return;
+        setState(() {
+          _remotePosts = results[0] as List<CommunityPost>;
+          _remoteUsers = results[1] as List<CommunityAuthor>;
+          _searchingRemote = false;
+        });
+      } catch (_) {
+        if (!mounted || req != _searchReqId) return;
+        setState(() {
+          _searchingRemote = false;
+          _searchError = 'Remote search unavailable — showing cached results.';
+        });
+      }
+    });
+  }
 
   void _rememberSearch(String value) {
     final term = value.trim();
@@ -107,12 +168,23 @@ class _CommunitySearchPageState extends State<CommunitySearchPage> {
     final theme = context.ui;
     final colors = theme.colors;
 
-    final matchedPosts = _query.isEmpty
-        ? <CommunityPost>[]
-        : widget.repository.searchPosts(_query);
-    final matchedUsers = _query.isEmpty
-        ? <CommunityAuthor>[]
-        : widget.repository.searchUsers(_query);
+    final List<CommunityPost> matchedPosts;
+    final List<CommunityAuthor> matchedUsers;
+    if (_query.trim().isEmpty) {
+      matchedPosts = const <CommunityPost>[];
+      matchedUsers = const <CommunityAuthor>[];
+    } else {
+      final postMap = <String, CommunityPost>{
+        for (final p in widget.repository.searchPosts(_query)) p.id: p,
+        for (final p in _remotePosts) p.id: p,
+      };
+      matchedPosts = postMap.values.toList(growable: false);
+      final userMap = <String, CommunityAuthor>{
+        for (final u in widget.repository.searchUsers(_query)) u.id: u,
+        for (final u in _remoteUsers) u.id: u,
+      };
+      matchedUsers = userMap.values.toList(growable: false);
+    }
 
     return Scaffold(
       backgroundColor: colors.background,
@@ -157,6 +229,22 @@ class _CommunitySearchPageState extends State<CommunitySearchPage> {
                         ),
                       ),
                       const UiDivider(),
+                      if (_searchingRemote)
+                        const LinearProgressIndicator(minHeight: 2),
+                      if (_searchError != null)
+                        Padding(
+                          padding: EdgeInsets.all(context.sp(theme.spacing.sm)),
+                          child: UiCallout(
+                            message: _searchError!,
+                            intent: UiIntent.warning,
+                            action: UiButton(
+                              label: 'Retry',
+                              size: UiSize.xs,
+                              variant: UiVariant.outline,
+                              onPressed: () => _triggerRemoteSearch(_query),
+                            ),
+                          ),
+                        ),
                     ],
 
                     Expanded(
@@ -216,6 +304,31 @@ class _CommunitySearchPageState extends State<CommunitySearchPage> {
                 ),
             ],
           ),
+        if (widget.repository.trendingTags.isNotEmpty) ...[
+          UiGap.v(theme.spacing.lg),
+          Text('Trending #Tags', style: context.uiText.subheading),
+          UiGap.v(theme.spacing.sm),
+          Wrap(
+            spacing: context.sp(theme.spacing.xs),
+            runSpacing: context.sp(theme.spacing.xs),
+            children: [
+              for (final tag in widget.repository.trendingTags.take(12))
+                UiButton(
+                  label: '#${tag.displayName}',
+                  variant: UiVariant.soft,
+                  size: UiSize.sm,
+                  onPressed: () {
+                    if (widget.onHashtagTap != null) {
+                      widget.onHashtagTap!('#${tag.displayName}');
+                    } else {
+                      _onSearch('#${tag.displayName}');
+                      _rememberSearch('#${tag.displayName}');
+                    }
+                  },
+                ),
+            ],
+          ),
+        ],
       ],
     );
   }

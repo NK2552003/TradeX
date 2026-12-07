@@ -173,29 +173,44 @@ class _UiDropdownMenuState extends State<UiDropdownMenu>
       }
       return;
     }
+    final OverlayState? overlay = Overlay.maybeOf(context);
+    if (overlay == null) return;
     final reduced = MediaQuery.disableAnimationsOf(context);
     _motion.duration = reduced ? Duration.zero : context.ui.motion.normal;
     _motion.reverseDuration = reduced ? Duration.zero : context.ui.motion.fast;
     final RenderBox? box =
         _triggerKey.currentContext?.findRenderObject() as RenderBox?;
+    final RenderBox? overlayBox =
+        overlay.context.findRenderObject() as RenderBox?;
+    // Resolve coordinates and viewport bounds in the target Overlay's own
+    // space. Side sheets and split panes often override MediaQuery.size to the
+    // pane's local width; clamping global coordinates against that smaller
+    // width shifts CompositedTransformFollower back onto the background pane.
+    final MediaQueryData overlayMedia =
+        MediaQuery.maybeOf(overlay.context) ?? MediaQuery.of(context);
+    final Size overlaySize = overlayBox?.size ?? overlayMedia.size;
     final double triggerWidth = box?.size.width ?? 160;
-    final media = MediaQuery.of(context);
+    final double triggerHeight = box?.size.height ?? 0;
     final double gutter = context.sp(context.ui.spacing.sm);
     final double width = math.min(
       widget.width ?? math.max(triggerWidth, 220),
-      math.max(0, media.size.width - gutter * 2),
+      math.max(0, overlaySize.width - gutter * 2),
     );
 
-    final Offset triggerPos = box?.localToGlobal(Offset.zero) ?? Offset.zero;
+    final Offset triggerPos = (box != null && overlayBox != null)
+        ? box.localToGlobal(Offset.zero, ancestor: overlayBox)
+        : (box?.localToGlobal(Offset.zero) ?? Offset.zero);
     final double screenHeight =
-        media.size.height - media.viewInsets.bottom - media.padding.bottom;
+        overlaySize.height -
+        overlayMedia.viewInsets.bottom -
+        overlayMedia.padding.bottom;
     final double above = math.max(
       0,
-      triggerPos.dy - media.padding.top - gutter,
+      triggerPos.dy - overlayMedia.padding.top - gutter,
     );
     final double below = math.max(
       0,
-      screenHeight - triggerPos.dy - (box?.size.height ?? 0) - gutter,
+      screenHeight - triggerPos.dy - triggerHeight - gutter,
     );
     final bool openUpward =
         below < context.sz(widget.maxHeight) && above > below;
@@ -205,19 +220,19 @@ class _UiDropdownMenuState extends State<UiDropdownMenu>
         : triggerPos.dx;
     final double safeLeft = desiredLeft.clamp(
       gutter,
-      math.max(gutter, media.size.width - width - gutter),
+      math.max(gutter, overlaySize.width - width - gutter),
     );
     final double horizontalShift = safeLeft - desiredLeft;
     final double availableHeight = openUpward
-        ? triggerPos.dy - media.padding.top - gutter
-        : screenHeight - triggerPos.dy - (box?.size.height ?? 0) - gutter;
+        ? above
+        : below;
 
     _entry = OverlayEntry(
       builder: (BuildContext ctx) => Stack(
         children: <Widget>[
           Positioned.fill(
             child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
+              behavior: HitTestBehavior.opaque,
               onTap: _dismiss,
             ),
           ),
@@ -237,8 +252,8 @@ class _UiDropdownMenuState extends State<UiDropdownMenu>
             offset: Offset(
               horizontalShift,
               openUpward
-                  ? -context.sz(widget.offset)
-                  : context.sz(widget.offset),
+                  ? -ctx.sz(widget.offset)
+                  : ctx.sz(widget.offset),
             ),
             child: FadeTransition(
               opacity: _progress,
@@ -255,7 +270,7 @@ class _UiDropdownMenuState extends State<UiDropdownMenu>
                       0,
                       math.min(
                         widget.maxHeight,
-                        availableHeight / context.uiRes.scale.size,
+                        availableHeight / ctx.uiRes.scale.size,
                       ),
                     ),
                     size: widget.size,
@@ -278,7 +293,7 @@ class _UiDropdownMenuState extends State<UiDropdownMenu>
         ],
       ),
     );
-    Overlay.of(context).insert(_entry!);
+    overlay.insert(_entry!);
     _motion.forward(from: 0);
     setState(() {});
   }

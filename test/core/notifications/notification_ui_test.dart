@@ -38,6 +38,26 @@ void main() {
       CommunityNotificationType.priceAlert,
     );
     expect(
+      CommunityNotificationType.fromWire('discussion_reply'),
+      CommunityNotificationType.discussionReply,
+    );
+    expect(
+      CommunityNotificationType.fromWire('discussion_accepted_answer'),
+      CommunityNotificationType.discussionAcceptedAnswer,
+    );
+    expect(
+      CommunityNotificationType.fromWire('discussion_mention'),
+      CommunityNotificationType.discussionMention,
+    );
+    expect(
+      CommunityNotificationType.fromWire('discussion_shared'),
+      CommunityNotificationType.discussionShared,
+    );
+    expect(
+      CommunityNotificationType.fromWire('discussion_future_event'),
+      CommunityNotificationType.discussionReply,
+    );
+    expect(
       CommunityNotificationType.fromWire('brand_new_future_subtype_v99'),
       CommunityNotificationType.system,
     );
@@ -297,6 +317,80 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(saved?.level, TraderNotifyLevel.all);
+    },
+  );
+
+  testWidgets(
+    'AppNotificationsCenterBody surfaces discussion alerts under Discussions and Replies & @ filters',
+    (tester) async {
+      const author = CommunityAuthor(
+        id: 't-disc',
+        handle: 'priya_desk',
+        displayName: 'Priya',
+        userRole: UserRole.customer,
+      );
+      final now = DateTime.now();
+      final repo = CommunityRepository()
+        ..setNotificationsForTesting(<CommunityNotificationItem>[
+          CommunityNotificationItem(
+            id: 'nd-reply',
+            actor: author,
+            type: CommunityNotificationType.discussionReply,
+            rawType: 'discussion_reply',
+            targetKind: 'community_discussion',
+            targetId: 'disc-101',
+            title: 'New reply on Discussion #101',
+            body: 'Convert short strangle to iron fly at 0.30 delta.',
+            createdAt: now.subtract(const Duration(minutes: 4)),
+            read: false,
+          ),
+          CommunityNotificationItem(
+            id: 'nd-ans',
+            actor: author,
+            type: CommunityNotificationType.discussionAcceptedAnswer,
+            rawType: 'discussion_accepted_answer',
+            targetKind: 'community_discussion',
+            targetId: 'disc-102',
+            title: 'Accepted Answer on Discussion #102',
+            body: 'Your gamma hedge breakdown was accepted!',
+            createdAt: now.subtract(const Duration(minutes: 9)),
+            read: false,
+          ),
+          CommunityNotificationItem(
+            id: 'n-mkt',
+            type: CommunityNotificationType.priceAlert,
+            title: 'Price Alert: RELIANCE',
+            body: 'Crossed 3000',
+            createdAt: now.subtract(const Duration(minutes: 15)),
+            read: false,
+          ),
+        ]);
+      addTearDown(repo.dispose);
+
+      CommunityNotificationItem? tapped;
+      await tester.pumpWidget(
+        _wrap(
+          AppNotificationsCenterBody(
+            repository: repo,
+            onItemTap: (item) => tapped = item,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Discussions filter pill
+      final discussionsFilter = find.textContaining('Discussions');
+      expect(discussionsFilter, findsOneWidget);
+      await tester.tap(discussionsFilter);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Convert short strangle'), findsOneWidget);
+      expect(find.textContaining('gamma hedge breakdown'), findsOneWidget);
+      expect(find.textContaining('Crossed 3000'), findsNothing);
+
+      await tester.tap(find.textContaining('Convert short strangle'));
+      await tester.pumpAndSettle();
+      expect(tapped?.discussionId, 'disc-101');
     },
   );
 }

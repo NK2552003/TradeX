@@ -19,6 +19,7 @@ class UniversalCommentsSection extends StatelessWidget {
     this.onLikeComment,
     this.onAuthorTap,
     this.onTagTap,
+    this.onPostTap,
     this.title = 'Trader Discussion',
     this.showPrimaryComposer = true,
     this.isPublic = true,
@@ -26,6 +27,8 @@ class UniversalCommentsSection extends StatelessWidget {
     this.onToggleVisibility,
     this.repository,
     this.postAuthorId,
+    this.replyAudience = CommunityReplyAudience.everyone,
+    this.canReply = true,
     this.isLoading = false,
     this.expectedCount = 0,
   });
@@ -42,6 +45,7 @@ class UniversalCommentsSection extends StatelessWidget {
   final void Function(String commentId, {String? reaction})? onLikeComment;
   final ValueChanged<CommunityAuthor>? onAuthorTap;
   final ValueChanged<String>? onTagTap;
+  final ValueChanged<CommunityPost>? onPostTap;
   final String title;
   final bool showPrimaryComposer;
   final bool isPublic;
@@ -49,6 +53,8 @@ class UniversalCommentsSection extends StatelessWidget {
   final ValueChanged<bool>? onToggleVisibility;
   final CommunityRepository? repository;
   final String? postAuthorId;
+  final CommunityReplyAudience replyAudience;
+  final bool canReply;
   final bool isLoading;
   final int expectedCount;
 
@@ -115,14 +121,18 @@ class UniversalCommentsSection extends StatelessWidget {
         UiGap.v(theme.spacing.sm),
         CommunityPostDiscussion(
           key: ValueKey('$targetType:$targetId'),
+          postId: targetType == 'post' ? targetId : null,
           comments: comments,
           currentUser: currentUser,
           onAddComment: onAddComment,
           onLikeComment: onLikeComment,
           onAuthorTap: onAuthorTap,
           onTagTap: onTagTap,
+          onPostTap: onPostTap,
           repository: repository,
           postAuthorId: postAuthorId,
+          replyAudience: replyAudience,
+          canReply: canReply,
           showComposer: showPrimaryComposer,
           isLoading: isLoading,
           expectedCount: expectedCount,

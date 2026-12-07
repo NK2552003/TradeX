@@ -260,4 +260,114 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets(
+    'Mobile inputs and calculator fields maintain >= 44dp height and standard UiSize.md sizing',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        UiApp(
+          theme: UiTheme.dark(),
+          builder: (_) => MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    const UiInput(
+                      key: ValueKey<String>('mobile-compact-input'),
+                      size: UiSize.sm,
+                      density: UiDensity.compact,
+                      hintText: 'Compact input',
+                    ),
+                    const SizedBox(height: 12),
+                    UiSelect<String>(
+                      key: const ValueKey<String>('mobile-select-input'),
+                      value: 'INR',
+                      size: UiSize.sm,
+                      options: const <UiOption<String>>[
+                        UiOption<String>(value: 'INR', label: 'INR'),
+                        UiOption<String>(value: 'USD', label: 'USD'),
+                      ],
+                      onChanged: (_) {},
+                    ),
+                    const SizedBox(height: 12),
+                    AppCalcNumberField(
+                      key: const ValueKey<String>('calc-number-field'),
+                      label: 'Account capital',
+                      value: 100000,
+                      prefix: '₹',
+                      onChanged: (_) {},
+                    ),
+                    const SizedBox(height: 12),
+                    AppCalculatorFilterBlock(
+                      query: '',
+                      onQueryChanged: (_) {},
+                      category: null,
+                      onCategoryChanged: (_) {},
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        tester
+            .getSize(find.byKey(const ValueKey<String>('mobile-compact-input')))
+            .height,
+        greaterThanOrEqualTo(44.0),
+      );
+      expect(
+        tester
+            .getSize(find.byKey(const ValueKey<String>('mobile-select-input')))
+            .height,
+        greaterThanOrEqualTo(44.0),
+      );
+
+      final UiInput calcInput = tester.widget<UiInput>(
+        find.descendant(
+          of: find.byKey(const ValueKey<String>('calc-number-field')),
+          matching: find.byType(UiInput),
+        ),
+      );
+      expect(calcInput.size, UiSize.md);
+      expect(calcInput.density, UiDensity.comfortable);
+      expect(
+        tester
+            .getSize(
+              find.descendant(
+                of: find.byKey(const ValueKey<String>('calc-number-field')),
+                matching: find.byType(UiInput),
+              ),
+            )
+            .height,
+        greaterThanOrEqualTo(44.0),
+      );
+
+      final UiInput filterSearch = tester.widget<UiInput>(
+        find.byKey(const ValueKey<String>('calculator_tool_search')),
+      );
+      expect(filterSearch.size, UiSize.md);
+      expect(filterSearch.density, UiDensity.comfortable);
+      expect(
+        tester
+            .getSize(
+              find.byKey(const ValueKey<String>('calculator_tool_search')),
+            )
+            .height,
+        greaterThanOrEqualTo(44.0),
+      );
+
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

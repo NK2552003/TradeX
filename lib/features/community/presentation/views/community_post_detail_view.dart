@@ -2,6 +2,7 @@ import 'package:alphajournal/core/utils/share_actions.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_composer_card.dart';
 import 'dart:async' show unawaited;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../widgets/community_comment_composer.dart';
 import 'package:alphajournal/features/market_data/presentation/market_sidebar.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart' hide CommunityPostCard;
@@ -250,6 +251,14 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
           'Trade setup for ${setup.ticker} is ready to review in your journal.',
     );
   }
+
+  bool get _canCurrentUserReply => _currentPost.canUserReply(
+    userId: widget.currentUser.id,
+    userHandle: widget.currentUser.cleanHandle,
+    isFollowedByAuthor: widget.repository.followerAuthorIds.contains(
+      _currentPost.author.id,
+    ),
+  );
 
   bool get _isAuthor {
     final current = widget.currentUser;
@@ -530,6 +539,9 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
             size: UiSize.xs,
             tooltip: 'Copy Thread Link',
             onPressed: () {
+              final url =
+                  'https://community.alphajournal.in/post/${_currentPost.id}';
+              Clipboard.setData(ClipboardData(text: url));
               UiToast.show(
                 context,
                 title: 'Link Copied',
@@ -661,6 +673,8 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
                                 ),
                                 child: CommunityPostCard(
                                   inlineComments: false,
+                                  expandBody: true,
+                                  selectableBody: true,
                                   key: ValueKey<String>(
                                     'detail_${_currentPost.id}',
                                   ),
@@ -722,6 +736,8 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
                               targetType: 'post',
                               repository: widget.repository,
                               postAuthorId: _currentPost.author.id,
+                              replyAudience: _currentPost.replyAudience,
+                              canReply: _canCurrentUserReply,
                               comments: comments,
                               isLoading: widget.repository.isLoadingComments(
                                 widget.post.id,
@@ -873,6 +889,8 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
                   if (isMobile) ...<Widget>[
                     CommunityPostCard(
                       inlineComments: false,
+                      expandBody: true,
+                      selectableBody: true,
                       key: ValueKey<String>('detail_${_currentPost.id}'),
                       post: _currentPost,
                       variant: CommunityPostCardVariant.feed,
@@ -909,6 +927,8 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
                         borderRadius: BorderRadius.circular(context.sz(20)),
                         child: CommunityPostCard(
                           inlineComments: false,
+                          expandBody: true,
+                          selectableBody: true,
                           key: ValueKey<String>('detail_${_currentPost.id}'),
                           post: _currentPost,
                           variant: CommunityPostCardVariant.feed,
@@ -974,6 +994,8 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
                     targetType: 'post',
                     repository: widget.repository,
                     postAuthorId: _currentPost.author.id,
+                    replyAudience: _currentPost.replyAudience,
+                    canReply: _canCurrentUserReply,
                     comments: comments,
                     isLoading: widget.repository.isLoadingComments(
                       widget.post.id,

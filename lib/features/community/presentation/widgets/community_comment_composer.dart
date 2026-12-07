@@ -7,6 +7,7 @@ import '../../data/community_repository.dart';
 import '../../models/community_models.dart';
 import 'community_composer_pickers.dart';
 import 'community_emoji_picker.dart';
+import 'community_mention_autocomplete.dart';
 import 'community_quote_card.dart';
 
 /// Independent draft state keeps root comments and replies from replacing each other.
@@ -106,6 +107,44 @@ class _CommunityCommentComposerState extends State<CommunityCommentComposer> {
     } finally {
       if (mounted) setState(() => _sending = false);
     }
+  }
+
+  String _extractActiveToken(TextEditingValue val) {
+    final text = val.text;
+    if (text.isEmpty) return '';
+    final selEnd = val.selection.end;
+    final prefix = (selEnd >= 0 && selEnd <= text.length)
+        ? text.substring(0, selEnd)
+        : text;
+    final lastSpace = prefix.lastIndexOf(RegExp(r'[\s\n]'));
+    final token = lastSpace == -1 ? prefix : prefix.substring(lastSpace + 1);
+    if (token.startsWith('@') ||
+        token.startsWith('\$') ||
+        token.startsWith('#')) {
+      return token;
+    }
+    return '';
+  }
+
+  void _replaceActiveToken(String replacement) {
+    final text = _controller.text;
+    final selEnd = _controller.selection.end;
+    final toCursor = (selEnd >= 0 && selEnd <= text.length)
+        ? text.substring(0, selEnd)
+        : text;
+    final lastSpace = toCursor.lastIndexOf(RegExp(r'[\s\n]'));
+    final before = lastSpace == -1 ? '' : toCursor.substring(0, lastSpace + 1);
+    final after = (selEnd >= 0 && selEnd <= text.length)
+        ? text.substring(selEnd)
+        : '';
+    final updated = '$before$replacement $after';
+    _controller.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(
+        offset: before.length + replacement.length + 1,
+      ),
+    );
+    _focus.requestFocus();
   }
 
   void _insertEmoji(String emoji) {
@@ -362,6 +401,27 @@ class _CommunityCommentComposerState extends State<CommunityCommentComposer> {
               ),
             ),
           ],
+        ),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _controller,
+          builder: (context, value, _) {
+            final activeToken = _extractActiveToken(value);
+            if (activeToken.isEmpty) return const SizedBox.shrink();
+            return Padding(
+              padding: EdgeInsets.only(top: context.sp(theme.spacing.xs)),
+              child: CommunityMentionAutocomplete(
+                query: activeToken,
+                repository: widget.repository,
+                traders:
+                    widget.repository?.topTraders ?? const <CommunityAuthor>[],
+                onSelectTrader: (trader) =>
+                    _replaceActiveToken(trader.displayHandle),
+                onSelectTicker: (ticker) => _replaceActiveToken('\$$ticker'),
+                onSelectTag: (tag) => _replaceActiveToken('#$tag'),
+                onCreateTag: (tag) => _replaceActiveToken('#$tag'),
+              ),
+            );
+          },
         ),
         if (_error != null) ...[
           UiGap.v(theme.spacing.xs),

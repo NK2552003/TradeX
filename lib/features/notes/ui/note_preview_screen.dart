@@ -854,6 +854,11 @@ class _NotePreviewScreenState extends State<NotePreviewScreen> {
 
   Future<void> _pickLinks(AppLinkKind targetKind) async {
     if (_note.id.isEmpty) return;
+    if (targetKind == AppLinkKind.communityDiscussion) {
+      await _links.ensureDiscussionsLoaded();
+      if (!mounted) return;
+    }
+    final AppLinkGraph latestGraph = _links.current;
     final Set<String> current = switch (targetKind) {
       AppLinkKind.strategy => <String>{
         if (_note.strategyId != null && _note.strategyId!.isNotEmpty)
@@ -861,12 +866,15 @@ class _NotePreviewScreenState extends State<NotePreviewScreen> {
       },
       AppLinkKind.journal => _note.linkedJournalIds.toSet(),
       AppLinkKind.ticker => _note.linkedTickers.toSet(),
+      AppLinkKind.communityDiscussion => <String>{
+        for (final AppLinkRef ref in _bundle.discussions) ref.id,
+      },
       _ => const <String>{},
     };
     final List<String>? chosen = await showAppLinkPicker(
       context,
       kind: targetKind,
-      options: _graph.options(
+      options: latestGraph.options(
         targetKind,
         exclude: <String>[_note.id, ...current],
       ),
@@ -958,6 +966,9 @@ class _NotePreviewScreenState extends State<NotePreviewScreen> {
               ? () => _pickLinks(AppLinkKind.strategy)
               : null,
           onAddTicker: _canEdit ? () => _pickLinks(AppLinkKind.ticker) : null,
+          onAddDiscussion: _canEdit
+              ? () => _pickLinks(AppLinkKind.communityDiscussion)
+              : null,
         ),
       ],
     );

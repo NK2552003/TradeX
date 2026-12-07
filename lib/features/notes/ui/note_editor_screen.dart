@@ -520,8 +520,25 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
     // Remove the `/query` first so the block replaces what was typed instead of
     // landing after it.
     editor.consumeSlashQuery();
-    snippet.applyTo(editor);
     _slash.value = null;
+    if (snippet.id == 'community-discussion') {
+      unawaited(() async {
+        final ref = await showRecordLinkPicker(
+          context,
+          sourceKind: widget.sourceDocument?.source.kind ?? AppLinkKind.note,
+          sourceId: _note.id,
+          initialKind: AppLinkKind.communityDiscussion,
+        );
+        if (ref != null && mounted) {
+          _editorKey.currentState?.insertBlock(
+            AppDeepLink.discussionEmbedMarkdown(id: ref.id, title: ref.title),
+          );
+          _bodyFocus.requestFocus();
+        }
+      }());
+      return;
+    }
+    snippet.applyTo(editor);
     _bodyFocus.requestFocus();
   }
 
@@ -1123,11 +1140,37 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
                 sourceId: _note.id,
               );
               if (ref != null && mounted) {
-                _editorKey.currentState?.insertInline(
-                  AppDeepLink.markdown(
-                    kind: ref.kind,
+                if (ref.kind == AppLinkKind.communityDiscussion) {
+                  _editorKey.currentState?.insertBlock(
+                    AppDeepLink.discussionEmbedMarkdown(
+                      id: ref.id,
+                      title: ref.title,
+                    ),
+                  );
+                } else {
+                  _editorKey.currentState?.insertInline(
+                    AppDeepLink.markdown(
+                      kind: ref.kind,
+                      id: ref.id,
+                      label: ref.title,
+                    ),
+                  );
+                }
+              }
+            },
+            onInsertDiscussion: () async {
+              final ref = await showRecordLinkPicker(
+                context,
+                sourceKind:
+                    widget.sourceDocument?.source.kind ?? AppLinkKind.note,
+                sourceId: _note.id,
+                initialKind: AppLinkKind.communityDiscussion,
+              );
+              if (ref != null && mounted) {
+                _editorKey.currentState?.insertBlock(
+                  AppDeepLink.discussionEmbedMarkdown(
                     id: ref.id,
-                    label: ref.title,
+                    title: ref.title,
                   ),
                 );
               }
@@ -1624,11 +1667,37 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
                 sourceId: _note.id,
               );
               if (ref != null && mounted) {
-                _editorKey.currentState?.insertInline(
-                  AppDeepLink.markdown(
-                    kind: ref.kind,
+                if (ref.kind == AppLinkKind.communityDiscussion) {
+                  _editorKey.currentState?.insertBlock(
+                    AppDeepLink.discussionEmbedMarkdown(
+                      id: ref.id,
+                      title: ref.title,
+                    ),
+                  );
+                } else {
+                  _editorKey.currentState?.insertInline(
+                    AppDeepLink.markdown(
+                      kind: ref.kind,
+                      id: ref.id,
+                      label: ref.title,
+                    ),
+                  );
+                }
+              }
+            },
+            onInsertDiscussion: () async {
+              final ref = await showRecordLinkPicker(
+                context,
+                sourceKind:
+                    widget.sourceDocument?.source.kind ?? AppLinkKind.note,
+                sourceId: _note.id,
+                initialKind: AppLinkKind.communityDiscussion,
+              );
+              if (ref != null && mounted) {
+                _editorKey.currentState?.insertBlock(
+                  AppDeepLink.discussionEmbedMarkdown(
                     id: ref.id,
-                    label: ref.title,
+                    title: ref.title,
                   ),
                 );
               }

@@ -138,7 +138,7 @@ class UiDialog extends StatelessWidget {
         );
         final blur = ctx.sp(theme.spacing.xs);
         final Widget isolatedPanel = RepaintBoundary(child: panel);
-        return blurBackdrop
+        return blurBackdrop && blur > 0
             ? BackdropFilter(
                 filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
                 child: isolatedPanel,

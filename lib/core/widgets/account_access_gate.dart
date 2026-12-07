@@ -160,14 +160,7 @@ class _AccountAccessGateState extends State<AccountAccessGate> {
     if (_loading && _access == null && _error == null) {
       return Scaffold(
         backgroundColor: context.uiColors.background,
-        body: SafeArea(
-          child: UiSkeleton.page(
-            title: 'Loading workspace',
-            subtitle: 'Verifying your account access',
-            showMetrics: true,
-            cardCount: 3,
-          ),
-        ),
+        body: SafeArea(child: _buildLoadingSkeleton(context)),
       );
     }
     // Keep an already-verified active session mounted across transient offline
@@ -197,6 +190,53 @@ class _AccountAccessGateState extends State<AccountAccessGate> {
         ),
       ),
     );
+  }
+
+  Widget _buildLoadingSkeleton(BuildContext context) {
+    final String dest = widget.destination.trim().toLowerCase();
+    final String host = Uri.base.host.trim().toLowerCase();
+    final bool isCommunity =
+        dest == 'community' ||
+        dest.startsWith('community_') ||
+        dest == 'public_profile' ||
+        (host.startsWith('community.') &&
+            (dest.isEmpty || dest == 'overview' || dest == 'workspace'));
+    if (isCommunity) {
+      return UiSkeleton.community();
+    }
+    if (dest == 'market' || dest.startsWith('market_')) {
+      return UiSkeleton.market();
+    }
+    if (dest == 'messages') {
+      return UiSkeleton.messages();
+    }
+    if (dest == 'ai_copilot') {
+      return UiSkeleton.ai();
+    }
+    if (dest == 'notifications') {
+      return UiSkeleton.notifications();
+    }
+    if (dest == 'settings') {
+      return context.uiRes.usesDockShell
+          ? UiSkeleton.settings()
+          : UiSkeleton.settingsDetail(showIdentity: true, sections: 3);
+    }
+    if (dest.startsWith('settings_')) {
+      return UiSkeleton.settingsDetail(
+        showIdentity: dest == 'settings_profile',
+        sections: 3,
+      );
+    }
+    if (dest == 'journal' || dest == 'notes' || dest == 'workspace') {
+      return UiSkeleton.journal();
+    }
+    if (dest == 'strategies') {
+      return UiSkeleton.strategies();
+    }
+    if (dest == 'calculators') {
+      return UiSkeleton.watchlists();
+    }
+    return UiSkeleton.page(showMetrics: true, cardCount: 3);
   }
 
   Widget _buildSurface(BuildContext context, bool isSuspended) {

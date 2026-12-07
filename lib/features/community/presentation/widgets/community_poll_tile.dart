@@ -7,25 +7,68 @@ import 'package:alphajournal/features/community/presentation/widgets/community_p
 
 /// Reusable polling tile for community posts.
 ///
-/// Displays options as selectable buttons prior to voting, and renders animated
-/// percentage progress bars with checkmark badges after a vote has been placed.
-/// Supports both single-choice and multiple-choice polls, plus interactive
-/// demographics & analytics breakdown modals.
-class CommunityPollTile extends StatelessWidget {
+/// Displays selectable buttons prior to voting, supports multi-select staging
+/// with an explicit Submit Vote button when [CommunityPoll.allowMultiple] is
+/// enabled, and renders animated percentage progress bars after voting/expiry.
+class CommunityPollTile extends StatefulWidget {
   const CommunityPollTile({
     super.key,
     required this.poll,
     this.onVote,
+    this.onVoteMultiple,
     this.onAuthorTap,
   });
 
   final CommunityPoll poll;
   final ValueChanged<int>? onVote;
+  final ValueChanged<List<int>>? onVoteMultiple;
   final ValueChanged<String>? onAuthorTap;
+
+  @override
+  State<CommunityPollTile> createState() => _CommunityPollTileState();
+}
+
+class _CommunityPollTileState extends State<CommunityPollTile> {
+  final Set<int> _pendingMultiSelections = <int>{};
+
+  @override
+  void didUpdateWidget(covariant CommunityPollTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.poll.id != widget.poll.id || widget.poll.hasVoted) {
+      _pendingMultiSelections.clear();
+    }
+  }
+
+  void _toggleOption(int index) {
+    final poll = widget.poll;
+    if (poll.allowMultiple) {
+      setState(() {
+        if (!_pendingMultiSelections.add(index)) {
+          _pendingMultiSelections.remove(index);
+        }
+      });
+      return;
+    }
+    widget.onVote?.call(index);
+  }
+
+  void _submitMultiple() {
+    if (_pendingMultiSelections.isEmpty) return;
+    final List<int> ordered = _pendingMultiSelections.toList()..sort();
+    setState(() => _pendingMultiSelections.clear());
+    if (widget.onVoteMultiple != null) {
+      widget.onVoteMultiple!(ordered);
+    } else if (widget.onVote != null) {
+      for (final idx in ordered) {
+        widget.onVote!(idx);
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
+    final poll = widget.poll;
     final bool showResults = poll.hasVoted || poll.isExpired;
 
     return CommunityTile(
@@ -68,6 +111,22 @@ class CommunityPollTile extends StatelessWidget {
               _buildVoteButton(context, theme, i),
           ],
 
+          if (!showResults && poll.allowMultiple) ...<Widget>[
+            SizedBox(height: context.sp(theme.spacing.sm)),
+            UiButton(
+              key: ValueKey<String>('poll-submit-multi-${poll.id}'),
+              label: _pendingMultiSelections.isEmpty
+                  ? 'Select one or more options'
+                  : 'Submit Vote (${_pendingMultiSelections.length})',
+              variant: UiVariant.primary,
+              size: UiSize.sm,
+              expand: true,
+              onPressed: _pendingMultiSelections.isEmpty
+                  ? null
+                  : _submitMultiple,
+            ),
+          ],
+
           // Footer meta: total votes + expiry + Analytics button
           SizedBox(height: context.sp(theme.spacing.sm)),
           Wrap(
@@ -83,14 +142,12 @@ class CommunityPollTile extends StatelessWidget {
                   fontWeight: FontWeight.w600,
                 ),
               ),
-              const SizedBox(width: 6),
               Text(
                 '·',
                 style: context.uiText.caption.copyWith(
                   color: theme.colors.foregroundSubtle,
                 ),
               ),
-              const SizedBox(width: 6),
               Text(
                 poll.isExpired
                     ? 'Final results'
@@ -104,7 +161,6 @@ class CommunityPollTile extends StatelessWidget {
                   fontSize: context.fs(11),
                 ),
               ),
-
               UiButton(
                 label: 'Analytics',
                 leadingIcon: Icons.insights_rounded,
@@ -113,7 +169,7 @@ class CommunityPollTile extends StatelessWidget {
                 onPressed: () => CommunityPollAnalyticsDialog.show(
                   context,
                   poll: poll,
-                  onAuthorTap: onAuthorTap,
+                  onAuthorTap: widget.onAuthorTap,
                 ),
               ),
             ],
@@ -124,8 +180,11 @@ class CommunityPollTile extends StatelessWidget {
   }
 
   Widget _buildVoteButton(BuildContext context, UiTheme theme, int index) {
+    final poll = widget.poll;
     final option = poll.options[index];
-    final bool isSelected = poll.hasVotedFor(index);
+    final bool isSelected = poll.allowMultiple
+        ? _pendingMultiSelections.contains(index)
+        : poll.hasVotedFor(index);
 
     return UiButton(
       label: option.text,
@@ -138,11 +197,14 @@ class CommunityPollTile extends StatelessWidget {
           : null,
       size: UiSize.sm,
       expand: true,
-      onPressed: onVote == null ? null : () => onVote!(index),
+      onPressed: (widget.onVote == null && widget.onVoteMultiple == null)
+          ? null
+          : () => _toggleOption(index),
     );
   }
 
   Widget _buildResultRow(BuildContext context, UiTheme theme, int index) {
+    final poll = widget.poll;
     final option = poll.options[index];
     final double pct = poll.percentageFor(index);
     final bool isMyVote = poll.hasVotedFor(index);
@@ -158,7 +220,7 @@ class CommunityPollTile extends StatelessWidget {
                 size: context.sz(14),
                 color: theme.colors.primary,
               ),
-              const SizedBox(width: 6),
+              SizedBox(width: context.sp(theme.spacing.xs)),
             ],
             Expanded(
               child: Text(
@@ -170,7 +232,7 @@ class CommunityPollTile extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(width: 8),
+            SizedBox(width: context.sp(theme.spacing.xs)),
             Text(
               '${pct.toStringAsFixed(1)}%',
               style: context.uiText.caption.copyWith(

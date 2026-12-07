@@ -8,11 +8,13 @@ import 'package:alphajournal/core/app-ui/app_ui.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
+import 'package:alphajournal/core/linking/link_graph.dart';
 import 'package:alphajournal/core/markdown_kit/markdown_editor_field.dart';
 import 'package:alphajournal/core/markdown_kit/markdown_editor_toolbar.dart';
 import 'package:alphajournal/core/markdown_kit/markdown_preview.dart';
 import 'package:alphajournal/core/markdown_kit/markdown_slash_palette.dart';
 import 'package:alphajournal/core/markdown_kit/markdown_snippets.dart';
+import 'package:alphajournal/features/linking/record_link_picker.dart';
 
 import '../data/copilot_controller.dart';
 import '../models/workspace.dart';
@@ -25,11 +27,13 @@ class CopilotPageEditor extends StatefulWidget {
     required this.page,
     required this.onClose,
     required this.onDiscuss,
+    this.onOpenRef,
   });
   final CopilotController controller;
   final WorkspacePage page;
   final VoidCallback onClose;
   final ValueChanged<WorkspacePage> onDiscuss;
+  final ValueChanged<AppLinkRef>? onOpenRef;
   @override
   State<CopilotPageEditor> createState() => _CopilotPageEditorState();
 }
@@ -325,7 +329,10 @@ class _CopilotPageEditorState extends State<CopilotPageEditor> {
             ? CopilotVisualPageEditor(source: _body, onChanged: _changed)
             : _tab == 2
             ? SingleChildScrollView(
-                child: RichMarkdownPreview(data: _body.text),
+                child: RichMarkdownPreview(
+                  data: _body.text,
+                  onOpenRef: widget.onOpenRef,
+                ),
               )
             : Stack(
                 children: [
@@ -357,7 +364,14 @@ class _CopilotPageEditorState extends State<CopilotPageEditor> {
                 ],
               ),
       ),
-      if (_tab == 1) MarkdownEditorToolbar(editorKey: _editor),
+      if (_tab == 1)
+        MarkdownEditorToolbar(
+          editorKey: _editor,
+          onInsertRecord: () => _pickAndInsertRecord(),
+          onInsertDiscussion: () => _pickAndInsertRecord(
+            initialKind: AppLinkKind.communityDiscussion,
+          ),
+        ),
     ],
   );
 
@@ -424,9 +438,34 @@ class _CopilotPageEditorState extends State<CopilotPageEditor> {
     _changed();
   }
 
+  Future<void> _pickAndInsertRecord({AppLinkKind? initialKind}) async {
+    final AppLinkRef? ref = await showRecordLinkPicker(
+      context,
+      initialKind: initialKind,
+    );
+    if (ref == null || !mounted) return;
+    if (ref.kind == AppLinkKind.communityDiscussion) {
+      _editor.currentState?.insertBlock(
+        AppDeepLink.discussionEmbedMarkdown(id: ref.id, title: ref.title),
+      );
+    } else {
+      _editor.currentState?.insertInline(
+        AppDeepLink.markdown(kind: ref.kind, id: ref.id, label: ref.title),
+      );
+    }
+    _changed();
+  }
+
   void _insert(MarkdownSnippet snippet) {
     final editor = _editor.currentState;
     editor?.consumeSlashQuery();
+    setState(() => _slash = null);
+    if (snippet.id == 'community-discussion') {
+      unawaited(
+        _pickAndInsertRecord(initialKind: AppLinkKind.communityDiscussion),
+      );
+      return;
+    }
     switch (snippet.kind) {
       case MarkdownSnippetKind.block:
         editor?.insertBlock(snippet.body);
@@ -435,7 +474,6 @@ class _CopilotPageEditorState extends State<CopilotPageEditor> {
       case MarkdownSnippetKind.line:
         editor?.prefixCurrentLine(snippet.prefix);
     }
-    setState(() => _slash = null);
     _changed();
   }
 }

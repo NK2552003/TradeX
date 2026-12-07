@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:alphajournal/core/app-ui/app_ui.dart';
-import 'package:alphajournal/features/market_data/data/asset_market_repository.dart';
+import 'package:alphajournal/core/linking/discussion_embed_registry.dart';
 import 'package:alphajournal/core/linking/link_graph.dart';
+import 'package:alphajournal/features/community/data/community_discussions_repository.dart';
+import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/journal/data/journal_repository.dart';
 import 'package:alphajournal/features/linking/entity_ticker_links_repository.dart';
+import 'package:alphajournal/features/market_data/data/asset_market_repository.dart';
 import 'package:alphajournal/features/notes/data/notes_repository.dart';
 import 'package:alphajournal/features/strategies/data/strategies_repository.dart';
 
@@ -52,13 +55,17 @@ class AppLinkGraphService {
   List<AppNote> _noteList = const <AppNote>[];
   List<AppTrade> _journalList = const <AppTrade>[];
   List<AppStrategy> _strategyList = const <AppStrategy>[];
+  List<AppDiscussionLinkSummary> _discussionList =
+      const <AppDiscussionLinkSummary>[];
 
   StreamSubscription<List<AppNote>>? _noteSub;
   StreamSubscription<List<AppTrade>>? _journalSub;
   StreamSubscription<List<AppStrategy>>? _strategySub;
+  CommunityDiscussionsRepository? _boundDiscussionsRepo;
 
   AppLinkGraph _graph = AppLinkGraph.empty;
   bool _listening = false;
+  bool _discussionsRequested = false;
 
   /// The latest graph. Safe to read during `build`.
   AppLinkGraph get current {
@@ -88,17 +95,24 @@ class AppLinkGraphService {
     _noteSub?.cancel();
     _journalSub?.cancel();
     _strategySub?.cancel();
+    _unbindDiscussionsRepo();
+    CommunityDiscussionsRepositoryScope.listenable.removeListener(
+      _syncBoundDiscussionsRepo,
+    );
     _noteSub = null;
     _journalSub = null;
     _strategySub = null;
     _listening = false;
+    _discussionsRequested = false;
     _noteList = const <AppNote>[];
     _journalList = const <AppTrade>[];
     _strategyList = const <AppStrategy>[];
+    _discussionList = const <AppDiscussionLinkSummary>[];
     if (_loadCatalogue) {
       _tickers = <AppTicker>[];
     }
     _graph = AppLinkGraph.empty;
+    AppDiscussionEmbedRegistry.notifyChanged();
     if (!_out.isClosed) {
       _out.add(_graph);
     }
@@ -108,6 +122,11 @@ class AppLinkGraphService {
     if (_listening) return;
     _listening = true;
     if (_loadCatalogue) unawaited(_refreshTickers());
+    _registerDiscussionEmbedBridge();
+    CommunityDiscussionsRepositoryScope.listenable.addListener(
+      _syncBoundDiscussionsRepo,
+    );
+    _syncBoundDiscussionsRepo();
     // Subscribed once for the life of the process. Each repository's stream
     // replays its current value to a new listener, so the first three events
     // arrive synchronously enough that the graph is populated before the first
@@ -124,6 +143,101 @@ class AppLinkGraphService {
       _strategyList = items;
       _rebuild();
     });
+  }
+
+  void _registerDiscussionEmbedBridge() {
+    AppDiscussionEmbedRegistry.register(
+      lookup: _lookupDiscussionSummary,
+      fetch: _fetchDiscussionSummary,
+    );
+  }
+
+  AppDiscussionLinkSummary? _lookupDiscussionSummary(String id) {
+    final repo = CommunityDiscussionsRepositoryScope.active;
+    final CommunityDiscussion? disc = repo?.findById(id);
+    if (disc != null) {
+      return _toLinkSummary(repo!, disc);
+    }
+    return _graph.discussion(id);
+  }
+
+  Future<AppDiscussionLinkSummary?> _fetchDiscussionSummary(String id) async {
+    final repo = CommunityDiscussionsRepositoryScope.ensureActive(
+      autoFetch: false,
+    );
+    _syncBoundDiscussionsRepo();
+    final CommunityDiscussion? disc = await repo.fetchDiscussionById(id);
+    if (disc == null) return null;
+    _refreshDiscussionsFromRepo(repo);
+    return _toLinkSummary(repo, disc);
+  }
+
+  /// Lazily loads Community Topic Discussions into the shared link graph when
+  /// a trader opens a picker or links discussions from Notes / Journal /
+  /// Strategies / Copilot without adding eager startup egress.
+  Future<void> ensureDiscussionsLoaded({String? search}) async {
+    _listen();
+    final repo = CommunityDiscussionsRepositoryScope.ensureActive(
+      autoFetch: false,
+    );
+    _syncBoundDiscussionsRepo();
+    final bool hasQuery = search != null && search.trim().isNotEmpty;
+    if (!_discussionsRequested || repo.allDiscussions.isEmpty || hasQuery) {
+      _discussionsRequested = true;
+      try {
+        await repo.loadDiscussions(query: search);
+      } catch (_) {
+        // Keep any cached discussions usable when offline.
+      }
+      _refreshDiscussionsFromRepo(repo);
+    }
+  }
+
+  void _syncBoundDiscussionsRepo() {
+    final repo = CommunityDiscussionsRepositoryScope.active;
+    if (identical(repo, _boundDiscussionsRepo)) return;
+    _unbindDiscussionsRepo();
+    _boundDiscussionsRepo = repo;
+    if (repo != null) {
+      repo.addListener(_onDiscussionsRepoChanged);
+      _refreshDiscussionsFromRepo(repo);
+    }
+  }
+
+  void _unbindDiscussionsRepo() {
+    _boundDiscussionsRepo?.removeListener(_onDiscussionsRepoChanged);
+    _boundDiscussionsRepo = null;
+  }
+
+  void _onDiscussionsRepoChanged() {
+    final repo = _boundDiscussionsRepo;
+    if (repo == null) return;
+    _refreshDiscussionsFromRepo(repo);
+  }
+
+  AppDiscussionLinkSummary _toLinkSummary(
+    CommunityDiscussionsRepository repo,
+    CommunityDiscussion disc,
+  ) {
+    CommunityDiscussionReply? accepted;
+    if (disc.acceptedReplyId != null) {
+      for (final r in repo.repliesFor(disc.id)) {
+        if (r.id == disc.acceptedReplyId) {
+          accepted = r;
+          break;
+        }
+      }
+    }
+    return disc.toLinkSummary(acceptedReply: accepted);
+  }
+
+  void _refreshDiscussionsFromRepo(CommunityDiscussionsRepository repo) {
+    _discussionList = <AppDiscussionLinkSummary>[
+      for (final CommunityDiscussion d in repo.allDiscussions)
+        if (!d.isHiddenByModeration) _toLinkSummary(repo, d),
+    ];
+    _rebuild();
+    AppDiscussionEmbedRegistry.notifyChanged();
   }
 
   Future<void> _refreshTickers() async {
@@ -151,6 +265,7 @@ class AppLinkGraphService {
       journal: _journalList,
       strategies: _strategyList,
       tickers: _tickers,
+      discussions: _discussionList,
     );
     if (!_out.isClosed) _out.add(_graph);
   }
@@ -183,6 +298,17 @@ class AppLinkGraphService {
     // Normalised so `link(note→journal)` and `link(journal→note)` are one
     // operation. Twelve directional cases collapse to four pairs.
     final Set<AppLinkKind> pair = <AppLinkKind>{fromKind, toKind};
+
+    if (pair.contains(AppLinkKind.communityDiscussion)) {
+      final AppLinkKind ownerKind =
+          fromKind == AppLinkKind.communityDiscussion ? toKind : fromKind;
+      final String ownerId =
+          fromKind == AppLinkKind.communityDiscussion ? toId : fromId;
+      final String discussionId =
+          fromKind == AppLinkKind.communityDiscussion ? fromId : toId;
+      await _discussionLink(ownerKind, ownerId, discussionId, attach: attach);
+      return;
+    }
 
     if (pair.containsAll(<AppLinkKind>{
       AppLinkKind.note,
@@ -321,6 +447,21 @@ class AppLinkGraphService {
       case AppLinkKind.ticker:
       case AppLinkKind.aiCopilot:
         return;
+      case AppLinkKind.communityDiscussion:
+        if (attach) {
+          await EntityTickerLinksRepository.instance.recordLinks(
+            entityType: 'community_discussion',
+            entityId: ownerId,
+            tickers: <String>[symbol],
+            contextSource: 'manual',
+          );
+        } else {
+          await EntityTickerLinksRepository.instance.removeLinks(
+            entityType: 'community_discussion',
+            entityId: ownerId,
+            ticker: symbol,
+          );
+        }
       case AppLinkKind.communityPost:
         if (attach) {
           await EntityTickerLinksRepository.instance.recordLinks(
@@ -367,11 +508,75 @@ class AppLinkGraphService {
             .where((String s) => s.toUpperCase() != symbol)
             .toList(growable: false);
 
+  Future<void> _discussionLink(
+    AppLinkKind ownerKind,
+    String ownerId,
+    String discussionId, {
+    required bool attach,
+  }) async {
+    final AppDiscussionLinkSummary? summary = _lookupDiscussionSummary(
+      discussionId,
+    );
+    final String embedBlock = AppDeepLink.discussionEmbedMarkdown(
+      id: discussionId,
+      title: summary?.title ?? 'Topic Discussion #$discussionId',
+      discussionNumber: summary?.discussionNumber,
+    );
+
+    String updateContent(String current) {
+      if (attach) {
+        if (current.contains('alphajournal://discussion/$discussionId') ||
+            current.contains('/community/discussion/$discussionId')) {
+          return current;
+        }
+        final String trimmed = current.trimRight();
+        if (trimmed.isEmpty) return embedBlock.trimLeft();
+        return '$trimmed\n$embedBlock';
+      }
+      final RegExp linkLineRe = RegExp(
+        r'^\s*\[[^\]]*\]\((?:alphajournal://discussion/|https?://[^)\s]*alphajournal\.in/community/discussion/)'
+        '${RegExp.escape(discussionId)}'
+        r'(?:\?[^)\s]*)?\)\s*$',
+        multiLine: true,
+        caseSensitive: false,
+      );
+      return current
+          .replaceAll(linkLineRe, '')
+          .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+          .trim();
+    }
+
+    switch (ownerKind) {
+      case AppLinkKind.note:
+        final AppNote? note = await _notes.getById(ownerId);
+        if (note == null) return;
+        await _notes.update(note.copyWith(content: updateContent(note.content)));
+      case AppLinkKind.journal:
+        final AppTrade? trade = await _journal.getById(ownerId);
+        if (trade == null) return;
+        await _journal.update(
+          trade.copyWith(content: updateContent(trade.content)),
+        );
+      case AppLinkKind.strategy:
+        final AppStrategy? strategy = await _strategies.getById(ownerId);
+        if (strategy == null) return;
+        await _strategies.update(
+          strategy.copyWith(content: updateContent(strategy.content)),
+        );
+      default:
+        return;
+    }
+  }
+
   /// Only used by tests; the app-wide instance lives for the whole process.
   Future<void> dispose() async {
     await _noteSub?.cancel();
     await _journalSub?.cancel();
     await _strategySub?.cancel();
+    _unbindDiscussionsRepo();
+    CommunityDiscussionsRepositoryScope.listenable.removeListener(
+      _syncBoundDiscussionsRepo,
+    );
     _listening = false;
     await _out.close();
   }

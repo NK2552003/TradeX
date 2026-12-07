@@ -168,7 +168,7 @@ class UiDateRangePicker extends StatelessWidget {
       enabled: enabled,
       onTap: enabled ? () => _open(context) : null,
       builder: (BuildContext ctx, UiInteractiveState s) => Container(
-        height: size.height(ctx),
+        height: size.fieldHeight(ctx),
         padding: EdgeInsets.symmetric(horizontal: ctx.sp(theme.spacing.md)),
         decoration: BoxDecoration(
           color: enabled ? c.surface : c.surfaceMuted,

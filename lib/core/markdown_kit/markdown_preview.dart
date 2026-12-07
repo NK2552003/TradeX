@@ -6,10 +6,13 @@ import 'package:alphajournal/core/app-ui/models/app_models.dart';
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/core/linking/link_graph.dart';
 import 'package:alphajournal/core/markdown_kit/code_block.dart';
+import 'package:alphajournal/core/markdown_kit/discussion_embed_block.dart';
+import 'package:alphajournal/core/markdown_kit/hashtag_syntax.dart';
 import 'package:alphajournal/core/markdown_kit/html_block.dart';
 import 'package:alphajournal/core/markdown_kit/inline_balance.dart';
 import 'package:alphajournal/core/markdown_kit/markdown_outline.dart';
 import 'package:alphajournal/core/markdown_kit/math_syntax.dart';
+import 'package:alphajournal/core/markdown_kit/mention_syntax.dart';
 import 'package:alphajournal/core/markdown_kit/scrollable_table.dart';
 import 'package:alphajournal/core/markdown_kit/ticker_syntax.dart';
 import 'research/typing_cursor_syntax.dart';
@@ -36,6 +39,10 @@ class RichMarkdownPreview extends StatelessWidget {
     this.onOpenRef,
     this.onTapLink,
     this.onPromptTap,
+    this.onMentionTap,
+    this.onHashtagTap,
+    this.enableSocialTokens = false,
+    this.baseTextStyle,
     this.showTypingCursor = false,
     this.maxCollapsedChars,
   });
@@ -67,6 +74,20 @@ class RichMarkdownPreview extends StatelessWidget {
   /// Called when an interactive Perplexity card action triggers a follow-up prompt.
   final ValueChanged<String>? onPromptTap;
 
+  /// Called when an inline `@mention` is tapped (when [enableSocialTokens] or
+  /// [onMentionTap] is provided).
+  final ValueChanged<String>? onMentionTap;
+
+  /// Called when an inline `#hashtag` is tapped (when [enableSocialTokens] or
+  /// [onHashtagTap] is provided).
+  final ValueChanged<String>? onHashtagTap;
+
+  /// Enables inline `@mention` and `#hashtag` token parsing inside Markdown.
+  final bool enableSocialTokens;
+
+  /// Optional base body text style overriding the default paragraph style.
+  final TextStyle? baseTextStyle;
+
   /// Optional character limit for feed/card previews (Twitter/Instagram-style
   /// "Show more" / "Show less" fold). When null, renders the full document.
   final int? maxCollapsedChars;
@@ -87,6 +108,10 @@ class RichMarkdownPreview extends StatelessWidget {
         onOpenRef: onOpenRef,
         onTapLink: onTapLink,
         onPromptTap: onPromptTap,
+        onMentionTap: onMentionTap,
+        onHashtagTap: onHashtagTap,
+        enableSocialTokens: enableSocialTokens,
+        baseTextStyle: baseTextStyle,
       );
     }
     final bool dark = context.ui.brightness == Brightness.dark;
@@ -117,7 +142,10 @@ class RichMarkdownPreview extends StatelessWidget {
     final String source = normalizeHeadingBoundaries(
       neutralizeDanglingCustomMarkers(htmlProcessed),
     );
-    final MarkdownStyleSheet styleSheet = buildStyleSheet(context);
+    final MarkdownStyleSheet styleSheet = buildStyleSheet(
+      context,
+      baseTextStyle: baseTextStyle,
+    );
 
     final MarkdownOutlineController? outline = outlineController;
     if (outline == null) {
@@ -220,6 +248,14 @@ class RichMarkdownPreview extends StatelessWidget {
       Widget? child;
       if (piece.alertKind != null) {
         child = _buildAlertCallout(piece);
+      } else if (piece.discussionId != null) {
+        child = SelectionContainer.disabled(
+          child: DiscussionEmbedBlock(
+            discussionId: piece.discussionId!,
+            fallbackTitle: piece.discussionLabel,
+            onOpenRef: onOpenRef,
+          ),
+        );
       } else if (piece.isTable) {
         final md.Element? table = _parseSingleTable(piece.text);
         if (table != null) child = tableBuilder.buildTable(table);
@@ -268,6 +304,8 @@ class RichMarkdownPreview extends StatelessWidget {
     ScrollableTableBuilder tableBuilder,
     Map<String, HtmlNode> htmlRegistry,
   ) {
+    final bool parseMentions = enableSocialTokens || onMentionTap != null;
+    final bool parseHashtags = enableSocialTokens || onHashtagTap != null;
     return MarkdownBody(
       extensionSet: md.ExtensionSet.gitHubFlavored,
       shrinkWrap: shrinkWrap,
@@ -279,6 +317,8 @@ class RichMarkdownPreview extends StatelessWidget {
       inlineSyntaxes: <md.InlineSyntax>[
         if (showTypingCursor) TypingCursorSyntax(),
         TickerInlineSyntax(),
+        if (parseMentions) MentionInlineSyntax(),
+        if (parseHashtags) HashtagInlineSyntax(),
         MathBlockSyntax(),
         MathInlineSyntax(),
         HighlightMarkSyntax(),
@@ -287,6 +327,10 @@ class RichMarkdownPreview extends StatelessWidget {
       builders: <String, MarkdownElementBuilder>{
         if (showTypingCursor) 'typing_cursor': TypingCursorBuilder(),
         'ticker': TickerElementBuilder(onOpenRef: onOpenRef),
+        if (parseMentions)
+          'mention': MentionElementBuilder(onMentionTap: onMentionTap),
+        if (parseHashtags)
+          'hashtag': HashtagElementBuilder(onHashtagTap: onHashtagTap),
         'pre': RichCodeBlockBuilder(
           dark: dark,
           onOpenRef: onOpenRef,
@@ -353,32 +397,42 @@ class RichMarkdownPreview extends StatelessWidget {
     }
   }
 
-  static MarkdownStyleSheet buildStyleSheet(BuildContext context) {
+  static MarkdownStyleSheet buildStyleSheet(
+    BuildContext context, {
+    TextStyle? baseTextStyle,
+  }) {
     final colors = context.uiColors;
     final text = context.uiText;
+    final TextStyle bodyStyle = baseTextStyle ?? text.body;
     return MarkdownStyleSheet(
-      p: text.body,
+      p: bodyStyle,
       h1: text.heading.copyWith(
-        fontSize: 27,
+        fontSize: context.fs(27),
         fontWeight: FontWeight.w800,
         height: 1.35,
       ),
       h2: text.heading.copyWith(
-        fontSize: 22,
+        fontSize: context.fs(22),
         fontWeight: FontWeight.w700,
         height: 1.35,
       ),
-      h3: text.subheading.copyWith(fontSize: 18, fontWeight: FontWeight.w700),
-      h4: text.subheading.copyWith(fontSize: 16, fontWeight: FontWeight.w600),
+      h3: text.subheading.copyWith(
+        fontSize: context.fs(18),
+        fontWeight: FontWeight.w700,
+      ),
+      h4: text.subheading.copyWith(
+        fontSize: context.fs(16),
+        fontWeight: FontWeight.w600,
+      ),
       h5: text.bodyStrong,
       h6: text.bodyStrong.copyWith(color: colors.foregroundMuted),
-      em: text.body.copyWith(fontStyle: FontStyle.italic),
-      strong: text.body.copyWith(fontWeight: FontWeight.w700),
-      del: text.body.copyWith(
+      em: bodyStyle.copyWith(fontStyle: FontStyle.italic),
+      strong: bodyStyle.copyWith(fontWeight: FontWeight.w700),
+      del: bodyStyle.copyWith(
         decoration: TextDecoration.lineThrough,
         color: colors.foregroundMuted,
       ),
-      blockquote: text.body.copyWith(
+      blockquote: bodyStyle.copyWith(
         color: colors.foregroundMuted,
         fontStyle: FontStyle.italic,
       ),
@@ -460,15 +514,27 @@ class _SourcePiece {
     required this.isTable,
     this.alertKind,
     this.alertTitle,
+    this.discussionId,
+    this.discussionLabel,
   });
   final String text;
   final bool isTable;
   final String? alertKind;
   final String? alertTitle;
+  final String? discussionId;
+  final String? discussionLabel;
 }
 
 final RegExp _alertHeaderRow = RegExp(
   r'^ {0,3}>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+(.*))?$',
+  caseSensitive: false,
+);
+
+/// Standalone Markdown link or bare URL pointing at an AlphaJournal Community
+/// Topic Discussion (`alphajournal://discussion/<id>` or
+/// `https://community.alphajournal.in/community/discussion/<id>`).
+final RegExp _standaloneDiscussionLink = RegExp(
+  r'^ {0,3}(?:\[([^\]]+)\]\(((?:alphajournal://(?:open/)?discussion/|https?://[^)\s]*alphajournal\.in/community/discussions?/)[^)\s]+)\)|((?:alphajournal://(?:open/)?discussion/|https?://[^\s]*alphajournal\.in/community/discussions?/)[^\s]+))\s*$',
   caseSensitive: false,
 );
 
@@ -509,6 +575,32 @@ List<_SourcePiece> _extractTableBlocks(String source) {
     }
 
     if (!inFence) {
+      final RegExpMatch? discMatch = _standaloneDiscussionLink.firstMatch(line);
+      if (discMatch != null) {
+        final String? label = discMatch.group(1)?.trim();
+        final String rawUrl = (discMatch.group(2) ?? discMatch.group(3) ?? '')
+            .trim();
+        final Uri? uri = Uri.tryParse(rawUrl);
+        final ({AppLinkKind kind, String id})? parsed = uri == null
+            ? null
+            : AppDeepLink.target(uri);
+        if (parsed != null &&
+            parsed.kind == AppLinkKind.communityDiscussion &&
+            parsed.id.isNotEmpty) {
+          flushMarkdown();
+          pieces.add(
+            _SourcePiece(
+              text: line,
+              isTable: false,
+              discussionId: parsed.id,
+              discussionLabel: label?.replaceAll(r'\[', '[').replaceAll(r'\]', ']'),
+            ),
+          );
+          i++;
+          continue;
+        }
+      }
+
       final RegExpMatch? alertMatch = _alertHeaderRow.firstMatch(line);
       if (alertMatch != null) {
         flushMarkdown();
@@ -1003,6 +1095,10 @@ class _CollapsibleMarkdownPreview extends StatefulWidget {
     required this.onOpenRef,
     required this.onTapLink,
     required this.onPromptTap,
+    required this.onMentionTap,
+    required this.onHashtagTap,
+    required this.enableSocialTokens,
+    required this.baseTextStyle,
   });
 
   final int limit;
@@ -1014,6 +1110,10 @@ class _CollapsibleMarkdownPreview extends StatefulWidget {
   final void Function(AppLinkRef ref)? onOpenRef;
   final void Function(String text, String? href, String title)? onTapLink;
   final ValueChanged<String>? onPromptTap;
+  final ValueChanged<String>? onMentionTap;
+  final ValueChanged<String>? onHashtagTap;
+  final bool enableSocialTokens;
+  final TextStyle? baseTextStyle;
 
   @override
   State<_CollapsibleMarkdownPreview> createState() =>
@@ -1049,6 +1149,10 @@ class _CollapsibleMarkdownPreviewState
           onOpenRef: widget.onOpenRef,
           onTapLink: widget.onTapLink,
           onPromptTap: widget.onPromptTap,
+          onMentionTap: widget.onMentionTap,
+          onHashtagTap: widget.onHashtagTap,
+          enableSocialTokens: widget.enableSocialTokens,
+          baseTextStyle: widget.baseTextStyle,
         ),
         Align(
           alignment: Alignment.centerLeft,

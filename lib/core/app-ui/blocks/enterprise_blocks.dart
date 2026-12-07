@@ -635,7 +635,7 @@ class DeskLedgerBlock extends StatelessWidget {
                                         rows[r][col].label,
                                         style: ctx.uiText.caption.copyWith(
                                           color: c.foregroundMuted,
-                                          fontSize: 13,
+                                          fontSize: ctx.fs(13),
                                         ),
                                       ),
                                     ),
@@ -656,7 +656,7 @@ class DeskLedgerBlock extends StatelessWidget {
                                     color:
                                         rows[r][col].valueColor ?? c.foreground,
                                     fontWeight: FontWeight.w700,
-                                    fontSize: 28,
+                                    fontSize: ctx.fs(28),
                                     fontFeatures: const <FontFeature>[
                                       FontFeature.tabularFigures(),
                                     ],
@@ -673,7 +673,7 @@ class DeskLedgerBlock extends StatelessWidget {
                                       style: ctx.uiText.caption.copyWith(
                                         color: c.primary,
                                         fontWeight: FontWeight.w600,
-                                        fontSize: 13,
+                                        fontSize: ctx.fs(13),
                                       ),
                                     ),
                                   )
@@ -682,7 +682,7 @@ class DeskLedgerBlock extends StatelessWidget {
                                     rows[r][col].subtext!,
                                     style: ctx.uiText.caption.copyWith(
                                       color: c.foregroundMuted,
-                                      fontSize: 13,
+                                      fontSize: ctx.fs(13),
                                     ),
                                   ),
                               ],

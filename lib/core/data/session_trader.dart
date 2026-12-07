@@ -1,5 +1,6 @@
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/data/demo_data_source.dart';
+import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/auth/models/user_profile_model.dart';
 
 /// Parses the tier string stored on the profile into the design-system enum.
@@ -39,5 +40,6 @@ AppTrader appTraderFromProfile(
     riskMantra: profile.riskMantra,
     createdAt: profile.createdAt,
     postsCount: profile.postsCount,
+    isAdmin: profile.role == UserRole.userAdmin,
   );
 }

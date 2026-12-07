@@ -197,8 +197,6 @@ class _CurrencyCalculatorScreenState extends State<CurrencyCalculatorScreen> {
               value: _from,
               expand: true,
               searchable: true,
-              size: UiSize.sm,
-              density: UiDensity.compact,
               options: <UiOption<String>>[
                 for (final String c in codes)
                   UiOption<String>(
@@ -214,8 +212,6 @@ class _CurrencyCalculatorScreenState extends State<CurrencyCalculatorScreen> {
               value: _to,
               expand: true,
               searchable: true,
-              size: UiSize.sm,
-              density: UiDensity.compact,
               helperText: sameCurrency
                   ? 'Same currency on both sides — the rate is 1.'
                   : '${kCurrencyNames[_to] ?? _to} · rates as of ${_snapshot.date} (${_snapshot.source})',

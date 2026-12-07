@@ -43,13 +43,20 @@ class AppShareLinks {
                   AppLinkKind.journal => ['journal', ref.id],
                   AppLinkKind.strategy => ['strategies', ref.id],
                   AppLinkKind.communityPost => ['community', 'post', ref.id],
+                  AppLinkKind.communityDiscussion => [
+                    'community',
+                    'discussion',
+                    ref.id,
+                  ],
                   AppLinkKind.ticker => ['market', ref.id],
                   AppLinkKind.messageThread => ['messages', ref.id],
                   AppLinkKind.aiCopilot => ['ai_copilot'],
                 },
               ],
               queryParameters:
-                  ref.isPublicContext || ref.kind == AppLinkKind.communityPost
+                  ref.isPublicContext ||
+                      ref.kind == AppLinkKind.communityPost ||
+                      ref.kind == AppLinkKind.communityDiscussion
                   ? {'public': 'true'}
                   : null,
             ),
@@ -97,6 +104,10 @@ class AppShareLinks {
       'posts' ||
       'community' ||
       'communitypost' => AppLinkKind.communityPost,
+      'discussion' ||
+      'discussions' ||
+      'communitydiscussion' ||
+      'community_discussion' => AppLinkKind.communityDiscussion,
       'message' || 'messages' || 'thread' => AppLinkKind.messageThread,
       'ai' || 'copilot' => AppLinkKind.aiCopilot,
       _ => null,
@@ -106,7 +117,10 @@ class AppShareLinks {
         : (
             kind: kind,
             id: segments[1],
-            publicContext: publicContext || kind == AppLinkKind.communityPost,
+            publicContext:
+                publicContext ||
+                kind == AppLinkKind.communityPost ||
+                kind == AppLinkKind.communityDiscussion,
           );
   }
 }

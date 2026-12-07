@@ -440,4 +440,128 @@ test('index.html splash script performs one-shot cache-busted reload on WASM rej
   ready.win.alphajournalReady();
   ready.win.alphajournalStartupError('ERR_DART_RENDER');
   assert.equal(ready.reloadCalls.length, 0);
+  assert.equal(ready.win.__ajStartupReady, true);
+});
+
+test('flutter_bootstrap.js recovers from startup and repeated runtime webglcontextlost without reload loops or OAuth interruption', async () => {
+  function bootWithDoc({
+    href = 'https://app.alphajournal.in/workspace',
+    sessionInitial = {},
+    startupReady = false,
+  } = {}) {
+    const docListeners = {};
+    const reloads = [];
+    const startupErrors = [];
+    let overlayShown = 0;
+    const session = createMemoryStorage(sessionInitial);
+    const parsed = new URL(href);
+    const win = {
+      __ajStartupReady: startupReady,
+      location: {
+        href: parsed.href,
+        hostname: parsed.hostname,
+        replace: (u) => reloads.push(u),
+        reload: () => reloads.push('plain'),
+      },
+      alphajournalStartupError: (code) => startupErrors.push(code),
+      alphajournalWebGlRecovery: () => {
+        overlayShown++;
+      },
+      alphajournalUpdate: {
+        pruneStaleBuildStorage: () => false,
+        isOAuthCallbackUrl: (u) => /[?&#](code|id_token)=/.test(u),
+        reload: () => {
+          reloads.push('cache-busted');
+          return Promise.resolve(true);
+        },
+      },
+    };
+    const doc = {
+      addEventListener(name, fn) {
+        docListeners[name] = fn;
+      },
+    };
+    const timers = [];
+    vm.runInNewContext(bootstrapSource, {
+      window: win,
+      document: doc,
+      sessionStorage: session,
+      navigator: {},
+      _flutter: {
+        loader: {
+          load: ({ onEntrypointLoaded }) =>
+            onEntrypointLoaded({
+              initializeEngine: async () => ({
+                runApp: async () => {},
+              }),
+            }),
+        },
+      },
+      URL,
+      Date,
+      Promise,
+      console,
+      setTimeout: (fn, ms) => {
+        const entry = { fn, ms, cleared: false };
+        timers.push(entry);
+        return entry;
+      },
+      clearTimeout: (entry) => {
+        if (entry) entry.cleared = true;
+      },
+    });
+    return { win, docListeners, reloads, startupErrors, session, timers, get overlayShown() { return overlayShown; } };
+  }
+
+  // 1. Startup context loss cancelled by webglcontextrestored does not error.
+  const restored = bootWithDoc({ startupReady: false });
+  restored.docListeners.webglcontextlost({});
+  restored.docListeners.webglcontextrestored({});
+  for (const t of restored.timers) {
+    if (!t.cleared && t.ms === 1500) t.fn();
+  }
+  assert.deepEqual(restored.startupErrors, []);
+
+  // 2. Unrestored startup context loss reports ERR_WEBGL after grace period.
+  const startupLost = bootWithDoc({ startupReady: false });
+  startupLost.docListeners.webglcontextlost({});
+  for (const t of startupLost.timers) {
+    if (!t.cleared && t.ms === 1500) t.fn();
+  }
+  assert.deepEqual(startupLost.startupErrors, ['ERR_WEBGL']);
+
+  // 3. Single transient post-startup loss lets Flutter CanvasProvider recover cleanly.
+  const runtime = bootWithDoc({ startupReady: true });
+  runtime.docListeners.webglcontextlost({});
+  assert.equal(runtime.reloads.length, 0);
+  assert.equal(runtime.overlayShown, 0);
+
+  // 4. Second loss inside window triggers one-shot guarded reload.
+  runtime.docListeners.webglcontextlost({});
+  assert.deepEqual(runtime.reloads, ['cache-busted']);
+  assert.equal(runtime.session.getItem('aj_webgl_recovery_v1'), '1');
+
+  // 5. Repeat loss after session reload flag shows overlay instead of looping.
+  const repeat = bootWithDoc({
+    startupReady: true,
+    sessionInitial: { aj_webgl_recovery_v1: '1' },
+  });
+  repeat.docListeners.webglcontextlost({});
+  repeat.docListeners.webglcontextlost({});
+  assert.equal(repeat.reloads.length, 0);
+  assert.equal(repeat.overlayShown, 1);
+
+  // 6. Active OAuth callback never auto-reloads on context loss.
+  const oauth = bootWithDoc({
+    href: 'https://app.alphajournal.in/auth/callback?code=pkce_once',
+    startupReady: true,
+  });
+  oauth.docListeners.webglcontextlost({});
+  oauth.docListeners.webglcontextlost({});
+  assert.equal(oauth.reloads.length, 0);
+  assert.equal(oauth.overlayShown, 1);
+
+  // 7. index.html exposes showWebGlRecovery UI with ERR_WEBGL.
+  assert.match(indexHtml, /window\.alphajournalWebGlRecovery\s*=\s*showWebGlRecovery/);
+  assert.match(indexHtml, /Code: ERR_WEBGL/);
 });

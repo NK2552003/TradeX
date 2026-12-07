@@ -6,6 +6,44 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [1.0.0-beta.5] - 2026-12-07
+
+### Added
+
+- **Community Topic Discussions (GitHub Discussions-style trading forums):** Topic-scoped (`Discussions` tab in every Topic Hub) and global `Discussions` board supporting 6 trader categories (`Q&A`, `Trade Thesis`, `Strategy Lab`, `Macro Debate`, `Catalyst Tracker`, `Ideas & Desk`), author-verified **Accepted Answers** spotlight on Q&A threads, discussion & reply upvoting (`AppDiscussionUpvoteButton`), 2-level threaded replies with debate stance filters, Bull / Neutral / Bear **Community Consensus Meter** (`AppDiscussionConsensusMeter`), **Watch / Subscribe** alerts, moderator lock/close/pin controls, and canonical verified Universal Links (`https://community.alphajournal.in/community/discussion/<id>` and `alphajournal://discussion/<id>`).
+- **Feed ↔ Discussion Bridge & Universal Linking:** 1-click **Share to Post** from any Topic Discussion or standout Accepted Answer (embedding a live interactive `AppDiscussionShareCard` inside `CommunityComposerCard` and `CommunityPostCard`), **Promote to Topic Discussion** from a post author's options sheet, and universal inline Markdown discussion linking & live preview cards (`discussion_embed_block.dart`, `discussion_embed_registry.dart`, `CommunityDiscussionPicker`) across Notes, Journal, Strategies, Copilot, and Community views.
+- **Custom `#Tag` & Topic Creation + Live Server Autocomplete:** Normalized `public.community_tags` catalog and `public.community_post_tags` index, inline `+ Create #tag` action inside live `@mention` / `#tag` / `$ticker` autocomplete (`CommunityMentionAutocomplete`) across post, comment, and discussion composers, and rate-limited custom Topic creation (`create_or_get_community_topic`).
+- **Community Composer & Comment Upgrades:** Local draft persistence with non-intrusive restore/discard bar, automatic HTTPS link previews (`fetch-link-preview` Edge Function with SSRF & allowlist guards), multi-select polls with voted-option edit locking & UUID preservation, scheduled publishing (`pg_cron`), content warnings & NFA disclosures, reply-audience enforcement (`Everyone`, `Following`, `Mentioned`), and full comment edit / pin / delete lifecycle with `Replying to @handle` attribution.
+- **Custom Theme-Matched Desktop Window Chrome (macOS & Linux):** Frameless native window chrome with custom theme-synced titlebar and window controls (`AppDesktopWindowFrame`, `AppDesktopWindowBar` via `com.nk2552003.alphajournal/window_chrome` in `MainFlutterWindow.swift` and `my_application.cc`), live focus/maximize/fullscreen syncing, double-click zoom, 8-edge Linux resize dragging, and `#0D0C0B` initial startup background.
+- **Custom Community SVG Navigation Icon (`AppCommunityIcon`):** Pure-Dart 4-node network glyph matching `assets/icon/community-outline.svg` (unselected) and `assets/icon/community-filled.svg` (selected) wired across the desktop left sidebar rail, mobile/tablet `QuietDock` (`AppQuietDockIconOverlay`), landing preview dock, and web cross-subdomain skeleton veil.
+- **Verified Tier Badge on Left Sidebar User Avatar:** Added color-coded verified tick badge (`Admin`: red, `Pro`: orange, `Basic`: blue, `Free`: hidden) with surface cutout ring to the collapsed left-sidebar rail avatar and synced expanded `AppNavUserTile` badge colors.
+- **Android Adaptive Icons & Canonical Icon Generator:** Added `android/app/src/main/res/mipmap-anydpi-v26/ic_launcher{,_round}.xml` (Android 8+ adaptive + Android 13+ monochrome Material You themed icons) and `scripts/render_app_icons.dart` to regenerate raster masters directly from `AppLogoMark`.
+- **WebGL2 Context-Loss Recovery Guard:** Added non-looping `webglcontextlost` / `webglcontextrestored` handling in `web/flutter_bootstrap.js` and `web/index.html` (`Code: ERR_WEBGL`) that preserves single transient CanvasKit canvas recreation and active OAuth callbacks.
+- **Shared `app-ui` Components & Regression Coverage:** Exported `AppDiscussionUpvoteButton`, `AppDiscussionRowCard`, `AppDiscussionShareCard`, `AppDiscussionConsensusMeter`, `AppCommunityIcon`, `AppQuietDockIconOverlay`, and `AppDesktopWindowFrame` via `lib/core/app-ui/app_ui.dart`, backed by backend RLS/migration tests, Node startup/WebGL tests, and Flutter widget regression suites (`shell_and_discussions_polish_test.dart`, `desktop_window_bar_test.dart`, `ui_select_and_callout_test.dart`, `community_discussions_test.dart`, `discussion_linking_everywhere_test.dart`, `community_rendering_tags_and_interactions_test.dart`).
+
+### Changed
+
+- **Unified Brand Logo & App Icons Everywhere:** Replaced the legacy glossy glass/aurora icon across `assets/icon/`, `web/` (favicons, PWA icons, Google OAuth logo, `nav_transition.js` sidebar badge), Android mipmaps & notification status-bar icon (`ic_stat_alphajournal.xml`), iOS AppIcon (opaque sRGB), macOS HIG AppIcon, and Windows multi-size `app_icon.ico` with the canonical `AppLogoMark` design used in the left sidebar.
+- **Minimal Two-Tier Left Sidebar & Polished Surfaces:** Refined the desktop left sidebar into a `56px` primary icon rail + `252px` secondary sublist panel, redesigned responsive `UiCallout` / `UiToast` / `AppLiveNotificationBanner` layouts, and tightened dropdown arrow spacing in `UiSelect` / `UiSelectNative`.
+- **Desktop Settings Direct Sub-Section Entry:** On desktop (`> 1024px`), Settings now opens directly onto the active sub-section (`Profile` for Trader/Affiliate, `App settings` for Admin) with accurate breadcrumbs instead of repeating the chooser already shown in the secondary sidebar; mobile and tablet retain the overview list.
+- **Unified Global Header Icon Sizing:** Matched `AppTopBar` icon sizes to the desktop sidebar rail (`19px` responsive) and mobile/tablet `QuietDock` (`AppMobileDockMetrics.iconSize`) with aligned `32–36px` button extents and notification badge positioning.
+- **Responsive Community Discussions Toolbar:** Tailored mobile (`< 560px`), tablet (`560–819px`), and desktop (`>= 820px`) toolbars built on `context.uiText` Appearance tokens with an active-filter `Reset` button.
+- **Free-Tier-Only Upgrade Button:** Restricted the sidebar header and user-menu `Upgrade` CTA strictly to Free-tier customers (hidden on Basic, Pro, Affiliate, and Admin).
+- Bumped application version to `1.0.0-beta.5+6` (Android Google Play `versionCode: 6`) and synchronized `web/app-update.json` across all target platforms.
+- Added Appearance `Reduce Motion` toggle and cross-subdomain Appearance zoom / text-size / `NotoSans` synchronization across `*.alphajournal.in`.
+
+### Fixed
+
+- **Search Button "Page Not Found" & Dead Skeleton:** Replaced broken `/search` fallback routing on Settings, Calculators, Notifications, Affiliate, and Admin screens with the interactive global `AppCommandPalette` (`showDialog` on desktop, `UiDrawer` on mobile/tablet) and registered `search` and `notifications` as valid single-segment routes kept on the active subdomain.
+- **Community Initial Load "Loading workspace" Flash:** Made `AccountAccessGate` destination-aware (rendering `UiSkeleton.community()` on Community routes and `community.*` hosts) and guarded persisted `'workspace'` restoration on `community.*` hosts during initial login/load.
+- **Mobile/Tablet Discussions Appearance, Inset & Narrow Overflow:** Added floating header top safe-area clearance on `CommunityDiscussionsBoardView` and `CommunityDiscussionDetailView`, removed hardcoded `fontSize` overrides so Appearance scaling applies cleanly, and fixed a `36px` author-row overflow at `320px` width in `AppDiscussionRowCard`.
+- **Discussion Composer Desktop Trade Setup Layout:** Fixed unbounded `Expanded` / `UiField` constraints on desktop trade setup inputs.
+- **Reduced GPU Blur Framebuffer Pressure:** Grouped `QuietDock` quick-grid and landing preview FAB backdrop blurs with `BackdropGroup` / `BackdropFilter.grouped` and guarded degenerate `0`-sigma blurs in `UiDialog` and landing scrims to reduce WebGL2/GLES3 shader and framebuffer load.
+- **Desktop Post Overlay `•••` Dropdown Positioning:** Resolved trigger coordinates and viewport clamping inside `UiDropdownMenu`, `UiPopover`, and `UiSelect` in the target `Overlay` coordinate space so comment/post option menus inside desktop side-sheet overlays open directly above the trigger instead of shifting onto the background feed pane.
+- **Desktop Floating Notifications Overlay & Smooth Fade Transitions:** Restored floating outer padding (`theme.spacing.md`) and all-corner `theme.radii.xl` rounding on desktop/tablet `AppNotificationsOverlay`, and added smooth `FadeTransition` + subtle glide/scale enter & exit animations honoring `Reduce Motion`.
+- **Mobile Notification Overlay Appearance Parity:** Ensured mobile `AppNotificationsOverlay`, `AppLiveNotificationBanner`, and `AppCompactBottomSheet` inherit Appearance zoom, text size, `NotoSans` typography, and `Reduce Motion` settings cleanly.
+- **Markdown & Social Token Rendering:** Unified Markdown + `@mention` + `#hyphen-tag` + `$TICKER` (`$M&M`, `$BAJFINANCE.NS`) rendering while protecting email addresses (`trader@gmail.com`) from false mentions and currency ranges (`$100-$120`) from false LaTeX math parsing.
+
 ## [1.0.0-beta.4] - 2026-12-06
 
 ### Added
@@ -198,6 +236,9 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 Release notes must describe user-visible impact in plain language, identify migrations/entitlement/rollout requirements, avoid secrets and private advisory details, and state any rollback, compatibility, or minimum-version requirement.
 
-[Unreleased]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta.2...HEAD
+[Unreleased]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta.5...HEAD
+[1.0.0-beta.5]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta.4...v1.0.0-beta.5
+[1.0.0-beta.4]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta.3...v1.0.0-beta.4
+[1.0.0-beta.3]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta.2...v1.0.0-beta.3
 [1.0.0-beta.2]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta...v1.0.0-beta.2
 [1.0.0-beta]: https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta

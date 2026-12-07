@@ -276,6 +276,23 @@ void main() {
 
   group('Community Broadcast feed events', () {
     test(
+      'post_engagement pings are accepted without queuing phantom new posts',
+      () {
+        final repo = CommunityRepository();
+        addTearDown(repo.dispose);
+        repo.handleBroadcastPostEvent(
+          event: CommunityRepository.feedBroadcastPostEngagementEvent,
+          payload: <String, dynamic>{
+            'payload': <String, dynamic>{
+              'id': '00000000-0000-4000-8000-000000009991',
+            },
+          },
+        );
+        expect(repo.pendingNewPostsCount, 0);
+      },
+    );
+
+    test(
       'handleBroadcastPostEvent queues published posts and clears deleted posts',
       () {
         final repo = CommunityRepository();

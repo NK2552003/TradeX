@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
+import 'community_discussion_models.dart';
+
+export 'community_discussion_models.dart';
 
 // ---------------------------------------------------------------------------
 // Author
@@ -186,6 +189,9 @@ class CommunityTradeSetup {
     this.rMultiple,
     this.pnl,
     this.isWin,
+    this.instrumentType,
+    this.catalyst,
+    this.timeframe,
     this.candles = const <UiCandle>[],
     this.candlesFromImage = false,
   });
@@ -201,6 +207,9 @@ class CommunityTradeSetup {
   final String? rMultiple;
   final String? pnl;
   final bool? isWin;
+  final String? instrumentType;
+  final String? catalyst;
+  final String? timeframe;
   final List<UiCandle> candles;
   final bool candlesFromImage;
 
@@ -216,6 +225,9 @@ class CommunityTradeSetup {
     String? rMultiple,
     String? pnl,
     bool? isWin,
+    String? instrumentType,
+    String? catalyst,
+    String? timeframe,
     List<UiCandle>? candles,
     bool? candlesFromImage,
   }) {
@@ -229,6 +241,9 @@ class CommunityTradeSetup {
       rMultiple: rMultiple ?? this.rMultiple,
       pnl: pnl ?? this.pnl,
       isWin: isWin ?? this.isWin,
+      instrumentType: instrumentType ?? this.instrumentType,
+      catalyst: catalyst ?? this.catalyst,
+      timeframe: timeframe ?? this.timeframe,
       candles: candles ?? this.candles,
       candlesFromImage: candlesFromImage ?? this.candlesFromImage,
     );
@@ -244,14 +259,109 @@ class CommunityLinkPreview {
   const CommunityLinkPreview({
     required this.title,
     required this.domain,
+    this.url,
     this.imageUrl,
     this.description,
   });
 
   final String title;
   final String domain;
+  final String? url;
   final String? imageUrl;
   final String? description;
+
+  String get effectiveUrl {
+    final String? explicit = url?.trim();
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    return domain.startsWith('http://') || domain.startsWith('https://')
+        ? domain
+        : 'https://$domain';
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'title': title,
+    'domain': domain,
+    if (url != null && url!.trim().isNotEmpty) 'url': url!.trim(),
+    if (imageUrl != null && imageUrl!.trim().isNotEmpty)
+      'image_url': imageUrl!.trim(),
+    if (description != null && description!.trim().isNotEmpty)
+      'description': description!.trim(),
+  };
+
+  static CommunityLinkPreview? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final map = Map<String, dynamic>.from(raw);
+    final domain = map['domain']?.toString().trim() ?? '';
+    final url = map['url']?.toString().trim();
+    final title = map['title']?.toString().trim() ?? '';
+    if (domain.isEmpty && (url == null || url.isEmpty)) return null;
+    final effectiveDomain = domain.isNotEmpty
+        ? domain
+        : (Uri.tryParse(url!)?.host.replaceFirst(RegExp(r'^www\.'), '') ?? url);
+    return CommunityLinkPreview(
+      title: title.isNotEmpty ? title : effectiveDomain,
+      domain: effectiveDomain,
+      url: url?.isNotEmpty == true ? url : null,
+      imageUrl: map['image_url']?.toString().trim().isNotEmpty == true
+          ? map['image_url'].toString().trim()
+          : null,
+      description: map['description']?.toString().trim().isNotEmpty == true
+          ? map['description'].toString().trim()
+          : null,
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Community Hashtag Directory Item
+// ---------------------------------------------------------------------------
+
+/// A normalized `#hashtag` entry from `public.community_tags`.
+@immutable
+class CommunityTag {
+  const CommunityTag({
+    required this.slug,
+    required this.displayName,
+    this.category = 'general',
+    this.usageCount = 0,
+    this.isFeatured = false,
+  });
+
+  final String slug;
+  final String displayName;
+  final String category;
+  final int usageCount;
+  final bool isFeatured;
+
+  static String sanitizeDisplayName(String raw) {
+    final cleaned = raw
+        .trim()
+        .replaceFirst(RegExp(r'^[#\$]+'), '')
+        .replaceAll(RegExp(r'[^A-Za-z0-9_\-]'), '')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    if (cleaned.length > 40) return cleaned.substring(0, 40);
+    return cleaned;
+  }
+
+  static String normalizeSlug(String raw) =>
+      sanitizeDisplayName(raw).toLowerCase();
+
+  static const List<CommunityTag> curatedDefaults = <CommunityTag>[
+    CommunityTag(slug: 'breakout', displayName: 'Breakout', category: 'technical', isFeatured: true),
+    CommunityTag(slug: 'priceaction', displayName: 'PriceAction', category: 'technical', isFeatured: true),
+    CommunityTag(slug: 'swingtrading', displayName: 'SwingTrading', category: 'style', isFeatured: true),
+    CommunityTag(slug: 'optionstrading', displayName: 'OptionsTrading', category: 'derivatives', isFeatured: true),
+    CommunityTag(slug: 'optionsselling', displayName: 'OptionsSelling', category: 'derivatives', isFeatured: true),
+    CommunityTag(slug: 'riskmanagement', displayName: 'RiskManagement', category: 'discipline', isFeatured: true),
+    CommunityTag(slug: 'riskreward', displayName: 'RiskReward', category: 'discipline', isFeatured: true),
+    CommunityTag(slug: 'nifty50', displayName: 'Nifty50', category: 'india', isFeatured: true),
+    CommunityTag(slug: 'banknifty', displayName: 'BankNifty', category: 'india', isFeatured: true),
+    CommunityTag(slug: 'earningsplay', displayName: 'EarningsPlay', category: 'fundamentals', isFeatured: true),
+    CommunityTag(slug: 'scalping', displayName: 'Scalping', category: 'style', isFeatured: true),
+    CommunityTag(slug: 'crypto', displayName: 'Crypto', category: 'digital_assets', isFeatured: true),
+    CommunityTag(slug: 'macro', displayName: 'Macro', category: 'macro', isFeatured: true),
+    CommunityTag(slug: 'journaling', displayName: 'Journaling', category: 'discipline', isFeatured: true),
+  ];
 }
 
 // ---------------------------------------------------------------------------
@@ -363,34 +473,42 @@ class CommunityTopic {
     required this.name,
     this.emoji = '📈',
     this.description = '',
+    this.category = 'markets',
     this.membersCount = 0,
     this.postsCount = 0,
     this.isJoined = false,
+    this.isVerified = false,
   });
 
   final String slug;
   final String name;
   final String emoji;
   final String description;
+  final String category;
   final int membersCount;
   final int postsCount;
   final bool isJoined;
+  final bool isVerified;
 
   CommunityTopic copyWith({
     String? name,
     String? emoji,
     String? description,
+    String? category,
     int? membersCount,
     int? postsCount,
     bool? isJoined,
+    bool? isVerified,
   }) => CommunityTopic(
     slug: slug,
     name: name ?? this.name,
     emoji: emoji ?? this.emoji,
     description: description ?? this.description,
+    category: category ?? this.category,
     membersCount: membersCount ?? this.membersCount,
     postsCount: postsCount ?? this.postsCount,
     isJoined: isJoined ?? this.isJoined,
+    isVerified: isVerified ?? this.isVerified,
   );
 
   static String normalizeSlug(String raw) {
@@ -564,8 +682,12 @@ class CommunityPollOption {
   final String text;
   final int votes;
 
-  CommunityPollOption copyWith({int? votes}) =>
-      CommunityPollOption(id: id, text: text, votes: votes ?? this.votes);
+  CommunityPollOption copyWith({String? text, int? votes}) =>
+      CommunityPollOption(
+        id: id,
+        text: text ?? this.text,
+        votes: votes ?? this.votes,
+      );
 }
 
 /// An interactive poll attached to a community post.
@@ -762,6 +884,10 @@ class CommunityPost {
     this.reposted = false,
     this.bookmarked = false,
     this.quoted,
+    this.quotedDiscussionId,
+    this.quotedDiscussionReplyId,
+    this.quotedDiscussion,
+    this.promotedDiscussionId,
     this.attachment,
     this.poll,
     this.videoUrl,
@@ -772,6 +898,11 @@ class CommunityPost {
     this.isEdited = false,
     this.editedAt,
     this.scheduledFor,
+    this.publishStatus = 'published',
+    this.contentWarning,
+    this.isNfaDisclosed = false,
+    this.threadRootId,
+    this.threadPosition = 0,
     this.moderationStatus = 'approved',
   });
 
@@ -811,6 +942,18 @@ class CommunityPost {
   /// A post this one is quoting.
   final CommunityPost? quoted;
 
+  /// Optional linked Topic Discussion shared onto this feed post.
+  final String? quotedDiscussionId;
+
+  /// Optional standout Discussion reply quoted alongside [quotedDiscussionId].
+  final String? quotedDiscussionReplyId;
+
+  /// Embedded preview of the shared Topic Discussion.
+  final CommunityDiscussionSummary? quotedDiscussion;
+
+  /// If this feed post was promoted into a structured Topic Discussion, its ID.
+  final String? promotedDiscussionId;
+
   /// An attached Writing Desk record.
   final AppWritingPostAttachment? attachment;
 
@@ -839,8 +982,51 @@ class CommunityPost {
   /// If scheduled, the planned publish timestamp.
   final DateTime? scheduledFor;
 
+  /// Lifecycle status ('draft', 'scheduled', 'published').
+  final String publishStatus;
+
+  /// Optional spoiler / content warning label hiding sensitive content until tapped.
+  final String? contentWarning;
+
+  /// Whether the author attached an explicit Not Financial Advice (NFA) disclosure.
+  final bool isNfaDisclosed;
+
+  /// Optional root post ID for multi-post threads.
+  final String? threadRootId;
+
+  /// Zero-based position inside a multi-post thread.
+  final int threadPosition;
+
   /// Moderation review status ('approved', 'pending', 'rejected').
   final String moderationStatus;
+
+  bool get isScheduled => publishStatus.trim().toLowerCase() == 'scheduled';
+
+  /// Evaluates client-side reply eligibility matching the database trigger
+  /// `private.enforce_comment_reply_audience()`.
+  bool canUserReply({
+    required String userId,
+    String? userHandle,
+    bool isFollowedByAuthor = false,
+  }) {
+    if (userId.isNotEmpty && userId == author.id) return true;
+    switch (replyAudience) {
+      case CommunityReplyAudience.everyone:
+        return true;
+      case CommunityReplyAudience.following:
+        return isFollowedByAuthor;
+      case CommunityReplyAudience.mentioned:
+        final clean = (userHandle ?? '')
+            .trim()
+            .replaceFirst(RegExp(r'^@+'), '')
+            .toLowerCase();
+        if (clean.isEmpty) return false;
+        return RegExp(
+          '(?:^|[^A-Za-z0-9_.-])@${RegExp.escape(clean)}(?![A-Za-z0-9_.-])',
+          caseSensitive: false,
+        ).hasMatch(body);
+    }
+  }
 
   /// Returns true when this post is awaiting moderator approval.
   bool get isPendingApproval =>
@@ -907,10 +1093,25 @@ class CommunityPost {
     bool clearTradeSetup = false,
     CommunityPost? quoted,
     bool clearQuoted = false,
+    String? quotedDiscussionId,
+    String? quotedDiscussionReplyId,
+    CommunityDiscussionSummary? quotedDiscussion,
+    bool clearQuotedDiscussion = false,
+    String? promotedDiscussionId,
     String? videoUrl,
     bool clearVideoUrl = false,
     CommunityAudioAttachment? audioAttachment,
     bool clearAudioAttachment = false,
+    CommunityLinkPreview? linkPreview,
+    bool clearLinkPreview = false,
+    DateTime? scheduledFor,
+    bool clearScheduledFor = false,
+    String? publishStatus,
+    String? contentWarning,
+    bool clearContentWarning = false,
+    bool? isNfaDisclosed,
+    String? threadRootId,
+    int? threadPosition,
     String? moderationStatus,
   }) => CommunityPost(
     id: id,
@@ -926,7 +1127,7 @@ class CommunityPost {
     tags: tags ?? this.tags,
     topic: clearTopic ? null : (topic ?? this.topic),
     tradeSetup: clearTradeSetup ? null : (tradeSetup ?? this.tradeSetup),
-    linkPreview: linkPreview,
+    linkPreview: clearLinkPreview ? null : (linkPreview ?? this.linkPreview),
     imageUrl: imageUrls == null
         ? imageUrl
         : (imageUrls.isEmpty ? null : imageUrls.first),
@@ -946,6 +1147,16 @@ class CommunityPost {
     reposted: reposted ?? this.reposted,
     bookmarked: bookmarked ?? this.bookmarked,
     quoted: clearQuoted ? null : (quoted ?? this.quoted),
+    quotedDiscussionId: clearQuotedDiscussion
+        ? null
+        : (quotedDiscussionId ?? this.quotedDiscussionId),
+    quotedDiscussionReplyId: clearQuotedDiscussion
+        ? null
+        : (quotedDiscussionReplyId ?? this.quotedDiscussionReplyId),
+    quotedDiscussion: clearQuotedDiscussion
+        ? null
+        : (quotedDiscussion ?? this.quotedDiscussion),
+    promotedDiscussionId: promotedDiscussionId ?? this.promotedDiscussionId,
     attachment: clearAttachment ? null : (attachment ?? this.attachment),
     poll: clearPoll ? null : (poll ?? this.poll),
     videoUrl: clearVideoUrl ? null : (videoUrl ?? this.videoUrl),
@@ -955,7 +1166,14 @@ class CommunityPost {
     isDeskAlert: isDeskAlert,
     isEdited: isEdited ?? this.isEdited,
     editedAt: editedAt ?? this.editedAt,
-    scheduledFor: scheduledFor,
+    scheduledFor: clearScheduledFor ? null : (scheduledFor ?? this.scheduledFor),
+    publishStatus: publishStatus ?? this.publishStatus,
+    contentWarning: clearContentWarning
+        ? null
+        : (contentWarning ?? this.contentWarning),
+    isNfaDisclosed: isNfaDisclosed ?? this.isNfaDisclosed,
+    threadRootId: threadRootId ?? this.threadRootId,
+    threadPosition: threadPosition ?? this.threadPosition,
     moderationStatus: moderationStatus ?? this.moderationStatus,
   );
 }
@@ -972,6 +1190,8 @@ class CommunityComment {
     required this.author,
     required this.body,
     required this.createdAt,
+    this.editedAt,
+    this.isPinned = false,
     this.likes = 0,
     this.liked = false,
     this.replies = const <CommunityComment>[],
@@ -986,6 +1206,8 @@ class CommunityComment {
   final CommunityAuthor author;
   final String body;
   final DateTime createdAt;
+  final DateTime? editedAt;
+  final bool isPinned;
   final int likes;
   final bool liked;
   final List<CommunityComment> replies;
@@ -994,6 +1216,7 @@ class CommunityComment {
   final String? userReaction;
   final List<String> reactions;
 
+  bool get isEdited => editedAt != null;
   bool get isLiked => liked;
 
   /// Returns the unique ordered list of emoji reactions to display on the badge.
@@ -1019,6 +1242,9 @@ class CommunityComment {
 
   CommunityComment copyWith({
     CommunityAuthor? author,
+    String? body,
+    DateTime? editedAt,
+    bool? isPinned,
     int? likes,
     bool? liked,
     List<CommunityComment>? replies,
@@ -1030,8 +1256,10 @@ class CommunityComment {
     id: id,
     postId: postId,
     author: author ?? this.author,
-    body: body,
+    body: body ?? this.body,
     createdAt: createdAt,
+    editedAt: editedAt ?? this.editedAt,
+    isPinned: isPinned ?? this.isPinned,
     likes: likes ?? this.likes,
     liked: liked ?? this.liked,
     replies: replies ?? this.replies,
@@ -1122,6 +1350,10 @@ enum CommunityNotificationType {
   recordComment,
   recordReply,
   recordLike,
+  discussionReply,
+  discussionAcceptedAnswer,
+  discussionMention,
+  discussionShared,
   signal,
   priceAlert,
   watchlistMover,
@@ -1168,6 +1400,10 @@ enum CommunityNotificationType {
     recordComment => 'record_comment',
     recordReply => 'record_reply',
     recordLike => 'record_like',
+    discussionReply => 'discussion_reply',
+    discussionAcceptedAnswer => 'discussion_accepted_answer',
+    discussionMention => 'discussion_mention',
+    discussionShared => 'discussion_shared',
     signal => 'signal',
     priceAlert => 'price_alert',
     watchlistMover => 'watchlist_mover',
@@ -1219,6 +1455,10 @@ enum CommunityNotificationType {
       'record_comment' => recordComment,
       'record_reply' => recordReply,
       'record_like' => recordLike,
+      'discussion_reply' => discussionReply,
+      'discussion_accepted_answer' => discussionAcceptedAnswer,
+      'discussion_mention' => discussionMention,
+      'discussion_shared' => discussionShared,
       'signal' => signal,
       'price_alert' => priceAlert,
       'watchlist_mover' || 'volume_spike' => watchlistMover,
@@ -1242,6 +1482,7 @@ enum CommunityNotificationType {
       _ when normalized.endsWith('_milestone') => milestone,
       _ when normalized.startsWith('admin_') => adminQueue,
       _ when normalized.startsWith('live_room_') => liveRoomStarted,
+      _ when normalized.startsWith('discussion_') => discussionReply,
       _ when normalized.startsWith('follower_') => followerPost,
       _ => system,
     };
@@ -1276,8 +1517,23 @@ enum CommunityNotificationType {
     _ => false,
   };
 
+  bool get isDiscussionAlert => switch (this) {
+    discussionReply ||
+    discussionAcceptedAnswer ||
+    discussionMention ||
+    discussionShared => true,
+    _ => false,
+  };
+
   bool get isReplyOrMention => switch (this) {
-    comment || reply || mention || recordComment || recordReply => true,
+    comment ||
+    reply ||
+    mention ||
+    recordComment ||
+    recordReply ||
+    discussionReply ||
+    discussionMention ||
+    discussionAcceptedAnswer => true,
     _ => false,
   };
 
@@ -1341,6 +1597,19 @@ class CommunityNotificationItem {
   bool get isArchived => archivedAt != null;
   String? get thumbnailUrl => imageUrl ?? postImageUrl;
 
+  /// Resolved topic discussion identifier when this notification targets a
+  /// GitHub-style Community Discussion thread.
+  String? get discussionId {
+    final fromData = data['discussion_id']?.toString().trim();
+    if (fromData != null && fromData.isNotEmpty) return fromData;
+    final kind = targetKind?.trim().toLowerCase();
+    if (kind == 'community_discussion' || kind == 'discussion') {
+      final tid = targetId?.trim();
+      if (tid != null && tid.isNotEmpty) return tid;
+    }
+    return null;
+  }
+
   CommunityNotificationItem copyWith({
     String? id,
     CommunityAuthor? actor,
@@ -1403,6 +1672,11 @@ class CommunityNotificationItem {
     CommunityNotificationType.reply ||
     CommunityNotificationType.recordComment ||
     CommunityNotificationType.recordReply => Icons.chat_bubble_rounded,
+    CommunityNotificationType.discussionReply => Icons.forum_rounded,
+    CommunityNotificationType.discussionAcceptedAnswer =>
+      Icons.check_circle_rounded,
+    CommunityNotificationType.discussionMention => Icons.alternate_email_rounded,
+    CommunityNotificationType.discussionShared => Icons.share_rounded,
     CommunityNotificationType.repost => Icons.repeat_rounded,
     CommunityNotificationType.follow ||
     CommunityNotificationType.followBack => Icons.person_add_rounded,
@@ -1451,6 +1725,13 @@ class CommunityNotificationItem {
     CommunityNotificationType.reply => 'replied to your thread',
     CommunityNotificationType.recordComment => 'commented on your shared record',
     CommunityNotificationType.recordReply => 'replied on your shared record',
+    CommunityNotificationType.discussionReply => 'replied in a discussion',
+    CommunityNotificationType.discussionAcceptedAnswer =>
+      'marked your reply as Accepted Answer',
+    CommunityNotificationType.discussionMention =>
+      'mentioned you in a discussion',
+    CommunityNotificationType.discussionShared =>
+      'shared your discussion to the feed',
     CommunityNotificationType.repost => 'reposted your setup',
     CommunityNotificationType.follow => 'followed you',
     CommunityNotificationType.followBack => 'followed you back',

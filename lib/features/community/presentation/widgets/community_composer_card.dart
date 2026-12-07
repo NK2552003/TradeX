@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart' hide CommunityPostCard;
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
+import 'package:alphajournal/features/community/data/community_discussions_repository.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import '../../data/community_writing_assistant.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
@@ -20,9 +21,12 @@ import 'package:alphajournal/features/community/presentation/widgets/community_a
 import 'package:alphajournal/features/community/presentation/widgets/community_attachment_tile.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_audio_attachment_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_composer_pickers.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_discussion_picker.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_mention_autocomplete.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_post_card.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_link_preview_tile.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_quote_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_schedule_dialog.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_video_player_card.dart';
@@ -65,6 +69,7 @@ class CommunityComposerCard extends StatefulWidget {
         "What's happening? Share a setup, thesis, or trading lesson…",
     this.onPostCreated,
     this.quotedPost,
+    this.initialSharedDiscussion,
     this.postToEdit,
     this.initialTopic,
     this.onClose,
@@ -82,6 +87,7 @@ class CommunityComposerCard extends StatefulWidget {
   final String hintText;
   final VoidCallback? onPostCreated;
   final CommunityPost? quotedPost;
+  final CommunityDiscussionSummary? initialSharedDiscussion;
   final CommunityPost? postToEdit;
   final String? initialTopic;
   final VoidCallback? onClose;
@@ -125,6 +131,9 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
   // ---- Linked / Quoted community post --------------------------------------
   CommunityPost? _linkedQuotedPost;
 
+  // ---- Shared Topic Discussion reference card ------------------------------
+  CommunityDiscussionSummary? _sharedDiscussion;
+
   // ---- Attached Video (YouTube, Vimeo, Dailymotion, Twitch, MP4/WebM) ------
   String? _videoUrl;
 
@@ -149,6 +158,13 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
   String? _conviction;
   DateTime? _scheduledFor;
   CommunityReplyAudience _replyAudience = CommunityReplyAudience.everyone;
+  CommunityLinkPreview? _linkPreview;
+  String? _dismissedPreviewUrl;
+  Timer? _linkPreviewDebounce;
+  String? _contentWarning;
+  bool _isNfaDisclosed = false;
+  Timer? _draftSaveTimer;
+  Map<String, dynamic>? _pendingDraft;
 
   static const Map<String, String> _timeframeToTag = <String, String>{
     '15m Scalp': '15mScalp',
@@ -179,6 +195,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
   final TextEditingController _pollQuestionCtrl = TextEditingController();
   final List<TextEditingController> _pollOptionControllers =
       <TextEditingController>[TextEditingController(), TextEditingController()];
+  final List<String?> _pollOptionIds = <String?>[null, null];
   Duration _pollDuration = const Duration(hours: 24);
   bool _pollAllowMultiple = false;
 
@@ -197,15 +214,6 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
     'BTC',
     'TSLA',
     'GOLD',
-  ];
-
-  static const List<String> _trendingHashtags = <String>[
-    'Breakout',
-    'PriceAction',
-    'OptionsSelling',
-    'EarningsPlay',
-    'RiskManagement',
-    'Scalping',
   ];
 
   static const List<({String title, IconData icon, String text})> _templates = [
@@ -257,14 +265,159 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
   void initState() {
     super.initState();
     _activeMode = widget.initialMode;
+    _sharedDiscussion = widget.initialSharedDiscussion;
     if (widget.initialTopic != null && widget.initialTopic!.trim().isNotEmpty) {
       _selectedTopic = widget.initialTopic!.trim();
+    } else if (_sharedDiscussion != null &&
+        _sharedDiscussion!.topicName.trim().isNotEmpty) {
+      _selectedTopic = _sharedDiscussion!.topicName.trim();
     }
     _initFromPostToEdit();
+    if (widget.postToEdit == null) {
+      unawaited(_restoreLocalDraft());
+    }
     _bodyCtrl.addListener(_onBodyChanged);
     _setupEntryCtrl.addListener(_onSetupPricesChanged);
     _setupSlCtrl.addListener(_onSetupPricesChanged);
     _setupTargetCtrl.addListener(_onSetupPricesChanged);
+  }
+
+  String get _draftStorageKey =>
+      'alphajournal_community_composer_draft_${widget.author.id}';
+
+  Future<void> _restoreLocalDraft() async {
+    if (widget.postToEdit != null || _bodyCtrl.text.isNotEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_draftStorageKey);
+      if (raw == null || raw.trim().isEmpty || !mounted) return;
+      final map = jsonDecode(raw);
+      if (map is! Map) return;
+      final normalized = Map<String, dynamic>.from(map);
+      final savedBody = normalized['body']?.toString() ?? '';
+      final savedTags = (normalized['tags'] as List? ?? const [])
+          .map((e) => e.toString())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      final savedTickers = (normalized['tickers'] as List? ?? const [])
+          .map((e) => e.toString())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      if (savedBody.trim().isEmpty &&
+          savedTags.isEmpty &&
+          savedTickers.isEmpty) {
+        return;
+      }
+      if (!mounted ||
+          _bodyCtrl.text.isNotEmpty ||
+          _tickers.isNotEmpty ||
+          _tags.isNotEmpty) {
+        return;
+      }
+      setState(() => _pendingDraft = normalized);
+    } catch (_) {}
+  }
+
+  void _applyPendingDraft() {
+    final map = _pendingDraft;
+    if (map == null) return;
+    final savedBody = map['body']?.toString() ?? '';
+    final savedTags = (map['tags'] as List? ?? const [])
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final savedTickers = (map['tickers'] as List? ?? const [])
+        .map((e) => e.toString())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final savedTopic = map['topic']?.toString();
+    final savedCw = map['content_warning']?.toString();
+    final savedNfa = map['is_nfa_disclosed'] == true;
+    setState(() {
+      _pendingDraft = null;
+      _bodyCtrl.text = savedBody;
+      _body = savedBody;
+      for (final t in savedTickers) {
+        if (!_tickers.contains(t)) _tickers.add(t);
+      }
+      for (final tag in savedTags) {
+        if (!_tags.contains(tag)) _tags.add(tag);
+      }
+      if ((_selectedTopic == null || _selectedTopic!.isEmpty) &&
+          savedTopic != null &&
+          savedTopic.isNotEmpty) {
+        _selectedTopic = savedTopic;
+      }
+      if (savedCw != null && savedCw.isNotEmpty) {
+        _contentWarning = savedCw;
+      }
+      _isNfaDisclosed = savedNfa;
+    });
+  }
+
+  void _scheduleDraftSave() {
+    if (widget.postToEdit != null) return;
+    _draftSaveTimer?.cancel();
+    _draftSaveTimer = Timer(const Duration(milliseconds: 700), () async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        if (_body.trim().isEmpty && _tags.isEmpty && _tickers.isEmpty) {
+          await prefs.remove(_draftStorageKey);
+          return;
+        }
+        await prefs.setString(
+          _draftStorageKey,
+          jsonEncode(<String, dynamic>{
+            'body': _body,
+            'tags': _tags,
+            'tickers': _tickers,
+            'topic': _selectedTopic,
+            'content_warning': _contentWarning,
+            'is_nfa_disclosed': _isNfaDisclosed,
+          }),
+        );
+      } catch (_) {}
+    });
+  }
+
+  Future<void> _clearSavedDraft() async {
+    _draftSaveTimer?.cancel();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_draftStorageKey);
+    } catch (_) {}
+  }
+
+  static final RegExp _firstHttpsUrlPattern = RegExp(
+    r'https://[^\s<>\[\]()"]+',
+    caseSensitive: false,
+  );
+
+  void _scheduleLinkPreviewLookup(String text) {
+    _linkPreviewDebounce?.cancel();
+    final match = _firstHttpsUrlPattern.firstMatch(text);
+    if (match == null) {
+      if (_linkPreview != null && widget.postToEdit?.linkPreview == null) {
+        setState(() => _linkPreview = null);
+      }
+      return;
+    }
+    var url = match.group(0)!;
+    while (url.isNotEmpty && '.,;:!?)]}'.contains(url[url.length - 1])) {
+      url = url.substring(0, url.length - 1);
+    }
+    if (url.isEmpty ||
+        url == _dismissedPreviewUrl ||
+        _linkPreview?.effectiveUrl == url) {
+      return;
+    }
+    _linkPreviewDebounce = Timer(const Duration(milliseconds: 500), () async {
+      final preview = await widget.repository.fetchLinkPreview(url);
+      if (!mounted || preview == null || url == _dismissedPreviewUrl) return;
+      if (_bodyCtrl.text.contains(url)) {
+        setState(() => _linkPreview = preview);
+      }
+    });
   }
 
   void _initFromPostToEdit() {
@@ -299,9 +452,12 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
     _videoUrl = p.videoUrl;
     _selectedTopic = p.topic ?? _selectedTopic;
     _audioAttachment = p.audioAttachment;
+    _linkPreview = p.linkPreview;
     _sentiment = p.sentiment;
     _replyAudience = p.replyAudience;
     _scheduledFor = p.scheduledFor;
+    _contentWarning = p.contentWarning;
+    _isNfaDisclosed = p.isNfaDisclosed;
 
     if (p.tradeSetup != null) {
       _activeMode = ComposerMode.tradeSetup;
@@ -326,14 +482,28 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
       if (ts.exit != null) _setupExitCtrl.text = ts.exit!;
       if (ts.stopLoss != null) _setupSlCtrl.text = ts.stopLoss!;
       if (ts.target != null) _setupTargetCtrl.text = ts.target!;
+      if (ts.instrumentType != null && ts.instrumentType!.trim().isNotEmpty) {
+        _instrumentType = ts.instrumentType!.trim();
+      }
+      if (ts.catalyst != null && ts.catalyst!.trim().isNotEmpty) {
+        _setupCatalystCtrl.text = ts.catalyst!.trim();
+      }
+      if (ts.timeframe != null && ts.timeframe!.trim().isNotEmpty) {
+        _timeframe = ts.timeframe!.trim();
+      }
     } else if (p.poll != null) {
       _activeMode = ComposerMode.poll;
       final poll = p.poll!;
       _pollQuestionCtrl.text = poll.question;
       _pollAllowMultiple = poll.allowMultiple;
+      for (final ctrl in _pollOptionControllers) {
+        ctrl.dispose();
+      }
       _pollOptionControllers.clear();
+      _pollOptionIds.clear();
       for (final opt in poll.options) {
         _pollOptionControllers.add(TextEditingController(text: opt.text));
+        _pollOptionIds.add(opt.id);
       }
     } else if (p.attachment != null) {
       _activeMode = ComposerMode.attachment;
@@ -346,7 +516,14 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
 
   void _onBodyChanged() {
     if (_body != _bodyCtrl.text) {
-      setState(() => _body = _bodyCtrl.text);
+      setState(() {
+        _body = _bodyCtrl.text;
+        if (_body.isNotEmpty && _pendingDraft != null) {
+          _pendingDraft = null;
+        }
+      });
+      _scheduleDraftSave();
+      _scheduleLinkPreviewLookup(_body);
     }
   }
 
@@ -359,12 +536,20 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
   @override
   void dispose() {
     if (!_submitting) {
+      final sharedDiscId = _sharedDiscussion?.id;
+      if (sharedDiscId != null) {
+        CommunityDiscussionsRepositoryScope.active?.recordLocalShare(
+          sharedDiscId,
+        );
+      }
       unawaited(
         widget.repository.discardUnusedAttachments(
           _uploadedImages.values.toList(),
         ),
       );
     }
+    _linkPreviewDebounce?.cancel();
+    _draftSaveTimer?.cancel();
     _bodyCtrl.removeListener(_onBodyChanged);
     _setupEntryCtrl.removeListener(_onSetupPricesChanged);
     _setupSlCtrl.removeListener(_onSetupPricesChanged);
@@ -455,12 +640,38 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
     setState(() => _tags.remove(tag));
   }
 
+  static const int _maxTagsPerPost = 8;
+
   void _addTag(String raw) {
-    final String t = raw.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_]'), '');
-    if (t.isEmpty || _tags.contains(t)) return;
+    final String t = CommunityTag.sanitizeDisplayName(raw);
+    if (t.length < 2) return;
+    final slug = t.toLowerCase();
+    if (_tags.any((existing) => existing.toLowerCase() == slug)) return;
+    if (_tags.length >= _maxTagsPerPost) {
+      UiToast.show(
+        context,
+        title: 'Tag limit reached',
+        message: 'You can attach up to $_maxTagsPerPost hashtags per post.',
+        intent: UiIntent.warning,
+      );
+      return;
+    }
     setState(() {
       _tags.add(t);
     });
+    _scheduleDraftSave();
+  }
+
+  Future<void> _showTagPickerDialog() async {
+    final String? picked = await showCommunityTagPicker(
+      context,
+      repository: widget.repository,
+      selectedTags: _tags.toSet(),
+      maxTags: _maxTagsPerPost,
+    );
+    if (picked != null && picked.trim().isNotEmpty && mounted) {
+      _addTag(picked);
+    }
   }
 
   void _formatMarkdown(UiEditorAction action) {
@@ -872,6 +1083,11 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
       rMultiple: sameExecution ? previous.rMultiple : null,
       pnl: sameExecution ? previous.pnl : null,
       isWin: sameExecution ? previous.isWin : null,
+      instrumentType: _instrumentType.trim().isEmpty ? null : _instrumentType,
+      catalyst: _setupCatalystCtrl.text.trim().isEmpty
+          ? null
+          : _setupCatalystCtrl.text.trim(),
+      timeframe: _timeframe?.trim().isEmpty == true ? null : _timeframe,
     );
   }
 
@@ -941,32 +1157,56 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
     return candles;
   }
 
+  int get _maxChars => _activeMode == ComposerMode.post ? 2000 : 5000;
+
   CommunityPoll? get _buildPoll {
     if (_activeMode != ComposerMode.poll ||
         _pollQuestionCtrl.text.trim().isEmpty) {
       return null;
     }
-    final validOptions = _pollOptionControllers
-        .map((c) => c.text.trim())
-        .where((t) => t.isNotEmpty)
-        .toList();
-    if (validOptions.length < 2) return null;
-
+    final existingPoll = widget.postToEdit?.poll;
+    final Map<String, CommunityPollOption> existingOptionsById =
+        <String, CommunityPollOption>{
+          if (existingPoll != null)
+            for (final opt in existingPoll.options) opt.id: opt,
+        };
     final uuid = const Uuid();
+    final List<CommunityPollOption> options = <CommunityPollOption>[];
+    for (int i = 0; i < _pollOptionControllers.length; i++) {
+      final text = _pollOptionControllers[i].text.trim();
+      if (text.isEmpty) continue;
+      final existingId = i < _pollOptionIds.length ? _pollOptionIds[i] : null;
+      final prior = existingId != null ? existingOptionsById[existingId] : null;
+      options.add(
+        CommunityPollOption(
+          id: existingId ?? uuid.v4(),
+          text: text,
+          votes: prior?.votes ?? 0,
+        ),
+      );
+    }
+    if (options.length < 2) return null;
+
     return CommunityPoll(
-      id: uuid.v4(),
+      id: existingPoll?.id ?? uuid.v4(),
       question: _pollQuestionCtrl.text.trim(),
-      options: [
-        for (int i = 0; i < validOptions.length; i++)
-          CommunityPollOption(id: uuid.v4(), text: validOptions[i], votes: 0),
-      ],
-      expiresAt: DateTime.now().add(_pollDuration),
+      options: options,
+      expiresAt: existingPoll?.expiresAt ?? DateTime.now().add(_pollDuration),
       allowMultiple: _pollAllowMultiple,
+      votedOptionIndex: existingPoll?.votedOptionIndex,
+      votedOptionIndices: existingPoll?.votedOptionIndices ?? const <int>[],
       authorId: widget.author.id,
       authorDisplayName: widget.author.displayName,
       authorAvatarUrl: widget.author.avatarUrl,
     );
   }
+
+  static final RegExp _bodyTickerPattern = RegExp(
+    r'(?<![\$\w])\$([A-Za-z\^][A-Za-z0-9\.\-\_\^\&\=]{0,15})(?![A-Za-z0-9_\$])',
+  );
+  static final RegExp _bodyHashtagPattern = RegExp(
+    r'(?<![A-Za-z0-9_])#([A-Za-z][A-Za-z0-9_\-]{0,39})',
+  );
 
   CommunityPost _buildPreviewPost() {
     final original = widget.postToEdit;
@@ -978,10 +1218,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         _setupTickerCtrl.text.trim().replaceAll(r'$', '').toUpperCase(),
       );
     }
-    final tickerMatches = RegExp(
-      r'(?<![\$\w])\$([A-Za-z\^][A-Za-z0-9\.\-\_\^\=]{0,9})\b(?!\$)',
-    ).allMatches(_body);
-    for (final m in tickerMatches) {
+    for (final m in _bodyTickerPattern.allMatches(_body)) {
       final sym = m.group(1)?.toUpperCase();
       if (sym != null && sym.isNotEmpty) {
         previewTickers.add(sym);
@@ -994,10 +1231,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
       if (_conviction != null && _convictionToTag.containsKey(_conviction))
         _convictionToTag[_conviction!]!,
     };
-    final tagMatches = RegExp(
-      r'(?<!\w)#([A-Za-z0-9_]{1,30})\b',
-    ).allMatches(_body);
-    for (final m in tagMatches) {
+    for (final m in _bodyHashtagPattern.allMatches(_body)) {
       final tag = m.group(1);
       if (tag != null && tag.isNotEmpty) {
         previewTags.add(tag);
@@ -1015,9 +1249,13 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
       tags: List<String>.unmodifiable(previewTags),
       topic: _selectedTopic,
       tradeSetup: _buildTradeSetup,
+      linkPreview: _linkPreview,
       attachment: _attachment,
       poll: _buildPoll,
       quoted: _effectiveQuotedPost,
+      quotedDiscussionId: _sharedDiscussion?.id,
+      quotedDiscussionReplyId: _sharedDiscussion?.quotedReplyId,
+      quotedDiscussion: _sharedDiscussion,
       sentiment: _sentiment,
       replyAudience: _replyAudience,
       imageUrls: List<String>.unmodifiable(_imageUrls),
@@ -1025,6 +1263,9 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
       videoUrl: _videoUrl,
       audioAttachment: _audioAttachment,
       scheduledFor: _scheduledFor,
+      publishStatus: _scheduledFor != null ? 'scheduled' : 'published',
+      contentWarning: _contentWarning,
+      isNfaDisclosed: _isNfaDisclosed,
       likes: original?.likes ?? 0,
       comments: original?.comments ?? 0,
       reposts: original?.reposts ?? 0,
@@ -1047,8 +1288,20 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
     final bool hasImages = _imageUrls.isNotEmpty;
     final bool hasAttachment = _attachment != null;
     final bool hasQuotedPost = _effectiveQuotedPost != null;
+    final bool hasSharedDiscussion = _sharedDiscussion != null;
     final bool hasVideo = _videoUrl != null && _videoUrl!.trim().isNotEmpty;
     final bool hasAudio = _audioAttachment != null;
+
+    if (body.characters.length > _maxChars) {
+      UiToast.show(
+        context,
+        title: 'Post Too Long',
+        message:
+            'Keep your post within $_maxChars characters (currently ${body.characters.length}).',
+        intent: UiIntent.warning,
+      );
+      return;
+    }
 
     if (body.isEmpty &&
         !hasSetup &&
@@ -1056,6 +1309,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         !hasImages &&
         !hasAttachment &&
         !hasQuotedPost &&
+        !hasSharedDiscussion &&
         !hasVideo &&
         !hasAudio) {
       UiToast.show(
@@ -1103,10 +1357,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
           _setupTickerCtrl.text.trim().replaceAll(r'$', '').toUpperCase(),
         );
       }
-      final tickerMatches = RegExp(
-        r'(?<![\$\w])\$([A-Za-z\^][A-Za-z0-9\.\-\_\^\=]{0,9})\b(?!\$)',
-      ).allMatches(finalBody);
-      for (final m in tickerMatches) {
+      for (final m in _bodyTickerPattern.allMatches(finalBody)) {
         final sym = m.group(1)?.toUpperCase();
         if (sym != null && sym.isNotEmpty) {
           allTickers.add(sym);
@@ -1120,10 +1371,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         if (_conviction != null && _convictionToTag.containsKey(_conviction))
           _convictionToTag[_conviction!]!,
       };
-      final tagMatches = RegExp(
-        r'(?<!\w)#([A-Za-z0-9_]{1,30})\b',
-      ).allMatches(finalBody);
-      for (final m in tagMatches) {
+      for (final m in _bodyHashtagPattern.allMatches(finalBody)) {
         final tag = m.group(1);
         if (tag != null && tag.isNotEmpty) {
           allTags.add(tag);
@@ -1262,6 +1510,8 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
             tradeSetup: _buildTradeSetup,
             clearTradeSetup:
                 _activeMode != ComposerMode.tradeSetup && p.tradeSetup != null,
+            linkPreview: _linkPreview,
+            clearLinkPreview: _linkPreview == null && p.linkPreview != null,
             attachment: _attachment,
             clearAttachment: _attachment == null && p.attachment != null,
             poll: _buildPoll,
@@ -1276,6 +1526,13 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
             clearAudioAttachment:
                 finalAudio == null && p.audioAttachment != null,
             replyAudience: _replyAudience,
+            scheduledFor: _scheduledFor,
+            clearScheduledFor: _scheduledFor == null && p.scheduledFor != null,
+            contentWarning: _contentWarning,
+            clearContentWarning:
+                (_contentWarning == null || _contentWarning!.trim().isEmpty) &&
+                p.contentWarning != null,
+            isNfaDisclosed: _isNfaDisclosed,
             imageUrls: imageUrls,
           );
 
@@ -1302,12 +1559,16 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
           tags: List<String>.unmodifiable(allTags),
           topic: _selectedTopic,
           tradeSetup: _buildTradeSetup,
+          linkPreview: _linkPreview,
           attachment: _attachment,
           poll: _buildPoll,
           quoted: _effectiveQuotedPost,
+          quotedDiscussion: _sharedDiscussion,
           sentiment: _sentiment,
           replyAudience: _replyAudience,
           scheduledFor: _scheduledFor,
+          contentWarning: _contentWarning,
+          isNfaDisclosed: _isNfaDisclosed,
           imageUrl: imageUrls.isNotEmpty ? imageUrls.first : null,
           imageUrls: imageUrls,
           videoUrl: _videoUrl,
@@ -1323,18 +1584,27 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         rethrow;
       }
 
+      final sharedDiscId = _sharedDiscussion?.id;
+      if (sharedDiscId != null) {
+        CommunityDiscussionsRepositoryScope.active?.recordLocalShare(
+          sharedDiscId,
+        );
+      }
       unawaited(
         widget.repository.discardUnusedAttachments(
           _uploadedImages.values.toList(),
         ),
       );
+      unawaited(_clearSavedDraft());
       if (!mounted) return;
+      final bool wasScheduled =
+          _scheduledFor != null && _scheduledFor!.isAfter(DateTime.now());
       UiToast.show(
         context,
-        title: _scheduledFor != null ? 'Scheduled!' : 'Submitted for Review',
-        message: _scheduledFor != null
-            ? 'Post scheduled for ${_scheduledFor!.hour.toString().padLeft(2, '0')}:${_scheduledFor!.minute.toString().padLeft(2, '0')}'
-            : 'Your post has been submitted and is pending approval.',
+        title: wasScheduled ? 'Post Scheduled' : 'Post Published',
+        message: wasScheduled
+            ? 'Scheduled for ${_scheduledFor!.day}/${_scheduledFor!.month} at ${_scheduledFor!.hour.toString().padLeft(2, '0')}:${_scheduledFor!.minute.toString().padLeft(2, '0')}.'
+            : 'Your post is now live in the Community feed.',
         intent: UiIntent.success,
       );
 
@@ -1351,6 +1621,12 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         _chartUrlCtrl.clear();
         _attachment = null;
         _linkedQuotedPost = null;
+        _sharedDiscussion = null;
+        _linkPreview = null;
+        _dismissedPreviewUrl = null;
+        _contentWarning = null;
+        _isNfaDisclosed = false;
+        _pendingDraft = null;
         _videoUrl = null;
         _selectedTopic = widget.initialTopic;
         _audioAttachment = null;
@@ -1370,6 +1646,9 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         for (final c in _pollOptionControllers) {
           c.clear();
         }
+        _pollOptionIds
+          ..clear()
+          ..addAll(List<String?>.filled(_pollOptionControllers.length, null));
         _setupTickerCtrl.clear();
         _setupEntryCtrl.clear();
         _setupExitCtrl.clear();
@@ -1430,6 +1709,20 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
       setState(() {
         _attachment = picked;
         _activeMode = ComposerMode.attachment;
+      });
+    }
+  }
+
+  Future<void> _handlePickDiscussion() async {
+    final CommunityDiscussion? picked = await CommunityDiscussionPicker.show(
+      context,
+      title: 'Attach Community Discussion',
+      description:
+          'Link a live Topic Discussion card (status, consensus, R:R setup, and votes) inside your post.',
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _sharedDiscussion = picked.toSummary();
       });
     }
   }
@@ -1584,6 +1877,44 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
 
           // ---- Bottom Action Toolbar ----
           _buildActionRow(theme, isMobile, isDesktop),
+
+          if (_pendingDraft != null && _body.isEmpty) ...<Widget>[
+            SizedBox(height: spacingXs),
+            Row(
+              children: <Widget>[
+                Icon(
+                  Icons.restore_rounded,
+                  size: context.sz(14),
+                  color: theme.colors.foregroundMuted,
+                ),
+                SizedBox(width: context.sp(4)),
+                Expanded(
+                  child: Text(
+                    'Unsent draft saved',
+                    style: context.uiText.caption.copyWith(
+                      color: theme.colors.foregroundMuted,
+                    ),
+                  ),
+                ),
+                UiButton(
+                  label: 'Restore',
+                  size: UiSize.xs,
+                  variant: UiVariant.soft,
+                  onPressed: _applyPendingDraft,
+                ),
+                SizedBox(width: context.sp(4)),
+                UiButton(
+                  label: 'Discard',
+                  size: UiSize.xs,
+                  variant: UiVariant.ghost,
+                  onPressed: () {
+                    unawaited(_clearSavedDraft());
+                    setState(() => _pendingDraft = null);
+                  },
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -1822,6 +2153,17 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
                   onTap: () =>
                       setState(() => _activeMode = ComposerMode.attachment),
                 ),
+                SizedBox(width: gapXs),
+                _ModePill(
+                  key: const ValueKey<String>('composer-link-discussion-pill'),
+                  icon: Icons.forum_outlined,
+                  label: _sharedDiscussion != null
+                      ? 'Discussion #${_sharedDiscussion!.discussionNumber}'
+                      : 'Discussion',
+                  accentColor: theme.colors.primary,
+                  selected: _sharedDiscussion != null,
+                  onTap: _handlePickDiscussion,
+                ),
               ],
             ),
           ),
@@ -1927,8 +2269,15 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
             ),
             UiDropdownMenu(
               items: [
-                for (final tag in _trendingHashtags)
-                  UiMenuItem(label: '#$tag', onTap: () => _addTag(tag)),
+                for (final tag in widget.repository.trendingTags.take(10))
+                  UiMenuItem(
+                    label: '#${tag.displayName}',
+                    onTap: () => _addTag(tag.displayName),
+                  ),
+                UiMenuItem(
+                  label: '+ New custom #tag…',
+                  onTap: _showTagPickerDialog,
+                ),
               ],
               child: const UiButton(
                 label: 'Tags',
@@ -1937,11 +2286,100 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
                 variant: UiVariant.ghost,
               ),
             ),
+            UiButton(
+              key: const ValueKey<String>('composer-new-tag-btn'),
+              label: 'New Tag',
+              leadingIcon: Icons.add_rounded,
+              size: UiSize.xs,
+              variant: UiVariant.soft,
+              onPressed: _submitting ? null : _showTagPickerDialog,
+            ),
+          ],
+        ),
+        const UiDivider(),
+        Wrap(
+          spacing: context.sp(theme.spacing.xs),
+          runSpacing: context.sp(theme.spacing.xs),
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            Text('Disclosures:', style: context.uiText.caption),
+            UiButton(
+              key: const ValueKey<String>('composer-nfa-toggle-btn'),
+              label: _isNfaDisclosed ? 'NFA On' : 'Add NFA',
+              leadingIcon: Icons.gavel_rounded,
+              size: UiSize.xs,
+              variant: _isNfaDisclosed ? UiVariant.soft : UiVariant.outline,
+              intent: _isNfaDisclosed ? UiIntent.info : null,
+              onPressed: _submitting
+                  ? null
+                  : () {
+                      setState(() => _isNfaDisclosed = !_isNfaDisclosed);
+                      _scheduleDraftSave();
+                    },
+            ),
+            UiButton(
+              key: const ValueKey<String>('composer-cw-btn'),
+              label: _contentWarning != null && _contentWarning!.isNotEmpty
+                  ? 'CW: $_contentWarning'
+                  : 'Content Warning',
+              leadingIcon: Icons.visibility_off_outlined,
+              size: UiSize.xs,
+              variant: _contentWarning != null && _contentWarning!.isNotEmpty
+                  ? UiVariant.soft
+                  : UiVariant.outline,
+              intent: _contentWarning != null && _contentWarning!.isNotEmpty
+                  ? UiIntent.warning
+                  : null,
+              onPressed: _submitting ? null : _showContentWarningDialog,
+            ),
           ],
         ),
       ],
     ),
   );
+
+  Future<void> _showContentWarningDialog() async {
+    final ctrl = TextEditingController(text: _contentWarning ?? '');
+    final String? result = await UiDialog.show<String>(
+      context,
+      maxWidth: 440,
+      child: UiDialog(
+        title: 'Content Warning',
+        description:
+            'Hide the post body behind a tap-to-reveal warning label (e.g. "Spoiler", "High volatility", "Loss porn").',
+        content: UiInput(
+          controller: ctrl,
+          autofocus: true,
+          hintText: 'Leave blank to remove warning…',
+          onSubmitted: (val) => Navigator.of(context).pop(val.trim()),
+        ),
+        actions: <Widget>[
+          if (_contentWarning != null)
+            UiButton(
+              label: 'Remove',
+              variant: UiVariant.ghost,
+              intent: UiIntent.danger,
+              onPressed: () => Navigator.of(context).pop(''),
+            ),
+          UiButton(
+            label: 'Cancel',
+            variant: UiVariant.outline,
+            onPressed: () => Navigator.of(context).pop(),
+          ),
+          UiButton(
+            label: 'Save',
+            variant: UiVariant.primary,
+            onPressed: () => Navigator.of(context).pop(ctrl.text.trim()),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (result != null && mounted) {
+      setState(() => _contentWarning = result.isEmpty ? null : result);
+      _scheduleDraftSave();
+    }
+  }
 
   Widget _aiToolButton(
     BuildContext context,
@@ -1990,6 +2428,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
           SizedBox(height: spacingXs),
           CommunityMentionAutocomplete(
             query: activeToken,
+            repository: widget.repository,
             traders: widget.repository.topTraders,
             onSelectTrader: (trader) =>
                 _replaceActiveToken(trader.displayHandle),
@@ -2001,6 +2440,35 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
               _replaceActiveToken('#$tag');
               _addTag(tag);
             },
+            onCreateTag: (tag) {
+              _replaceActiveToken('#$tag');
+              _addTag(tag);
+            },
+          ),
+        ],
+
+        if (_linkPreview != null) ...<Widget>[
+          SizedBox(height: spacingXs),
+          Stack(
+            children: <Widget>[
+              CommunityLinkPreviewTile(preview: _linkPreview!),
+              Positioned(
+                top: context.sp(6),
+                right: context.sp(6),
+                child: UiIconButton(
+                  icon: Icons.close_rounded,
+                  tooltip: 'Remove link preview',
+                  size: UiSize.xs,
+                  variant: UiVariant.soft,
+                  onPressed: () {
+                    setState(() {
+                      _dismissedPreviewUrl = _linkPreview?.effectiveUrl;
+                      _linkPreview = null;
+                    });
+                  },
+                ),
+              ),
+            ],
           ),
         ],
 
@@ -2059,6 +2527,66 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
           CommunityVideoPlayerCard(
             url: _videoUrl!,
             onRemove: () => setState(() => _videoUrl = null),
+          ),
+        ],
+
+        // Shared Topic Discussion reference card preview
+        if (_sharedDiscussion != null) ...<Widget>[
+          SizedBox(height: spacingSm),
+          Builder(
+            builder: (BuildContext ctx) {
+              final live = CommunityDiscussionsRepositoryScope.active
+                  ?.findById(_sharedDiscussion!.id)
+                  ?.toLinkSummary();
+              return AppDiscussionShareCard(
+                key: ValueKey<String>(
+                  'composer-shared-discussion-${_sharedDiscussion!.id}',
+                ),
+                discussionNumber:
+                    live?.discussionNumber ??
+                    _sharedDiscussion!.discussionNumber,
+                topicLabel: live != null
+                    ? '${live.topicEmoji} ${live.topicName}'
+                    : '${_sharedDiscussion!.topicEmoji} ${_sharedDiscussion!.topicName}',
+                categoryLabel:
+                    live?.categoryLabel ??
+                    _sharedDiscussion!.category.shortLabel,
+                categoryEmoji:
+                    live?.categoryEmoji ?? _sharedDiscussion!.category.emoji,
+                categoryIntent:
+                    live?.categoryIntent ?? _sharedDiscussion!.category.intent,
+                statusLabel:
+                    live?.statusLabel ?? _sharedDiscussion!.status.label,
+                statusIntent:
+                    live?.statusIntent ?? _sharedDiscussion!.status.intent,
+                title: live?.title ?? _sharedDiscussion!.title,
+                excerpt: live?.excerpt ?? _sharedDiscussion!.excerpt,
+                authorName: live?.authorName ?? _sharedDiscussion!.authorName,
+                upvotesCount:
+                    live?.upvotesCount ?? _sharedDiscussion!.upvotesCount,
+                repliesCount:
+                    live?.repliesCount ?? _sharedDiscussion!.repliesCount,
+                viewsCount: live?.viewsCount ?? 0,
+                isPinned: live?.isPinned ?? false,
+                tickers: live?.tickers ?? _sharedDiscussion!.tickers,
+                bullVotes: live?.bullVotes ?? 0,
+                neutralVotes: live?.neutralVotes ?? 0,
+                bearVotes: live?.bearVotes ?? 0,
+                setupTicker: live?.setupTicker,
+                setupSide: live?.setupSide,
+                setupEntry: live?.setupEntry,
+                setupStopLoss: live?.setupStopLoss,
+                setupTarget: live?.setupTarget,
+                setupTimeframe: live?.setupTimeframe,
+                pollQuestion: live?.pollQuestion,
+                pollTotalVotes: live?.pollTotalVotes ?? 0,
+                quotedReplyAuthor: _sharedDiscussion!.quotedReplyAuthorName,
+                quotedReplyExcerpt: _sharedDiscussion!.quotedReplyExcerpt,
+                quotedReplyIsAccepted:
+                    _sharedDiscussion!.quotedReplyIsAccepted,
+                onRemove: () => setState(() => _sharedDiscussion = null),
+              );
+            },
           ),
         ],
 
@@ -2888,36 +3416,62 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
           SizedBox(height: gapXs),
 
           // Options List
+          if (widget.postToEdit?.poll != null &&
+              widget.postToEdit!.poll!.totalVotes > 0) ...[
+            Text(
+              'Options with existing votes are locked so voter choices stay accurate.',
+              style: context.uiText.caption.copyWith(
+                color: theme.colors.foregroundMuted,
+              ),
+            ),
+            SizedBox(height: gapXs),
+          ],
           for (int i = 0; i < _pollOptionControllers.length; i++) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: UiInput(
-                    controller: _pollOptionControllers[i],
-                    hintText:
-                        'Choice ${i + 1} (e.g. ${i == 0
-                            ? "Bullish Breakout"
-                            : i == 1
-                            ? "Bear Trap"
-                            : "Consolidation"})',
-                    size: UiSize.sm,
-                  ),
-                ),
-                if (_pollOptionControllers.length > 2) ...[
-                  SizedBox(width: gapXs),
-                  UiIconButton(
-                    icon: Icons.remove_circle_outline,
-                    size: UiSize.xs,
-                    variant: UiVariant.ghost,
-                    intent: UiIntent.danger,
-                    onPressed: () {
-                      setState(() {
-                        _pollOptionControllers.removeAt(i).dispose();
-                      });
-                    },
-                  ),
-                ],
-              ],
+            Builder(
+              builder: (_) {
+                final existingId =
+                    i < _pollOptionIds.length ? _pollOptionIds[i] : null;
+                final bool optionLocked =
+                    existingId != null &&
+                    (widget.postToEdit?.poll?.options
+                            .where((o) => o.id == existingId && o.votes > 0)
+                            .isNotEmpty ??
+                        false);
+                return Row(
+                  children: [
+                    Expanded(
+                      child: UiInput(
+                        controller: _pollOptionControllers[i],
+                        enabled: !optionLocked,
+                        hintText:
+                            'Choice ${i + 1} (e.g. ${i == 0
+                                ? "Bullish Breakout"
+                                : i == 1
+                                ? "Bear Trap"
+                                : "Consolidation"})',
+                        size: UiSize.sm,
+                      ),
+                    ),
+                    if (_pollOptionControllers.length > 2 && !optionLocked) ...[
+                      SizedBox(width: gapXs),
+                      UiIconButton(
+                        icon: Icons.remove_circle_outline,
+                        size: UiSize.xs,
+                        variant: UiVariant.ghost,
+                        intent: UiIntent.danger,
+                        onPressed: () {
+                          setState(() {
+                            _pollOptionControllers.removeAt(i).dispose();
+                            if (i < _pollOptionIds.length) {
+                              _pollOptionIds.removeAt(i);
+                            }
+                          });
+                        },
+                      ),
+                    ],
+                  ],
+                );
+              },
             ),
             SizedBox(height: gapXs),
           ],
@@ -2933,6 +3487,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
                 onPressed: () {
                   setState(() {
                     _pollOptionControllers.add(TextEditingController());
+                    _pollOptionIds.add(null);
                   });
                 },
               ),
@@ -3061,6 +3616,13 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
                 onPressed: _handlePickAttachment,
               ),
               UiButton(
+                label: 'Link Community Discussion',
+                leadingIcon: Icons.forum_outlined,
+                size: UiSize.sm,
+                variant: UiVariant.outline,
+                onPressed: _handlePickDiscussion,
+              ),
+              UiButton(
                 label: '+ New Note',
                 leadingIcon: Icons.note_add_outlined,
                 size: UiSize.sm,
@@ -3177,8 +3739,9 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
 
   Widget _buildActionRow(UiTheme theme, bool isMobile, bool isDesktop) {
     final int charCount = _body.characters.length;
+    final int maxChars = _maxChars;
     final bool hasBody = _body.trim().isNotEmpty;
-    final double charRatio = (charCount / 500).clamp(0.0, 1.0);
+    final double charRatio = (charCount / maxChars).clamp(0.0, 1.0);
     final double gapXs = context.sp(theme.spacing.xs);
     final double gapSm = context.sp(theme.spacing.sm);
 
@@ -3479,6 +4042,17 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
           onPressed: _submitting ? null : _showTagTraderPicker,
         ),
 
+        // 5b. Add or create a #hashtag
+        UiIconButton(
+          key: const ValueKey<String>('composer-action-tag-btn'),
+          icon: Icons.tag_rounded,
+          tooltip: 'Add or create #tag',
+          size: UiSize.sm,
+          variant: _tags.isNotEmpty ? UiVariant.soft : UiVariant.ghost,
+          intent: _tags.isNotEmpty ? UiIntent.primary : null,
+          onPressed: _submitting ? null : _showTagPickerDialog,
+        ),
+
         // 6. Link / Embed another Community Post inside this post
         UiIconButton(
           icon: Icons.format_quote_rounded,
@@ -3534,16 +4108,18 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
                 thickness: 2.2,
                 value: charRatio,
                 showLabel: false,
-                intent: charCount > 500
+                intent: charCount > maxChars
                     ? UiIntent.danger
-                    : (charCount > 400 ? UiIntent.warning : UiIntent.primary),
+                    : (charCount > (maxChars * 0.85)
+                          ? UiIntent.warning
+                          : UiIntent.primary),
               ),
               SizedBox(width: context.sp(theme.spacing.xxs)),
               Text(
-                '$charCount/500',
+                '$charCount/$maxChars',
                 style: context.uiText.caption.copyWith(
                   fontSize: context.fs(11),
-                  color: charCount > 500
+                  color: charCount > maxChars
                       ? theme.colors.destructive
                       : theme.colors.foregroundMuted,
                 ),
@@ -3567,6 +4143,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
                         _uploadedImages.values.toList(),
                       ),
                     );
+                    unawaited(_clearSavedDraft());
                     setState(() {
                       _bodyCtrl.clear();
                       _body = '';
@@ -3589,6 +4166,11 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
                       _attachmentError = null;
                       _attachment = null;
                       _linkedQuotedPost = null;
+                      _linkPreview = null;
+                      _dismissedPreviewUrl = null;
+                      _contentWarning = null;
+                      _isNfaDisclosed = false;
+                      _pendingDraft = null;
                       _videoUrl = null;
                       _audioAttachment = null;
                       _pendingAudioBytes = null;
@@ -3764,7 +4346,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
                         if (q.isNotEmpty && !exactMatch) ...<Widget>[
                           InkWell(
                             borderRadius: ctx.radius(theme.radii.md),
-                            onTap: () => Navigator.of(ctx).pop(q),
+                            onTap: () => Navigator.of(ctx).pop('__create__:$q'),
                             child: Container(
                               padding: EdgeInsets.all(ctx.sp(theme.spacing.sm)),
                               decoration: BoxDecoration(
@@ -3778,13 +4360,13 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
                                 children: <Widget>[
                                   Icon(
                                     Icons.add_circle_outline_rounded,
-                                    size: 18,
+                                    size: ctx.sz(18),
                                     color: colors.primary,
                                   ),
                                   SizedBox(width: ctx.sp(theme.spacing.xs)),
                                   Expanded(
                                     child: Text(
-                                      'Create topic "$q"',
+                                      'Create topic "$q"…',
                                       style: ctx.uiText.bodyStrong.copyWith(
                                         color: colors.primary,
                                       ),
@@ -3903,6 +4485,14 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
               ),
             ),
             actions: <Widget>[
+              UiButton(
+                key: const ValueKey<String>('topic-picker-new-topic-btn'),
+                label: 'New Topic',
+                leadingIcon: Icons.add_rounded,
+                variant: UiVariant.soft,
+                onPressed: () =>
+                    Navigator.of(ctx).pop('__create__:${searchCtrl.text.trim()}'),
+              ),
               if (_selectedTopic != null)
                 UiButton(
                   label: 'Remove Topic',
@@ -3924,8 +4514,29 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
       ),
     );
     searchCtrl.dispose();
-    if (picked != null && picked.trim().isNotEmpty && mounted) {
+    if (!mounted || picked == null) return;
+    if (picked.startsWith('__create__:')) {
+      final initialName = picked.substring('__create__:'.length).trim();
+      final CommunityTopic? created = await showCommunityTopicCreateDialog(
+        context,
+        repository: widget.repository,
+        initialName: initialName,
+      );
+      if (created != null && mounted) {
+        setState(() => _selectedTopic = created.name);
+        _scheduleDraftSave();
+        UiToast.show(
+          context,
+          title: 'Topic Created',
+          message: '${created.emoji} ${created.name} is ready for your post.',
+          intent: UiIntent.success,
+        );
+      }
+      return;
+    }
+    if (picked.trim().isNotEmpty) {
       setState(() => _selectedTopic = picked.trim());
+      _scheduleDraftSave();
     }
   }
 
@@ -3951,212 +4562,18 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
   }
 
   Future<void> _showLinkPostPicker() async {
-    final Map<String, CommunityPost> unique = <String, CommunityPost>{};
-    for (final p in <CommunityPost>[
-      ...widget.repository.forYouPosts,
-      ...widget.repository.followingPosts,
-      ...widget.repository.signalPosts,
-      ...widget.repository.bookmarkedPosts,
-    ]) {
-      if (p.isPublic && p.id != widget.postToEdit?.id) {
-        unique.putIfAbsent(p.id, () => p);
-      }
-    }
-    final List<CommunityPost> candidates = unique.values.toList()
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-
-    final TextEditingController searchCtrl = TextEditingController();
-    final CommunityPost? picked = await UiDialog.show<CommunityPost>(
+    final CommunityPostLinkPickResult? res = await showCommunityPostLinkPicker(
       context,
-      maxWidth: 560,
-      child: StatefulBuilder(
-        builder: (BuildContext ctx, StateSetter setDialogState) {
-          final UiTheme theme = ctx.ui;
-          final String q = searchCtrl.text.trim().toLowerCase();
-          final List<CommunityPost> filtered = q.isEmpty
-              ? candidates
-              : candidates.where((p) {
-                  return p.body.toLowerCase().contains(q) ||
-                      p.author.displayName.toLowerCase().contains(q) ||
-                      p.author.handle.toLowerCase().contains(q) ||
-                      p.tickers.any((t) => t.toLowerCase().contains(q)) ||
-                      p.tags.any((t) => t.toLowerCase().contains(q));
-                }).toList();
-
-          return UiDialog(
-            title: 'Link a Community Post',
-            description:
-                'Embed a public post inside your post as a live quote card.',
-            content: SizedBox(
-              width: double.maxFinite,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  TextField(
-                    controller: searchCtrl,
-                    autofocus: true,
-                    onChanged: (_) => setDialogState(() {}),
-                    style: ctx.uiText.body,
-                    decoration: InputDecoration(
-                      hintText: 'Search by author, @handle, ticker, or text…',
-                      prefixIcon: Icon(
-                        Icons.search_rounded,
-                        size: 18,
-                        color: theme.colors.foregroundMuted,
-                      ),
-                      isDense: true,
-                      filled: true,
-                      fillColor: theme.colors.surfaceMuted.withValues(alpha: 0.45),
-                      border: OutlineInputBorder(
-                        borderRadius: ctx.radius(theme.radii.md),
-                        borderSide: BorderSide(color: theme.colors.border),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: ctx.radius(theme.radii.md),
-                        borderSide: BorderSide(color: theme.colors.border),
-                      ),
-                    ),
-                  ),
-                  SizedBox(height: ctx.sp(theme.spacing.sm)),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 360),
-                    child: filtered.isEmpty
-                        ? Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 28),
-                            child: Text(
-                              candidates.isEmpty
-                                  ? 'No public community posts loaded yet.'
-                                  : 'No matching posts found.',
-                              textAlign: TextAlign.center,
-                              style: ctx.uiText.caption.copyWith(
-                                color: theme.colors.foregroundMuted,
-                              ),
-                            ),
-                          )
-                        : ListView.separated(
-                            shrinkWrap: true,
-                            itemCount: filtered.length,
-                            separatorBuilder: (_, _) =>
-                                SizedBox(height: ctx.sp(theme.spacing.xs)),
-                            itemBuilder: (_, int i) {
-                              final CommunityPost post = filtered[i];
-                              final bool isSelected =
-                                  _effectiveQuotedPost?.id == post.id;
-                              return InkWell(
-                                borderRadius: ctx.radius(theme.radii.md),
-                                onTap: () => Navigator.of(ctx).pop(post),
-                                child: Container(
-                                  padding: EdgeInsets.all(
-                                    ctx.sp(theme.spacing.sm),
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: isSelected
-                                        ? theme.colors.primary.withValues(
-                                            alpha: 0.1,
-                                          )
-                                        : theme.colors.surfaceMuted.withValues(
-                                            alpha: 0.35,
-                                          ),
-                                    borderRadius: ctx.radius(theme.radii.md),
-                                    border: Border.all(
-                                      color: isSelected
-                                          ? theme.colors.primary.withValues(
-                                              alpha: 0.55,
-                                            )
-                                          : theme.colors.border,
-                                    ),
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: <Widget>[
-                                      Row(
-                                        children: <Widget>[
-                                          UiAvatar(
-                                            name: post.author.displayName,
-                                            imageUrl: post.author.avatarUrl,
-                                            size: UiSize.xs,
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Expanded(
-                                            child: Text(
-                                              '${post.author.displayName} · ${post.author.displayHandle}',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: ctx.uiText.caption.copyWith(
-                                                fontWeight: FontWeight.w600,
-                                                color: theme.colors.foreground,
-                                              ),
-                                            ),
-                                          ),
-                                          if (isSelected)
-                                            Icon(
-                                              Icons.check_circle_rounded,
-                                              size: 16,
-                                              color: theme.colors.primary,
-                                            ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        post.body,
-                                        maxLines: 3,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: ctx.uiText.caption.copyWith(
-                                          color: theme.colors.foregroundMuted,
-                                          height: 1.35,
-                                        ),
-                                      ),
-                                      if (post.tickers.isNotEmpty) ...<Widget>[
-                                        const SizedBox(height: 6),
-                                        Wrap(
-                                          spacing: 4,
-                                          runSpacing: 4,
-                                          children: <Widget>[
-                                            for (final t in post.tickers.take(4))
-                                              UiBadge(
-                                                label: '\$$t',
-                                                size: UiSize.xs,
-                                                variant: UiBadgeVariant.soft,
-                                              ),
-                                          ],
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                  ),
-                ],
-              ),
-            ),
-            actions: <Widget>[
-              if (_linkedQuotedPost != null)
-                UiButton(
-                  label: 'Unlink Post',
-                  variant: UiVariant.ghost,
-                  intent: UiIntent.danger,
-                  onPressed: () {
-                    setState(() => _linkedQuotedPost = null);
-                    Navigator.of(ctx).pop();
-                  },
-                ),
-              UiButton(
-                label: 'Cancel',
-                variant: UiVariant.outline,
-                onPressed: () => Navigator.of(ctx).pop(),
-              ),
-            ],
-          );
-        },
-      ),
+      repository: widget.repository,
+      excludePostId: widget.postToEdit?.id,
+      selectedPostId: _effectiveQuotedPost?.id,
+      allowUnlink: _linkedQuotedPost != null,
     );
-    searchCtrl.dispose();
-    if (picked != null && mounted) {
-      setState(() => _linkedQuotedPost = picked);
+    if (res == null || !mounted) return;
+    if (res.unlink) {
+      setState(() => _linkedQuotedPost = null);
+    } else if (res.post != null) {
+      setState(() => _linkedQuotedPost = res.post);
     }
   }
 }
@@ -4167,6 +4584,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
 
 class _ModePill extends StatelessWidget {
   const _ModePill({
+    super.key,
     required this.icon,
     required this.label,
     required this.selected,

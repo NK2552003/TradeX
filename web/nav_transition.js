@@ -860,7 +860,7 @@
       '@media(min-width:1025px){.aj-sidebar{display:flex;}}',
       '.aj-side-head{display:flex;align-items:center;justify-content:flex-start;gap:8px;padding:5px 8px;border-radius:12px;background:rgba(255,255,255,0.025);border:1px solid var(--aj-border);}',
       '.aj-light .aj-side-head{background:rgba(255,255,255,0.7);}',
-      '.aj-logo-badge{width:20px;height:20px;border-radius:3px;background:var(--aj-primary);color:var(--aj-bg);display:grid;place-items:center;font-weight:700;font-size:calc(12 * var(--aj-text-scale) * var(--aj-unit));letter-spacing:-.04em;flex-shrink:0;}',
+      '.aj-logo-badge{width:22px;height:22px;border-radius:6px;background:var(--aj-surface);border:1px solid var(--aj-border);display:grid;place-items:center;flex-shrink:0;}',
       '.aj-side-brand{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;}',
       '.aj-side-title{font-size:calc(13 * var(--aj-text-scale) * var(--aj-unit));font-weight:600;color:var(--aj-fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.35;}',
       '.aj-side-plan{font-size:calc(11 * var(--aj-text-scale) * var(--aj-unit));font-weight:400;color:var(--aj-fg-subtle);line-height:1.25;}',
@@ -984,8 +984,11 @@
         'M16.5 13.5l3 3-5.2 5.2H11.5v-2.8l5-5.4Z',
       ],
       forum: [
-        'M3 5.5A1.5 1.5 0 0 1 4.5 4h10A1.5 1.5 0 0 1 16 5.5V12a1.5 1.5 0 0 1-1.5 1.5H7L3 17V5.5Z',
-        'M19 8h.5A1.5 1.5 0 0 1 21 9.5V20l-3.5-3H9.5A1.5 1.5 0 0 1 8 15.5V15',
+        'M9.25 12a2.75 2.75 0 1 0 5.5 0a2.75 2.75 0 1 0 -5.5 0',
+        'M9.75 3.5a2.25 2.25 0 1 0 4.5 0a2.25 2.25 0 1 0 -4.5 0',
+        'M2.25 17.5a2.25 2.25 0 1 0 4.5 0a2.25 2.25 0 1 0 -4.5 0',
+        'M17.25 17.5a2.25 2.25 0 1 0 4.5 0a2.25 2.25 0 1 0 -4.5 0',
+        'M12 5.75V9.25M9.78 13.63L6.31 16.17M14.22 13.63L17.69 16.17',
       ],
       feed: [
         'M9 5.5A1.5 1.5 0 0 1 10.5 4h9A1.5 1.5 0 0 1 21 5.5v7a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 9 12.5v-7Z',
@@ -1547,7 +1550,36 @@
     var sidebar = el(doc, 'aside', 'aj-sidebar');
     var sHead = el(doc, 'div', 'aj-side-head');
     var badge = el(doc, 'div', 'aj-logo-badge');
-    badge.textContent = 'α';
+    var logoNs = 'http://www.w3.org/2000/svg';
+    var logoSvg = doc.createElementNS(logoNs, 'svg');
+    logoSvg.setAttribute('width', '16');
+    logoSvg.setAttribute('height', '16');
+    logoSvg.setAttribute('viewBox', '0 0 100 100');
+    logoSvg.setAttribute('aria-hidden', 'true');
+    var logoShapes = [
+      { d: 'M18 72 H82 A4 4 0 0 1 86 76 V80 A10 10 0 0 1 76 90 H24 A10 10 0 0 1 14 80 V76 A4 4 0 0 1 18 72 Z', fill: '#E7E5E4' },
+      { d: 'M61 78 H73 V96 L67 92 L61 96 Z', fill: '#6B7FD7' },
+      { d: 'M21 8 H73 A15 15 0 0 1 88 23 V63 A15 15 0 0 1 73 78 H21 A9 9 0 0 1 12 69 V17 A9 9 0 0 1 21 8 Z', fill: '#22201E', stroke: '#A8A29E', sw: '2.5', so: '0.35' },
+      { d: 'M23 9 V77', fill: 'none', stroke: '#090807', sw: '2', so: '0.65' },
+      { d: 'M69 29 C61 45 54 57 44 57 C33 57 30 48 30 42 C30 35 35 28 45 28 C55 28 60 38 64 48 C67 54 70 57 75 56', fill: 'none', stroke: '#FAF9F6', sw: '8.2', round: true },
+    ];
+    for (var lsi = 0; lsi < logoShapes.length; lsi++) {
+      var ls = logoShapes[lsi];
+      var lp = doc.createElementNS(logoNs, 'path');
+      lp.setAttribute('d', ls.d);
+      lp.setAttribute('fill', ls.fill);
+      if (ls.stroke) {
+        lp.setAttribute('stroke', ls.stroke);
+        lp.setAttribute('stroke-width', ls.sw);
+        if (ls.so) lp.setAttribute('stroke-opacity', ls.so);
+      }
+      if (ls.round) {
+        lp.setAttribute('stroke-linecap', 'round');
+        lp.setAttribute('stroke-linejoin', 'round');
+      }
+      logoSvg.appendChild(lp);
+    }
+    badge.appendChild(logoSvg);
     sHead.appendChild(badge);
     var sBrand = el(doc, 'div', 'aj-side-brand');
     var bTitle = el(doc, 'div', 'aj-side-title');

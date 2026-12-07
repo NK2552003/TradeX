@@ -251,6 +251,7 @@ class RoleNavigationConfig {
         label: 'Community',
         icon: Icons.forum_outlined,
         selectedIcon: Icons.forum_rounded,
+        iconBuilder: AppCommunityIcon.buildNavIcon,
       ),
       AppNavItem(
         id: 'calculators',
@@ -340,6 +341,7 @@ class RoleNavigationConfig {
             label: 'Community',
             icon: Icons.forum_outlined,
             selectedIcon: Icons.forum_rounded,
+            iconBuilder: AppCommunityIcon.buildNavIcon,
             subItems: <AppNavItem>[
               AppNavItem(
                 id: 'community_feed',
@@ -352,6 +354,12 @@ class RoleNavigationConfig {
                 label: 'Explore',
                 icon: Icons.explore_outlined,
                 selectedIcon: Icons.explore_rounded,
+              ),
+              AppNavItem(
+                id: 'community_discussions',
+                label: 'Discussions',
+                icon: Icons.forum_outlined,
+                selectedIcon: Icons.forum_rounded,
               ),
               AppNavItem(
                 id: 'community_network',

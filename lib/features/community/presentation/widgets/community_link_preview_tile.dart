@@ -3,7 +3,10 @@ import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_design.dart';
 
-/// Reusable link preview card for external article and resource links in community posts.
+/// Link preview card for external article and resource links in community posts.
+///
+/// Renders the real OpenGraph preview image when available (via [UiRemoteImage]),
+/// falling back to a clean domain header card without placeholder map icons.
 class CommunityLinkPreviewTile extends StatelessWidget {
   const CommunityLinkPreviewTile({
     super.key,
@@ -17,99 +20,84 @@ class CommunityLinkPreviewTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
+    final colors = theme.colors;
+    final String? img = preview.imageUrl?.trim();
+    final bool hasImage = img != null && img.startsWith('https://');
 
     return CommunityTile(
       onTap: onTap,
-      background: theme.colors.surfaceMuted,
+      background: colors.surfaceMuted,
       padding: EdgeInsets.zero,
       child: ClipRRect(
         borderRadius: context.radius(theme.radii.md),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            // Header / Thumbnail simulation
-            Container(
-              height: context.sz(90),
-              color: theme.colors.surface,
-              alignment: Alignment.center,
-              child: Stack(
+            if (hasImage)
+              SizedBox(
+                height: context.sz(148),
+                width: double.infinity,
+                child: UiRemoteImage(
+                  url: img,
+                  fit: BoxFit.cover,
+                  semanticLabel: preview.title,
+                ),
+              ),
+            Padding(
+              padding: EdgeInsets.all(context.sp(theme.spacing.sm)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Center(
-                    child: Icon(
-                      Icons.map_rounded,
-                      size: context.sz(36),
-                      color: theme.colors.primary.withValues(alpha: 0.5),
-                    ),
-                  ),
-                  Positioned(
-                    bottom: context.sp(theme.spacing.xs),
-                    left: context.sp(theme.spacing.sm),
-                    right: context.sp(theme.spacing.sm),
-                    child: Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: context.sp(theme.spacing.xs),
-                        vertical: 2,
+                  Row(
+                    children: <Widget>[
+                      Icon(
+                        Icons.link_rounded,
+                        size: context.sz(13),
+                        color: colors.primary,
                       ),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.75),
-                        borderRadius: context.radius(theme.radii.sm),
-                      ),
-                      child: Text(
-                        preview.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.uiText.caption.copyWith(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w600,
-                          fontSize: context.fs(11),
+                      SizedBox(width: context.sp(theme.spacing.xxs)),
+                      Expanded(
+                        child: Text(
+                          preview.domain,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.uiText.caption.copyWith(
+                            color: colors.foregroundSubtle,
+                            fontSize: context.fs(11),
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
+                      Icon(
+                        Icons.open_in_new_rounded,
+                        size: context.sz(13),
+                        color: colors.foregroundSubtle,
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-
-            // Description if available
-            if (preview.description != null &&
-                preview.description!.isNotEmpty) ...<Widget>[
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  context.sp(theme.spacing.sm),
-                  context.sp(theme.spacing.xs),
-                  context.sp(theme.spacing.sm),
-                  0,
-                ),
-                child: Text(
-                  preview.description!,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: context.uiText.caption.copyWith(
-                    color: theme.colors.foregroundMuted,
-                    fontSize: context.fs(11),
-                  ),
-                ),
-              ),
-            ],
-
-            // Domain attribution footer
-            Padding(
-              padding: EdgeInsets.all(context.sp(theme.spacing.xs)),
-              child: Row(
-                children: <Widget>[
-                  Icon(
-                    Icons.link_rounded,
-                    size: context.sz(12),
-                    color: theme.colors.foregroundSubtle,
-                  ),
-                  SizedBox(width: context.sp(theme.spacing.xxs)),
+                  SizedBox(height: context.sp(theme.spacing.xxs)),
                   Text(
-                    'From ${preview.domain}',
-                    style: context.uiText.caption.copyWith(
-                      color: theme.colors.foregroundSubtle,
-                      fontSize: context.fs(11),
+                    preview.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.uiText.bodyStrong.copyWith(
+                      color: colors.foreground,
+                      fontSize: context.fs(13.5),
                     ),
                   ),
+                  if (preview.description != null &&
+                      preview.description!.trim().isNotEmpty) ...<Widget>[
+                    SizedBox(height: context.sp(theme.spacing.xxs)),
+                    Text(
+                      preview.description!.trim(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.uiText.caption.copyWith(
+                        color: colors.foregroundMuted,
+                        fontSize: context.fs(12),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

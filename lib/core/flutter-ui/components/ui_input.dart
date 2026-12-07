@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -349,7 +351,10 @@ class _UiInputState extends State<UiInput> {
     final theme = context.ui;
     final c = theme.colors;
     final bool multiline = widget.maxLines > 1;
-    final double f = widget.density.factor;
+    final bool isMobile = context.uiRes.isMobile;
+    final double f = isMobile
+        ? math.max(widget.density.factor, 1.0)
+        : widget.density.factor;
     final Color accent = _accent(context);
     final bool underline = widget.variant == UiInputVariant.underline;
     final BorderRadius radius = context.radius(
@@ -381,7 +386,9 @@ class _UiInputState extends State<UiInput> {
       duration: theme.motion.fast,
       curve: theme.motion.curve,
       constraints: BoxConstraints(
-        minHeight: multiline ? 0 : widget.size.height(context) * f,
+        minHeight: multiline
+            ? 0
+            : widget.size.fieldHeight(context, density: widget.density),
       ),
       padding: EdgeInsets.symmetric(
         horizontal: underline || isGhost ? 0 : context.sp(theme.spacing.md) * f,

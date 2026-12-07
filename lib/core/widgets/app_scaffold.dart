@@ -438,6 +438,17 @@ class _AppScaffoldState extends State<AppScaffold> {
           ),
         );
       },
+      onOpenDiscussion: (discussionId, {replyId}) {
+        if (!mounted) return;
+        _openLinkRef(
+          AppLinkRef(
+            kind: AppLinkKind.communityDiscussion,
+            id: discussionId,
+            title: 'Topic Discussion',
+            isPublicContext: true,
+          ),
+        );
+      },
       onOpenProfile: ({userId, handle}) {
         if (!mounted) return;
         CommunityAuthor? matched;
@@ -756,6 +767,7 @@ class _AppScaffoldState extends State<AppScaffold> {
     label: item.label,
     icon: item.icon,
     selectedIcon: item.selectedIcon,
+    iconBuilder: item.iconBuilder,
     badgeCount: item.badgeCount,
     tierLocked: item.tierLocked || _blockedEntitlement(item.id, tier) != null,
     subItems: item.subItems
@@ -994,7 +1006,8 @@ class _AppScaffoldState extends State<AppScaffold> {
     final isOpenPostEcho =
         _isCommunityFeature &&
         widget.initialDestination == 'community_feed' &&
-        request?.kind == AppLinkKind.communityPost &&
+        (request?.kind == AppLinkKind.communityPost ||
+            request?.kind == AppLinkKind.communityDiscussion) &&
         _linkRequest?.kind == request?.kind &&
         _linkRequest?.id == request?.id;
     if (oldWidget.initialDestination != widget.initialDestination &&
@@ -1109,6 +1122,7 @@ class _AppScaffoldState extends State<AppScaffold> {
       riskMantra: profile?.riskMantra,
       createdAt: profile?.createdAt,
       postsCount: profile?.postsCount ?? 0,
+      isAdmin: _hasEverOwnedAdminRole || _effectiveRole == UserRole.userAdmin,
     );
   }
 
@@ -1614,6 +1628,13 @@ class _AppScaffoldState extends State<AppScaffold> {
       }
       return;
     }
+    // On desktop (> 1024px), the secondary sidebar already lists every Settings
+    // section, so navigating to bare `settings` lands directly on the active
+    // default sub-section (`settings_profile` for Customer/Affiliate,
+    // `settings_platform` for Admin) instead of a redundant chooser menu.
+    if (id == 'settings' && mounted && !context.uiRes.usesDockShell) {
+      id = _defaultDesktopSettingsDestination;
+    }
     if (!_guardEntitledDestination(id)) return;
     if (!_canReach(id)) return;
     if (_selectedId == id &&
@@ -1737,6 +1758,11 @@ class _AppScaffoldState extends State<AppScaffold> {
   int _linkSeq = 0;
 
   AppLinkKind _resolveRefKind(AppLinkRef ref) {
+    if (ref.kind == AppLinkKind.communityDiscussion ||
+        ref.id.startsWith('disc_') ||
+        ref.id.startsWith('discussion_')) {
+      return AppLinkKind.communityDiscussion;
+    }
     if (ref.kind == AppLinkKind.communityPost ||
         ref.id.startsWith('post_') ||
         ref.id.startsWith('pst_') ||
@@ -1831,6 +1857,7 @@ class _AppScaffoldState extends State<AppScaffold> {
                         AppLinkKind.strategy => 'strategies',
                         AppLinkKind.aiCopilot => 'ai_copilot',
                         AppLinkKind.communityPost => 'community_feed',
+                        AppLinkKind.communityDiscussion => 'community_feed',
                         AppLinkKind.messageThread => 'messages',
                         AppLinkKind.ticker => 'market',
                         AppLinkKind.note => 'notes',
@@ -1989,7 +2016,125 @@ class _AppScaffoldState extends State<AppScaffold> {
     onOpenPartnerHub: _openPartnerWorkspace,
   );
 
-  Widget _searchPage() => UiSkeleton.search();
+  List<AppCommandItem> _globalSearchItems() {
+    final List<AppCommandItem> items = <AppCommandItem>[];
+    final Set<String> seen = <String>{};
+    if (_effectiveRole == UserRole.customer) {
+      items.add(
+        const AppCommandItem(
+          id: '__community_search__',
+          label: 'Search Community posts, discussions & traders',
+          icon: Icons.forum_outlined,
+          group: 'Quick actions',
+          hint: 'Community',
+        ),
+      );
+    }
+    for (final AppNavSection section in _navigation.sections) {
+      for (final AppNavItem item in section.items) {
+        if (seen.add(item.id) && _canReach(item.id)) {
+          items.add(
+            AppCommandItem(
+              id: item.id,
+              label: item.label,
+              icon: item.icon,
+              group: section.title,
+              hint: section.title,
+            ),
+          );
+        }
+        final List<AppNavItem>? subs = item.subItems;
+        if (subs != null) {
+          for (final AppNavItem sub in subs) {
+            if (seen.add(sub.id) && _canReach(sub.id)) {
+              items.add(
+                AppCommandItem(
+                  id: sub.id,
+                  label: '${item.label} · ${sub.label}',
+                  icon: sub.icon,
+                  group: item.label,
+                  hint: item.label,
+                ),
+              );
+            }
+          }
+        }
+      }
+    }
+    return items;
+  }
+
+  void _handleGlobalSearchSelect(AppCommandItem item) {
+    if (item.id == '__community_search__') {
+      unawaited(_showCommunitySearch());
+      return;
+    }
+    _go(item.id);
+  }
+
+  Future<void> _showGlobalQuickSearch() {
+    final List<AppCommandItem> items = _globalSearchItems();
+    String query = '';
+    if (context.uiRes.usesDockShell) {
+      return UiDrawer.show<void>(
+        context,
+        title: 'Quick Search',
+        child: StatefulBuilder(
+          builder: (BuildContext drawerCtx, StateSetter setModalState) =>
+              AppCommandPalette(
+                items: items,
+                query: query,
+                onQueryChanged: (String v) => setModalState(() => query = v),
+                onSelect: (AppCommandItem item) {
+                  Navigator.of(drawerCtx).pop();
+                  _handleGlobalSearchSelect(item);
+                },
+              ),
+        ),
+      );
+    }
+    return showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogCtx) => Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        insetPadding: EdgeInsets.all(context.sp(context.ui.spacing.lg)),
+        child: StatefulBuilder(
+          builder: (BuildContext innerCtx, StateSetter setModalState) =>
+              AppCommandPalette(
+                items: items,
+                query: query,
+                onQueryChanged: (String v) => setModalState(() => query = v),
+                onSelect: (AppCommandItem item) {
+                  Navigator.of(dialogCtx).pop();
+                  _handleGlobalSearchSelect(item);
+                },
+              ),
+        ),
+      ),
+    );
+  }
+
+  Widget _searchPage() {
+    final List<AppCommandItem> items = _globalSearchItems();
+    String query = '';
+    return SafeArea(
+      child: Center(
+        child: SingleChildScrollView(
+          padding: EdgeInsets.all(context.sp(context.ui.spacing.md)),
+          child: StatefulBuilder(
+            builder: (BuildContext ctx, StateSetter setLocalState) =>
+                AppCommandPalette(
+                  items: items,
+                  query: query,
+                  onQueryChanged: (String v) => setLocalState(() => query = v),
+                  onSelect: _handleGlobalSearchSelect,
+                ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _notificationsPage() => AppGlobalNotificationsPage(
     repository: _communityRepo,
@@ -2010,7 +2155,13 @@ class _AppScaffoldState extends State<AppScaffold> {
     // drill-in list, while `settings_<section>` lands straight on a detail form.
     // Showing the overview shape for a section would rearrange itself the moment
     // the real page arrived.
-    if (id == 'settings') return UiSkeleton.settings();
+    if (id == 'settings') {
+      if (context.uiRes.usesDockShell) return UiSkeleton.settings();
+      return UiSkeleton.settingsDetail(
+        showIdentity: _effectiveRole != UserRole.userAdmin,
+        sections: 3,
+      );
+    }
     if (id.startsWith('settings_')) {
       final String section = id.replaceFirst('settings_', '');
       return switch (section) {
@@ -2064,9 +2215,16 @@ class _AppScaffoldState extends State<AppScaffold> {
     };
   }
 
+  String get _defaultDesktopSettingsSection =>
+      _effectiveRole == UserRole.userAdmin ? 'platform' : 'profile';
+
+  String get _defaultDesktopSettingsDestination =>
+      'settings_$_defaultDesktopSettingsSection';
+
   Widget _settingsPage() {
+    final bool usesDockShell = context.uiRes.usesDockShell;
     final String sectionId = _selectedId == 'settings'
-        ? 'profile'
+        ? _defaultDesktopSettingsSection
         : _selectedId.replaceFirst('settings_', '');
     return SettingsRootPage(
       communityRepository: _communityRepo,
@@ -2076,10 +2234,11 @@ class _AppScaffoldState extends State<AppScaffold> {
       key: ValueKey<String>('settings_${_effectiveRole.id}_$sectionId'),
       userRole: _effectiveRole,
       initialSectionId: sectionId,
-      // The tablet rail intentionally keeps only the parent Settings icon.
-      // Selecting that parent must therefore open the same section chooser as
-      // mobile, rather than silently treating Profile as the destination.
-      showNavigationPane: _selectedId == 'settings',
+      // Phones and tablets (<= 1024px) use the dock shell with no secondary
+      // sidebar, so selecting parent `settings` opens the section chooser.
+      // Desktop (> 1024px) displays all Settings items in the secondary
+      // sidebar, so open the active default section directly.
+      showNavigationPane: _selectedId == 'settings' && usesDockShell,
       onLogout: widget.onLogout,
       subscriptionTier: _session.tier.value,
       // Straight into the session: billing is not allowed a private copy of the
@@ -2179,6 +2338,7 @@ class _AppScaffoldState extends State<AppScaffold> {
           'community_network',
           'community_profile',
           'community_bookmarks',
+          'community_discussions',
         ][index],
       ),
       onOpenRecord: _communityRecordOpened,
@@ -2316,6 +2476,7 @@ class _AppScaffoldState extends State<AppScaffold> {
     'community_network' => _communityPage(initialTabIndex: 2),
     'community_profile' => _communityPage(initialTabIndex: 3),
     'community_bookmarks' => _communityPage(initialTabIndex: 4),
+    'community_discussions' => _communityPage(initialTabIndex: 5),
     'messages' => _messagesPage(),
     'ai_copilot' => _aiAssistantPage(),
     _ => _unknownPage(),
@@ -2516,6 +2677,8 @@ class _AppScaffoldState extends State<AppScaffold> {
     if (!_isAiFeature || !context.uiRes.isMobile) return const <Widget>[];
     final CopilotScreenState? aiState = _aiKey.currentState;
     if (aiState == null) return const <Widget>[];
+    final double headerIconSize = AppTopBar.headerIconSizeOf(context);
+    final double headerExtent = AppTopBar.headerButtonExtentOf(context);
     return <Widget>[
       if (aiState.canCopyThread)
         UiIconButton(
@@ -2523,7 +2686,9 @@ class _AppScaffoldState extends State<AppScaffold> {
           icon: Icons.ios_share_outlined,
           tooltip: 'Copy research thread',
           variant: UiVariant.ghost,
-          size: UiSize.sm,
+          size: UiSize.md,
+          iconSize: headerIconSize,
+          dimension: headerExtent,
           onPressed: () => unawaited(aiState.copyActiveThread()),
         ),
       UiIconButton(
@@ -2531,7 +2696,9 @@ class _AppScaffoldState extends State<AppScaffold> {
         icon: Icons.tune_rounded,
         tooltip: 'AI & Copilot settings',
         variant: UiVariant.ghost,
-        size: UiSize.sm,
+        size: UiSize.md,
+        iconSize: headerIconSize,
+        dimension: headerExtent,
         onPressed: () => _go('settings_ai'),
       ),
       UiIconButton(
@@ -2539,7 +2706,9 @@ class _AppScaffoldState extends State<AppScaffold> {
         icon: Icons.space_dashboard_outlined,
         tooltip: 'Library',
         variant: aiState.isWorkspaceOpen ? UiVariant.soft : UiVariant.ghost,
-        size: UiSize.sm,
+        size: UiSize.md,
+        iconSize: headerIconSize,
+        dimension: headerExtent,
         onPressed: aiState.toggleWorkspace,
       ),
     ];
@@ -2555,7 +2724,9 @@ class _AppScaffoldState extends State<AppScaffold> {
       return UiIconButton(
         key: const ValueKey<String>('header-role-switcher-button'),
         icon: Icons.swap_horiz_rounded,
-        size: UiSize.sm,
+        size: UiSize.md,
+        iconSize: AppTopBar.headerIconSizeOf(context),
+        dimension: AppTopBar.headerButtonExtentOf(context),
         tooltip: 'Switch Workspace Role (${_effectiveRole.shortTitle})',
         onPressed: _showRoleSwitcherDialog,
       );
@@ -2889,7 +3060,7 @@ class _AppScaffoldState extends State<AppScaffold> {
       ? AccountAccessGate(
           key: ValueKey('access-${widget.userId}'),
           repository: _accessRepository,
-          destination: _selectedId,
+          destination: _pendingInitialDestination ?? _selectedId,
           onAccess: _applyLiveAccess,
           onLogout: widget.onLogout,
           builder: _buildEntitledShell,
@@ -2955,7 +3126,7 @@ class _AppScaffoldState extends State<AppScaffold> {
                 ? _showMessagesSearch
                 : _isAiFeature
                 ? _showAiSearch
-                : () => _go('search'),
+                : _showGlobalQuickSearch,
             searchQuery: _isMarketFeature
                 ? _marketQuery
                 : _isWritingFeature
@@ -2994,6 +3165,10 @@ class _AppScaffoldState extends State<AppScaffold> {
             onAi: () => _go('ai_copilot'),
             onNotifications: _openNotificationsOverlay,
             onLogout: widget.onLogout,
+            onUpgrade:
+                _effectiveRole == UserRole.customer && tier == AppTier.free
+                ? () => _go('settings_billing')
+                : null,
             trader: _chromeIdentity,
             tier: tier,
             workspaceName: _effectiveRole == UserRole.customer
@@ -3005,9 +3180,9 @@ class _AppScaffoldState extends State<AppScaffold> {
                 : navigation.workspaceName,
             tierLabel: _effectiveRole == UserRole.customer
                 ? switch (tier) {
-                    AppTier.free => 'Free Plan',
-                    AppTier.premium => 'Basic Plan',
-                    AppTier.enterprise => 'Pro Plan',
+                    AppTier.free => 'Free plan',
+                    AppTier.premium => 'Basic plan',
+                    AppTier.enterprise => 'Pro plan',
                   }
                 : navigation.workspaceLabel,
             unreadNotifications: _unread,
@@ -3559,10 +3734,10 @@ class _SidebarNotesQuickLinksState extends State<_SidebarNotesQuickLinks> {
   }) {
     return Padding(
       padding: EdgeInsets.fromLTRB(
-        context.sp(theme.spacing.xs),
-        0,
-        context.sp(theme.spacing.xs),
-        context.sp(theme.spacing.xs),
+        context.sp(8),
+        context.sp(2),
+        context.sp(8),
+        context.sp(10),
       ),
       child: Row(
         children: <Widget>[
@@ -3572,9 +3747,9 @@ class _SidebarNotesQuickLinksState extends State<_SidebarNotesQuickLinks> {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: context.uiText.caption.copyWith(
-                fontSize: context.fs(10.5),
+                fontSize: context.fs(11.0),
                 fontWeight: FontWeight.w700,
-                letterSpacing: 0.9,
+                letterSpacing: 1.0,
                 color: colors.foregroundSubtle,
               ),
             ),
@@ -3590,7 +3765,7 @@ class _SidebarNotesQuickLinksState extends State<_SidebarNotesQuickLinks> {
                 child: Text(
                   actionLabel,
                   style: ctx.uiText.caption.copyWith(
-                    fontSize: ctx.fs(11.0),
+                    fontSize: ctx.fs(12.5),
                     fontWeight: FontWeight.w600,
                     color: state.hovered
                         ? colors.foreground
@@ -3623,34 +3798,50 @@ class _SidebarQuickNoteTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
     final UiColors colors = theme.colors;
+    final bool isDark = theme.brightness == Brightness.dark;
     final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
 
     return Padding(
-      padding: EdgeInsets.only(bottom: context.sp(2)),
+      padding: EdgeInsets.only(bottom: context.sp(4)),
       child: UiInteractive(
         onTap: onTap,
         builder: (BuildContext ctx, UiInteractiveState state) =>
             AnimatedContainer(
               duration: reduceMotion ? Duration.zero : theme.motion.fast,
               padding: EdgeInsets.symmetric(
-                horizontal: ctx.sp(theme.spacing.sm),
-                vertical: ctx.sp(theme.spacing.xs),
+                horizontal: ctx.sp(8),
+                vertical: ctx.sp(7),
               ),
               decoration: BoxDecoration(
                 color: state.hovered ? colors.surfaceHover : Colors.transparent,
-                borderRadius: ctx.radius(theme.radii.md),
+                borderRadius: BorderRadius.circular(ctx.sz(10)),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: <Widget>[
-                  Icon(
-                    icon,
-                    size: ctx.sz(14),
-                    color: state.hovered
-                        ? colors.foreground
-                        : colors.foregroundSubtle,
+                  Container(
+                    width: ctx.sz(36),
+                    height: ctx.sz(36),
+                    decoration: BoxDecoration(
+                      color: isDark ? colors.surfaceMuted : colors.surfaceMuted,
+                      borderRadius: BorderRadius.circular(ctx.sz(10)),
+                      border: Border.all(
+                        color: colors.border.withValues(
+                          alpha: isDark ? 0.65 : 0.8,
+                        ),
+                        width: theme.borders.hairline,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      icon,
+                      size: ctx.sz(17),
+                      color: state.hovered
+                          ? colors.foreground
+                          : colors.foregroundMuted,
+                    ),
                   ),
-                  SizedBox(width: ctx.sp(theme.spacing.xs) + 2),
+                  SizedBox(width: ctx.sp(12)),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3660,24 +3851,24 @@ class _SidebarQuickNoteTile extends StatelessWidget {
                           title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: ctx.uiText.caption.copyWith(
-                            fontSize: ctx.fs(12.5),
-                            fontWeight: FontWeight.w500,
-                            color: state.hovered
-                                ? colors.foreground
-                                : colors.foregroundMuted,
+                          style: ctx.uiText.body.copyWith(
+                            fontSize: ctx.fs(13.0),
+                            fontWeight: FontWeight.w600,
+                            color: colors.foreground,
                           ),
                         ),
-                        if (subtitle != null && subtitle!.isNotEmpty)
+                        if (subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
+                          SizedBox(height: ctx.sp(2)),
                           Text(
                             subtitle!,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: ctx.uiText.caption.copyWith(
-                              fontSize: ctx.fs(10.5),
+                              fontSize: ctx.fs(11.5),
                               color: colors.foregroundSubtle,
                             ),
                           ),
+                        ],
                       ],
                     ),
                   ),
@@ -3816,8 +4007,7 @@ class _SidebarCommunityQuickSectionState
             ),
         ],
         if (_publicNotes.isNotEmpty) ...<Widget>[
-          if (popular.isNotEmpty)
-            SizedBox(height: context.sp(theme.spacing.md)),
+          if (popular.isNotEmpty) SizedBox(height: context.sp(20)),
           _buildHeader(context, theme, colors, 'PUBLIC NOTES'),
           for (final AppNote note in _publicNotes)
             _SidebarQuickNoteTile(
@@ -3849,10 +4039,10 @@ class _SidebarCommunityQuickSectionState
   }) {
     return Padding(
       padding: EdgeInsets.fromLTRB(
-        context.sp(theme.spacing.xs),
-        0,
-        context.sp(theme.spacing.xs),
-        context.sp(theme.spacing.xs),
+        context.sp(8),
+        context.sp(2),
+        context.sp(8),
+        context.sp(10),
       ),
       child: Row(
         children: <Widget>[
@@ -3862,9 +4052,9 @@ class _SidebarCommunityQuickSectionState
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: context.uiText.caption.copyWith(
-                fontSize: context.fs(10.5),
+                fontSize: context.fs(11.0),
                 fontWeight: FontWeight.w700,
-                letterSpacing: 0.9,
+                letterSpacing: 1.0,
                 color: colors.foregroundSubtle,
               ),
             ),
@@ -3880,7 +4070,7 @@ class _SidebarCommunityQuickSectionState
                 child: Text(
                   actionLabel,
                   style: ctx.uiText.caption.copyWith(
-                    fontSize: ctx.fs(11.0),
+                    fontSize: ctx.fs(12.5),
                     fontWeight: FontWeight.w600,
                     color: state.hovered
                         ? colors.foreground
@@ -3956,140 +4146,152 @@ class _SidebarPopularPostCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
     final UiColors colors = theme.colors;
-    final bool isDark = theme.brightness == Brightness.dark;
+    final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
     final String excerpt = _previewExcerpt();
     final String? chip = _highlightChip();
 
-    return UiInteractive(
-      onTap: onTap,
-      builder: (BuildContext ctx, UiInteractiveState state) {
-        return Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: ctx.sp(theme.spacing.xs),
-            vertical: ctx.sp(theme.spacing.sm),
-          ),
-          decoration: BoxDecoration(
-            color: Colors.transparent,
-            border: showBottomDivider
-                ? Border(
-                    bottom: BorderSide(
-                      color: colors.border.withValues(
-                        alpha: isDark ? 0.55 : 0.72,
-                      ),
-                      width: theme.borders.hairline,
+    return Padding(
+      padding: EdgeInsets.only(bottom: showBottomDivider ? context.sp(6) : 0),
+      child: UiInteractive(
+        onTap: onTap,
+        builder: (BuildContext ctx, UiInteractiveState state) {
+          return AnimatedContainer(
+            duration: reduceMotion ? Duration.zero : theme.motion.fast,
+            padding: EdgeInsets.symmetric(
+              horizontal: ctx.sp(8),
+              vertical: ctx.sp(10),
+            ),
+            decoration: BoxDecoration(
+              color: state.hovered
+                  ? colors.surfaceHover.withValues(alpha: 0.65)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(ctx.sz(10)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    UiAvatar(
+                      name: post.author.displayName,
+                      imageUrl: post.author.avatarUrl,
+                      diameter: ctx.sz(22),
                     ),
-                  )
-                : null,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  UiAvatar(
-                    name: post.author.displayName,
-                    imageUrl: post.author.avatarUrl,
-                    diameter: ctx.sz(18),
-                  ),
-                  SizedBox(width: ctx.sp(theme.spacing.xs)),
-                  Expanded(
-                    child: Row(
-                      children: <Widget>[
-                        Flexible(
-                          child: Text(
-                            post.author.displayName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: ctx.uiText.caption.copyWith(
-                              fontSize: ctx.fs(11.5),
-                              fontWeight: FontWeight.w600,
-                              color: state.hovered
-                                  ? colors.primary
-                                  : colors.foreground,
+                    SizedBox(width: ctx.sp(10)),
+                    Expanded(
+                      child: Row(
+                        children: <Widget>[
+                          Flexible(
+                            child: Text(
+                              post.author.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: ctx.uiText.body.copyWith(
+                                fontSize: ctx.fs(13.0),
+                                fontWeight: FontWeight.w700,
+                                color: colors.foreground,
+                              ),
                             ),
                           ),
-                        ),
-                        if (post.author.verified) ...<Widget>[
-                          const SizedBox(width: 3),
-                          Icon(
-                            Icons.verified_rounded,
-                            size: ctx.sz(11),
-                            color: post.author.verifiedColor(theme),
-                          ),
+                          if (post.author.verified) ...<Widget>[
+                            SizedBox(width: ctx.sp(5)),
+                            Icon(
+                              Icons.verified_rounded,
+                              size: ctx.sz(13),
+                              color: post.author.verifiedColor(theme),
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              SizedBox(height: ctx.sp(theme.spacing.xxs) + 2),
-              Text(
-                excerpt,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: ctx.uiText.caption.copyWith(
-                  fontSize: ctx.fs(11.8),
-                  height: 1.35,
-                  fontWeight: FontWeight.w400,
-                  color: state.hovered
-                      ? colors.foreground
-                      : colors.foregroundMuted,
+                  ],
                 ),
-              ),
-              SizedBox(height: ctx.sp(theme.spacing.xs)),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: chip != null
-                        ? Text(
-                            chip,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: ctx.uiText.caption.copyWith(
-                              fontSize: ctx.fs(10.5),
-                              fontWeight: FontWeight.w600,
-                              color: colors.primary,
-                            ),
-                          )
-                        : const SizedBox.shrink(),
+                SizedBox(height: ctx.sp(8)),
+                Text(
+                  excerpt,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: ctx.uiText.body.copyWith(
+                    fontSize: ctx.fs(13.0),
+                    height: 1.42,
+                    fontWeight: FontWeight.w400,
+                    color: state.hovered
+                        ? colors.foreground
+                        : colors.foregroundMuted,
                   ),
-                  SizedBox(width: ctx.sp(theme.spacing.xs)),
-                  Icon(
-                    Icons.favorite_rounded,
-                    size: ctx.sz(10.5),
-                    color: colors.foregroundSubtle,
-                  ),
-                  const SizedBox(width: 2.5),
-                  Text(
-                    _formatCompactCount(post.likes),
-                    style: ctx.uiText.caption.copyWith(
-                      fontSize: ctx.fs(10.2),
-                      fontWeight: FontWeight.w600,
+                ),
+                SizedBox(height: ctx.sp(10)),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: <Widget>[
+                    Expanded(
+                      child: chip != null
+                          ? Align(
+                              alignment: Alignment.centerLeft,
+                              child: Container(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: ctx.sp(8),
+                                  vertical: ctx.sp(3),
+                                ),
+                                decoration: BoxDecoration(
+                                  color: colors.surfaceMuted,
+                                  borderRadius: BorderRadius.circular(
+                                    ctx.sz(6),
+                                  ),
+                                ),
+                                child: Text(
+                                  chip,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: ctx.uiText.caption.copyWith(
+                                    fontSize: ctx.fs(11.0),
+                                    fontWeight: FontWeight.w700,
+                                    color: colors.foreground,
+                                    letterSpacing: 0.2,
+                                  ),
+                                ),
+                              ),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                    SizedBox(width: ctx.sp(theme.spacing.xs)),
+                    Icon(
+                      Icons.favorite_border_rounded,
+                      size: ctx.sz(13.5),
                       color: colors.foregroundSubtle,
                     ),
-                  ),
-                  SizedBox(width: ctx.sp(theme.spacing.xs)),
-                  Icon(
-                    Icons.chat_bubble_outline_rounded,
-                    size: ctx.sz(10.5),
-                    color: colors.foregroundSubtle,
-                  ),
-                  const SizedBox(width: 2.5),
-                  Text(
-                    _formatCompactCount(post.comments),
-                    style: ctx.uiText.caption.copyWith(
-                      fontSize: ctx.fs(10.2),
-                      fontWeight: FontWeight.w600,
+                    SizedBox(width: ctx.sp(4)),
+                    Text(
+                      _formatCompactCount(post.likes),
+                      style: ctx.uiText.caption.copyWith(
+                        fontSize: ctx.fs(12.0),
+                        fontWeight: FontWeight.w500,
+                        color: colors.foregroundSubtle,
+                      ),
+                    ),
+                    SizedBox(width: ctx.sp(12)),
+                    Icon(
+                      Icons.chat_bubble_outline_rounded,
+                      size: ctx.sz(13.5),
                       color: colors.foregroundSubtle,
                     ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        );
-      },
+                    SizedBox(width: ctx.sp(4)),
+                    Text(
+                      _formatCompactCount(post.comments),
+                      style: ctx.uiText.caption.copyWith(
+                        fontSize: ctx.fs(12.0),
+                        fontWeight: FontWeight.w500,
+                        color: colors.foregroundSubtle,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }

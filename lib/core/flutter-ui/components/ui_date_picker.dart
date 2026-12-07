@@ -86,7 +86,7 @@ class UiDatePicker extends StatelessWidget {
       semanticLabel: hintText,
       builder: (BuildContext ctx, UiInteractiveState s) => AnimatedContainer(
         duration: theme.motion.fast,
-        height: size.height(ctx),
+        height: size.fieldHeight(ctx),
         padding: EdgeInsets.symmetric(horizontal: ctx.sp(theme.spacing.md)),
         decoration: BoxDecoration(
           color: enabled ? c.surface : c.disabledBackground,

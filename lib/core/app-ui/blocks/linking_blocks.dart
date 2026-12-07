@@ -349,6 +349,7 @@ class AppLinkedRecordsPanel extends StatelessWidget {
     this.onAddJournal,
     this.onAddStrategy,
     this.onAddTicker,
+    this.onAddDiscussion,
     this.dense = false,
     this.maxVisiblePerKind,
     this.showEmptyKinds = true,
@@ -366,6 +367,7 @@ class AppLinkedRecordsPanel extends StatelessWidget {
   final VoidCallback? onAddJournal;
   final VoidCallback? onAddStrategy;
   final VoidCallback? onAddTicker;
+  final VoidCallback? onAddDiscussion;
   final bool dense;
   final int? maxVisiblePerKind;
 
@@ -411,6 +413,13 @@ class AppLinkedRecordsPanel extends StatelessWidget {
     add(AppLinkKind.strategy, bundle.strategies, onAddStrategy);
     add(AppLinkKind.journal, bundle.journal, onAddJournal);
     add(AppLinkKind.note, bundle.notes, onAddNote);
+    if (bundle.discussions.isNotEmpty || onAddDiscussion != null) {
+      add(
+        AppLinkKind.communityDiscussion,
+        bundle.discussions,
+        onAddDiscussion,
+      );
+    }
     add(AppLinkKind.ticker, bundle.tickers, onAddTicker);
 
     final Widget body = Column(

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:alphajournal/core/config/customer_limitations.dart';
 import 'package:alphajournal/core/linking/link_graph.dart';
 import 'package:flutter/foundation.dart';
@@ -11,9 +12,12 @@ import 'package:alphajournal/core/app-ui/app_ui.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
+import 'package:alphajournal/features/community/data/community_discussions_repository.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/presentation/views/community_bookmarks_view.dart';
+import 'package:alphajournal/features/community/presentation/views/community_discussion_detail_view.dart';
+import 'package:alphajournal/features/community/presentation/views/community_discussions_board_view.dart';
 import 'package:alphajournal/features/community/presentation/views/community_explore_view.dart';
 import 'package:alphajournal/features/community/presentation/views/community_feed_view.dart';
 import 'package:alphajournal/features/community/presentation/views/community_follow_view.dart';
@@ -119,6 +123,7 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
     _CommunityTab(label: 'Network', icon: Icons.group_outlined),
     _CommunityTab(label: 'My Profile', icon: Icons.person_outline_rounded),
     _CommunityTab(label: 'Bookmarks', icon: Icons.bookmark_border_rounded),
+    _CommunityTab(label: 'Discussions', icon: Icons.forum_outlined),
   ];
 
   /// Four bottom-nav destinations on mobile — maps to tab indices 0–3.
@@ -135,6 +140,8 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
 
   late final CommunityRepository _repo;
   late final bool _ownsRepo;
+  late final CommunityDiscussionsRepository _discussionsRepo;
+  late final bool _ownsDiscussionsRepo;
   late TabController _tabController;
 
   /// Selected bottom-nav index on mobile (0–3), kept in sync with
@@ -170,6 +177,12 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
     _repo = scoped ?? CommunityRepository();
     if (_ownsRepo) {
       CommunityRepositoryScope.register(_repo);
+    }
+    final scopedDisc = CommunityDiscussionsRepositoryScope.active;
+    _ownsDiscussionsRepo = scopedDisc == null;
+    _discussionsRepo = scopedDisc ?? CommunityDiscussionsRepository();
+    if (_ownsDiscussionsRepo) {
+      CommunityDiscussionsRepositoryScope.register(_discussionsRepo);
     }
     _repo.addListener(_onRepoChanged);
     _repo.updateCurrentAuthor(_currentAuthor);
@@ -225,6 +238,17 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
     _pendingPostId = request.id;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted || version != _postRequestVersion) return;
+      if (request.kind == AppLinkKind.communityDiscussion) {
+        final disc = await _discussionsRepo.fetchDiscussionById(request.id);
+        if (!mounted || version != _postRequestVersion) return;
+        _pendingPostId = null;
+        if (disc != null) {
+          _openDiscussionDetail(disc);
+        } else {
+          _openDiscussionById(request.id);
+        }
+        return;
+      }
       CommunityPost? post = _repo.loadPostById(request.id);
       post ??= await _repo.fetchPostById(request.id);
       if (!mounted || version != _postRequestVersion) return;
@@ -280,6 +304,9 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
     _repo.removeListener(_onRepoChanged);
     if (_ownsRepo) {
       _repo.dispose();
+    }
+    if (_ownsDiscussionsRepo) {
+      _discussionsRepo.dispose();
     }
     super.dispose();
   }
@@ -435,10 +462,31 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
             return;
           }
         }
+        if (target.kind == AppLinkKind.communityDiscussion) {
+          _openDiscussionById(target.id);
+          return;
+        }
         if (widget.onOpenRef != null) {
           _openLinkedFeature(target.copyWith(isPublicContext: true));
           return;
         }
+      }
+      final Uri? externalUri = Uri.tryParse(trimmed);
+      if (externalUri != null &&
+          (externalUri.scheme == 'https' || externalUri.scheme == 'http')) {
+        unawaited(() async {
+          try {
+            final bool opened = await launchUrl(
+              externalUri,
+              mode: LaunchMode.externalApplication,
+            );
+            if (opened) return;
+          } catch (_) {}
+          await Clipboard.setData(ClipboardData(text: trimmed));
+          if (!mounted) return;
+          UiToast.info(context, title: 'Link Copied', message: trimmed);
+        }());
+        return;
       }
       Clipboard.setData(ClipboardData(text: trimmed));
       UiToast.info(context, title: 'Link Copied', message: trimmed);
@@ -446,13 +494,18 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
     }
     if (trimmed.startsWith('@')) {
       final String cleanHandle = trimmed.substring(1).trim().toLowerCase();
-      for (final CommunityAuthor a in _repo.suggestedTraders) {
-        if (a.handle.toLowerCase() == cleanHandle) {
+      if (cleanHandle.isEmpty) return;
+      for (final CommunityAuthor a in <CommunityAuthor>[
+        ..._repo.suggestedTraders,
+        ..._repo.allKnownAuthors,
+      ]) {
+        if (a.cleanHandle.toLowerCase() == cleanHandle ||
+            a.handle.toLowerCase().replaceFirst('@', '') == cleanHandle) {
           _openAuthorProfile(a);
           return;
         }
       }
-      if (_currentAuthor.handle.toLowerCase() == cleanHandle) {
+      if (_currentAuthor.cleanHandle.toLowerCase() == cleanHandle) {
         _openAuthorProfile(_currentAuthor);
         return;
       }
@@ -463,6 +516,23 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
         _openAuthorProfile(matchingPosts.first.author);
         return;
       }
+      // Resolve non-cached @mentions via Supabase instead of opening a topic page.
+      unawaited(() async {
+        final CommunityAuthor? resolved = await _repo.fetchAuthorByHandle(
+          cleanHandle,
+        );
+        if (!mounted) return;
+        if (resolved != null) {
+          _openAuthorProfile(resolved);
+        } else {
+          UiToast.info(
+            context,
+            title: 'Trader not found',
+            message: 'No active profile found for @$cleanHandle.',
+          );
+        }
+      }());
+      return;
     }
     _openHashtagPage(trimmed);
   }
@@ -575,6 +645,10 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
   }
 
   void _openLinkedFeature(AppLinkRef ref) {
+    if (ref.kind == AppLinkKind.communityDiscussion) {
+      _openDiscussionById(ref.id);
+      return;
+    }
     if (ref.kind == AppLinkKind.note ||
         ref.kind == AppLinkKind.journal ||
         ref.kind == AppLinkKind.strategy) {
@@ -696,8 +770,11 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
       page: CommunityHashtagPage(
         tag: tag,
         repository: _repo,
+        discussionsRepo: _discussionsRepo,
         currentUser: _currentAuthor,
         onPostTap: _openPostDetail,
+        onOpenDiscussion: _openDiscussionDetail,
+        onShareDiscussionToFeed: _openShareDiscussionToFeed,
         onAuthorTap: _openAuthorProfile,
         onBack: _closeSubpage,
         onOpenRef: _openLinkedFeature,
@@ -730,6 +807,127 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
         onBack: _closeSubpage,
       ),
     );
+  }
+
+  void _openDiscussionDetail(CommunityDiscussion disc) {
+    _openDiscussionById(disc.id, initialDiscussion: disc);
+  }
+
+  void _openDiscussionById(
+    String discussionId, {
+    CommunityDiscussion? initialDiscussion,
+  }) {
+    final bool desktop = MediaQuery.sizeOf(context).width >= 905;
+    final resolved =
+        initialDiscussion ?? _discussionsRepo.findById(discussionId);
+    widget.onOpenRecord?.call(
+      AppLinkRef(
+        kind: AppLinkKind.communityDiscussion,
+        id: discussionId,
+        title: resolved?.title ?? 'Topic Discussion',
+        isPublicContext: true,
+      ),
+    );
+    final Widget detail = CommunityDiscussionDetailView(
+      key: ValueKey<String>('disc-detail-$discussionId'),
+      discussionId: discussionId,
+      initialDiscussion: resolved,
+      discussionsRepo: _discussionsRepo,
+      communityRepo: _repo,
+      currentUser: _currentAuthor,
+      onShareToFeed: _openShareDiscussionToFeed,
+      onAuthorTap: _openAuthorProfile,
+      onTagTap: _handleTagTap,
+      onTopicTap: (topic) => _handleTagTap('topic:$topic'),
+      onOpenRef: _openLinkedFeature,
+      onDeleted: () {
+        if (!desktop) {
+          _closeSubpage();
+        } else {
+          Navigator.of(context).maybePop();
+        }
+      },
+    );
+    if (!desktop) {
+      _openSubpage(
+        title: resolved != null
+            ? 'Discussion #${resolved.discussionNumber}'
+            : 'Discussion',
+        page: detail,
+      );
+      return;
+    }
+    showSettingsSideSheet<void>(
+      context,
+      title: resolved != null
+          ? 'Discussion #${resolved.discussionNumber}'
+          : 'Topic Discussion',
+      subtitle: resolved != null
+          ? '${resolved.topicEmoji} ${resolved.topicName} · ${resolved.category.label}'
+          : null,
+      desktopWidthRatio: .52,
+      minDesktopWidth: 560,
+      maxWidth: 820,
+      child: LayoutBuilder(
+        builder: (ctx, constraints) => MediaQuery(
+          data: MediaQuery.of(ctx).copyWith(size: constraints.biggest),
+          child: detail,
+        ),
+      ),
+    );
+  }
+
+  void _openShareDiscussionToFeed(CommunityDiscussionSummary summary) {
+    if (context.uiRes.isMobile) {
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        barrierColor: context.ui.colors.overlay,
+        builder: (BuildContext ctx) => CommunityDensityScope(
+          child: SafeArea(
+            child: Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(ctx).bottom,
+              ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.90,
+                ),
+                child: SingleChildScrollView(
+                  child: CommunityComposerCard(
+                    author: _currentAuthor,
+                    repository: _repo,
+                    initialSharedDiscussion: summary,
+                    isDrawerTile: true,
+                    onPostCreated: () => Navigator.of(ctx).pop(),
+                    onClose: () => Navigator.of(ctx).pop(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    } else {
+      showSettingsSideSheet<void>(
+        context,
+        title: 'Share Discussion to Feed',
+        subtitle:
+            'Bring traders from the feed into ${summary.topicEmoji} ${summary.topicName}',
+        desktopWidthRatio: 0.52,
+        maxWidth: 720,
+        minDesktopWidth: 540,
+        scrollable: true,
+        child: CommunityComposerCard(
+          author: _currentAuthor,
+          repository: _repo,
+          initialSharedDiscussion: summary,
+          onPostCreated: () => Navigator.of(context).pop(),
+          onClose: () => Navigator.of(context).pop(),
+        ),
+      );
+    }
   }
 
   void _openModerationListPage() {
@@ -939,6 +1137,16 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
       onOpenRef: _openLinkedFeature,
       onTagTap: _handleTagTap,
     ),
+    // 5 — Discussions (GitHub Discussions-style Topic Forums)
+    CommunityDiscussionsBoardView(
+      discussionsRepo: _discussionsRepo,
+      communityRepo: _repo,
+      currentUser: _currentAuthor,
+      onOpenDiscussion: _openDiscussionDetail,
+      onShareDiscussionToFeed: _openShareDiscussionToFeed,
+      onTopicTap: (topic) => _handleTagTap('topic:$topic'),
+      onTagTap: _handleTagTap,
+    ),
   ];
 
   // =========================================================================
@@ -1100,6 +1308,10 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
                         ),
                         child: CommunitySidebar(
                           repository: _repo,
+                          discussionsRepo: _discussionsRepo,
+                          onDiscussionTap: _openDiscussionDetail,
+                          onViewAllDiscussions: () =>
+                              _tabController.animateTo(5),
                           onFollow: (author) => _repo.toggleFollow(author.id),
                           onAuthorTap: _openAuthorProfile,
                           onShowMore: _openNetworkPage,
@@ -1178,6 +1390,9 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
                   children: <Widget>[
                     CommunitySidebar(
                       repository: _repo,
+                      discussionsRepo: _discussionsRepo,
+                      onDiscussionTap: _openDiscussionDetail,
+                      onViewAllDiscussions: () => _tabController.animateTo(5),
                       onFollow: (author) => _repo.toggleFollow(author.id),
                       onAuthorTap: _openAuthorProfile,
                       onShowMore: _openNetworkPage,

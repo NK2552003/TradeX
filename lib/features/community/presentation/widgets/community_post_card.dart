@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'community_post_discussion.dart';
@@ -7,6 +8,7 @@ import 'community_network_activity.dart';
 import 'package:flutter/services.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/linking/link_graph.dart';
+import 'package:alphajournal/features/community/data/community_discussions_repository.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/presentation/views/community_image_viewer_page.dart';
@@ -29,6 +31,7 @@ import 'package:alphajournal/features/community/presentation/widgets/community_c
 import 'package:alphajournal/features/community/presentation/widgets/community_design.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_video_parser.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_video_player_card.dart';
+import 'package:alphajournal/features/journal/data/journal_repository.dart';
 import 'package:alphajournal/features/settings/presentation/widgets/settings_side_sheet.dart';
 
 /// Visual presentation variant for [CommunityPostCard].
@@ -74,11 +77,15 @@ class CommunityPostCard extends StatefulWidget {
     this.loading = false,
     this.currentUser,
     this.inlineComments = true,
+    this.expandBody = false,
+    this.selectableBody = false,
     this.localAudioBytes,
     this.localAudioCoverBytes,
   });
 
   final bool inlineComments;
+  final bool expandBody;
+  final bool selectableBody;
   final Uint8List? localAudioBytes;
   final Uint8List? localAudioCoverBytes;
   final CommunityPost post;
@@ -138,6 +145,7 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
   bool _shared = false;
   bool _commentsExpanded = false;
   bool _reactionSaving = false;
+  bool _spoilerRevealed = false;
   late List<String> _deduplicatedTickers;
   late List<String> _deduplicatedTags;
   String? _resolvedVideoUrl;
@@ -257,6 +265,57 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
     }
   }
 
+  Future<void> _copySetupToJournal(
+    CommunityPost post,
+    CommunityTradeSetup setup,
+  ) async {
+    final double? entry = double.tryParse(setup.entry);
+    if (entry == null) {
+      UiToast.error(
+        context,
+        title: 'Setup cannot be copied',
+        message: 'The shared entry price is invalid.',
+      );
+      return;
+    }
+    try {
+      await JournalRepositoryScope.repository.create(
+        AppTrade(
+          id: 'trade_community_${DateTime.now().millisecondsSinceEpoch}',
+          ticker: setup.ticker,
+          side: setup.side.toLowerCase() == 'short'
+              ? AppSide.short
+              : AppSide.long,
+          openedAt: DateTime.now(),
+          entry: entry,
+          exit: double.tryParse(setup.exit ?? ''),
+          stopLoss: double.tryParse(setup.stopLoss ?? ''),
+          target: double.tryParse(setup.target ?? ''),
+          size: 0,
+          title: 'Community setup: ${setup.ticker}',
+          content: 'Copied from ${post.author.displayHandle}\n\n${post.body}',
+          strategy: setup.instrumentType?.trim().isNotEmpty == true
+              ? setup.instrumentType!.trim()
+              : 'Community setup',
+        ),
+      );
+      if (!mounted) return;
+      UiToast.success(
+        context,
+        title: 'Copied to Journal',
+        message:
+            'Trade setup for ${setup.ticker} is ready to review in your journal.',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      UiToast.error(
+        context,
+        title: 'Could not copy setup',
+        message: '$e',
+      );
+    }
+  }
+
   Future<void> _handleReact(String reaction) async {
     if (_reactionSaving) return;
     final bool wasLiked = _liked;
@@ -363,6 +422,128 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
           repository: repo,
           quotedPost: widget.post,
           onPostCreated: () => Navigator.of(context).pop(),
+        ),
+      );
+    }
+  }
+
+  CommunityDiscussionSummary? _resolvedQuotedDiscussion(CommunityPost post) {
+    if (post.quotedDiscussion != null) return post.quotedDiscussion;
+    final id = post.quotedDiscussionId?.trim();
+    if (id == null || id.isEmpty) return null;
+    final cached = CommunityDiscussionsRepositoryScope.active?.findById(id);
+    if (cached != null) return cached.toSummary();
+    return null;
+  }
+
+  Future<void> _handlePromoteToDiscussion(BuildContext context) async {
+    final post = _currentPost;
+    final repo = _resolvedRepository;
+    final discRepo =
+        CommunityDiscussionsRepositoryScope.active ??
+        CommunityDiscussionsRepository(autoFetch: false);
+    final topic = repo.resolveTopic(
+      post.topic?.trim().isNotEmpty == true ? post.topic! : 'price-action',
+    );
+    final defaultTitle = post.body
+        .split('\n')
+        .first
+        .trim();
+    final titleCtrl = TextEditingController(
+      text: defaultTitle.length > 140
+          ? defaultTitle.substring(0, 140)
+          : defaultTitle,
+    );
+    CommunityDiscussionCategory selectedCat =
+        post.tradeSetup != null
+        ? CommunityDiscussionCategory.thesis
+        : CommunityDiscussionCategory.qa;
+
+    final promoted = await UiDialog.show<CommunityDiscussion>(
+      context,
+      maxWidth: 520,
+      child: StatefulBuilder(
+        builder: (ctx, setModalState) => UiDialog(
+          title: 'Promote to Topic Discussion',
+          description:
+              'Convert this feed post into a searchable, upvotable discussion inside ${topic.emoji} ${topic.name}.',
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              UiInput(
+                controller: titleCtrl,
+                label: 'Discussion title',
+                hintText: 'Clear, searchable title…',
+                maxLength: 180,
+              ),
+              UiGap.v(ctx.ui.spacing.sm),
+              Wrap(
+                spacing: ctx.sp(ctx.ui.spacing.xs),
+                runSpacing: ctx.sp(ctx.ui.spacing.xs),
+                children: <Widget>[
+                  for (final cat in CommunityDiscussionCategory.values)
+                    UiButton(
+                      label: '${cat.emoji} ${cat.shortLabel}',
+                      size: UiSize.xs,
+                      variant: selectedCat == cat
+                          ? UiVariant.primary
+                          : UiVariant.outline,
+                      onPressed: () => setModalState(() => selectedCat = cat),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          actions: <Widget>[
+            UiButton(
+              label: 'Cancel',
+              variant: UiVariant.outline,
+              onPressed: () => Navigator.of(ctx).pop(),
+            ),
+            UiButton(
+              label: 'Promote',
+              variant: UiVariant.primary,
+              onPressed: () async {
+                final cleanTitle = titleCtrl.text.trim();
+                if (cleanTitle.length < 6) {
+                  UiToast.warning(
+                    ctx,
+                    title: 'Title too short',
+                    message: 'Enter at least 6 characters for the discussion title.',
+                  );
+                  return;
+                }
+                final created = await discRepo.promotePostToDiscussion(
+                  post: post,
+                  topicSlug: topic.slug,
+                  topicName: topic.name,
+                  topicEmoji: topic.emoji,
+                  category: selectedCat,
+                  title: cleanTitle,
+                );
+                repo.linkPostToPromotedDiscussion(post.id, created.id);
+                if (!ctx.mounted) return;
+                Navigator.of(ctx).pop(created);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+    titleCtrl.dispose();
+    if (promoted != null && context.mounted) {
+      UiToast.show(
+        context,
+        title: 'Promoted to Discussion #${promoted.discussionNumber}',
+        intent: UiIntent.success,
+      );
+      widget.onOpenRef?.call(
+        AppLinkRef(
+          kind: AppLinkKind.communityDiscussion,
+          id: promoted.id,
+          title: promoted.title,
+          isPublicContext: true,
         ),
       );
     }
@@ -914,6 +1095,9 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
                     _openQuoteComposer(context);
                   }
                 },
+                onPromoteToDiscussion: _isAuthor
+                    ? () => _handlePromoteToDiscussion(context)
+                    : null,
               );
             },
           )
@@ -997,10 +1181,16 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
           ),
         ],
 
-        // Sentiment badge & edited note
-        if (post.sentiment != null || post.isEdited) ...<Widget>[
+        // Sentiment badge, NFA disclosure, scheduled pill, & edited note
+        if (post.sentiment != null ||
+            post.isEdited ||
+            post.isNfaDisclosed ||
+            post.isScheduled) ...<Widget>[
           SizedBox(height: context.sp(theme.spacing.xs)),
-          Row(
+          Wrap(
+            spacing: context.sp(theme.spacing.xs),
+            runSpacing: context.sp(theme.spacing.xxs),
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (post.sentiment != null)
                 UiBadge(
@@ -1017,8 +1207,23 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
                   variant: UiBadgeVariant.soft,
                   size: UiSize.xs,
                 ),
-              if (post.isEdited) ...[
-                SizedBox(width: context.sp(theme.spacing.xs)),
+              if (post.isNfaDisclosed)
+                const UiBadge(
+                  label: 'NFA · Educational',
+                  intent: UiIntent.neutral,
+                  variant: UiBadgeVariant.outline,
+                  size: UiSize.xs,
+                ),
+              if (post.isScheduled && post.scheduledFor != null)
+                UiBadge(
+                  label:
+                      'Scheduled · ${post.scheduledFor!.toLocal().hour.toString().padLeft(2, '0')}:${post.scheduledFor!.toLocal().minute.toString().padLeft(2, '0')}',
+                  icon: Icons.schedule_rounded,
+                  intent: UiIntent.warning,
+                  variant: UiBadgeVariant.soft,
+                  size: UiSize.xs,
+                ),
+              if (post.isEdited)
                 Text(
                   'Edited',
                   style: context.uiText.caption.copyWith(
@@ -1027,15 +1232,39 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
                     fontSize: context.fs(11),
                   ),
                 ),
-              ],
             ],
           ),
         ],
 
-        // Body Text
-        if (post.body.isNotEmpty) ...<Widget>[
+        // Optional Content Warning / Spoiler Gate
+        if (post.contentWarning != null &&
+            post.contentWarning!.trim().isNotEmpty &&
+            !_spoilerRevealed) ...<Widget>[
           SizedBox(height: context.sp(theme.spacing.xs)),
-          CommunityHighlightedText(text: post.body, onTagTap: widget.onTagTap),
+          UiCallout(
+            intent: UiIntent.warning,
+            icon: Icons.visibility_off_outlined,
+            title: 'Content warning: ${post.contentWarning!.trim()}',
+            message: 'Tap below to reveal this post content.',
+            action: UiButton(
+              label: 'Show content',
+              size: UiSize.xs,
+              variant: UiVariant.outline,
+              onPressed: () => setState(() => _spoilerRevealed = true),
+            ),
+          ),
+        ] else ...<Widget>[
+          // Body Text
+          if (post.body.isNotEmpty) ...<Widget>[
+            SizedBox(height: context.sp(theme.spacing.xs)),
+            CommunityHighlightedText(
+              text: post.body,
+              onTagTap: widget.onTagTap,
+              onOpenRef: widget.onOpenRef,
+              selectable: widget.selectableBody,
+              maxCollapsedChars: widget.expandBody ? null : 600,
+            ),
+          ],
         ],
 
         // Inline Audio Attachment Pill (opaque album sleeve + spinning vinyl)
@@ -1055,7 +1284,9 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
           CommunityTradeSetupTile(
             setup: post.tradeSetup!,
             onTap: widget.onTap,
-            onLogToJournal: widget.onCopySetup,
+            onLogToJournal:
+                widget.onCopySetup ??
+                () => _copySetupToJournal(post, post.tradeSetup!),
           ),
         ],
 
@@ -1080,16 +1311,31 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
           SizedBox(height: context.sp(theme.spacing.sm)),
           CommunityLinkPreviewTile(
             preview: post.linkPreview!,
-            onTap: () {
-              final String rawUrl = post.linkPreview!.domain.startsWith('http')
-                  ? post.linkPreview!.domain
-                  : 'https://${post.linkPreview!.domain}';
+            onTap: () async {
+              final String rawUrl = post.linkPreview!.effectiveUrl;
               final AppLinkRef? deepTarget = AppDeepLink.tryParseUrl(rawUrl);
               if (deepTarget != null && widget.onOpenRef != null) {
                 widget.onOpenRef!(deepTarget.copyWith(isPublicContext: true));
                 return;
               }
-              Clipboard.setData(ClipboardData(text: rawUrl));
+              if (widget.repository is CommunityRepository) {
+                (widget.repository as CommunityRepository).recordLinkClick(
+                  post.id,
+                );
+              }
+              final Uri? uri = Uri.tryParse(rawUrl);
+              if (uri != null &&
+                  (uri.scheme == 'https' || uri.scheme == 'http')) {
+                try {
+                  final bool launched = await launchUrl(
+                    uri,
+                    mode: LaunchMode.externalApplication,
+                  );
+                  if (launched) return;
+                } catch (_) {}
+              }
+              await Clipboard.setData(ClipboardData(text: rawUrl));
+              if (!context.mounted) return;
               UiToast.info(
                 context,
                 title: post.linkPreview!.title,
@@ -1105,8 +1351,23 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
           CommunityPollTile(
             poll: post.poll!,
             onVote: (idx) {
-              widget.onVotePoll?.call(idx);
-              widget.repository?.votePoll(post.id, idx);
+              if (widget.onVotePoll != null) {
+                widget.onVotePoll!(idx);
+              } else {
+                widget.repository?.votePoll(post.id, idx);
+              }
+            },
+            onVoteMultiple: (indices) {
+              if (widget.repository is CommunityRepository) {
+                (widget.repository as CommunityRepository).votePollMultiple(
+                  post.id,
+                  indices,
+                );
+              } else if (widget.onVotePoll != null) {
+                for (final idx in indices) {
+                  widget.onVotePoll!(idx);
+                }
+              }
             },
           ),
         ],
@@ -1120,6 +1381,82 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
         if (_resolvedVideoUrl != null) ...<Widget>[
           SizedBox(height: context.sp(theme.spacing.sm)),
           CommunityVideoPlayerCard(url: _resolvedVideoUrl!),
+        ],
+
+        // Embedded Topic Discussion Share Card (Feed <-> Discussion Bridge)
+        if (_resolvedQuotedDiscussion(post) != null) ...<Widget>[
+          SizedBox(height: context.sp(theme.spacing.sm)),
+          Builder(
+            builder: (ctx) {
+              final disc = _resolvedQuotedDiscussion(post)!;
+              final live = CommunityDiscussionsRepositoryScope.active
+                  ?.findById(disc.id)
+                  ?.toLinkSummary();
+              return AppDiscussionShareCard(
+                key: ValueKey<String>('post-shared-discussion-${disc.id}'),
+                discussionNumber: live?.discussionNumber ?? disc.discussionNumber,
+                topicLabel: live != null
+                    ? '${live.topicEmoji} ${live.topicName}'
+                    : '${disc.topicEmoji} ${disc.topicName}',
+                categoryLabel: live?.categoryLabel ?? disc.category.shortLabel,
+                categoryEmoji: live?.categoryEmoji ?? disc.category.emoji,
+                categoryIntent: live?.categoryIntent ?? disc.category.intent,
+                statusLabel: live?.statusLabel ?? disc.status.label,
+                statusIntent: live?.statusIntent ?? disc.status.intent,
+                title: live?.title ?? disc.title,
+                excerpt: live?.excerpt ?? disc.excerpt,
+                authorName: live?.authorName ?? disc.authorName,
+                upvotesCount: live?.upvotesCount ?? disc.upvotesCount,
+                repliesCount: live?.repliesCount ?? disc.repliesCount,
+                viewsCount: live?.viewsCount ?? 0,
+                isPinned: live?.isPinned ?? false,
+                tickers: live?.tickers ?? disc.tickers,
+                bullVotes: live?.bullVotes ?? 0,
+                neutralVotes: live?.neutralVotes ?? 0,
+                bearVotes: live?.bearVotes ?? 0,
+                setupTicker: live?.setupTicker,
+                setupSide: live?.setupSide,
+                setupEntry: live?.setupEntry,
+                setupStopLoss: live?.setupStopLoss,
+                setupTarget: live?.setupTarget,
+                setupTimeframe: live?.setupTimeframe,
+                pollQuestion: live?.pollQuestion,
+                pollTotalVotes: live?.pollTotalVotes ?? 0,
+                quotedReplyAuthor: disc.quotedReplyAuthorName,
+                quotedReplyExcerpt: disc.quotedReplyExcerpt,
+                quotedReplyIsAccepted: disc.quotedReplyIsAccepted,
+                onTap: () => widget.onOpenRef?.call(
+                  AppLinkRef(
+                    kind: AppLinkKind.communityDiscussion,
+                    id: disc.id,
+                    title: live?.title ?? disc.title,
+                    isPublicContext: true,
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+
+        // Promoted Discussion link strip (if author promoted this post)
+        if (post.promotedDiscussionId != null &&
+            post.promotedDiscussionId!.trim().isNotEmpty) ...<Widget>[
+          SizedBox(height: context.sp(theme.spacing.xs)),
+          UiInteractive(
+            onTap: () => widget.onOpenRef?.call(
+              AppLinkRef(
+                kind: AppLinkKind.communityDiscussion,
+                id: post.promotedDiscussionId!,
+                title: 'Topic Discussion',
+                isPublicContext: true,
+              ),
+            ),
+            builder: (_, _) => UiCallout(
+              title: 'Promoted to Topic Discussion',
+              message: 'Continue the structured Q&A and voting in the Topic forum →',
+              intent: UiIntent.primary,
+            ),
+          ),
         ],
 
         // Quoted Post (if any)
@@ -1234,36 +1571,52 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
                       ),
                       child: ListenableBuilder(
                         listenable: _resolvedRepository,
-                        builder: (context, _) => CommunityPostDiscussion(
-                          key: ValueKey('discussion-${post.id}'),
-                          comments: _resolvedRepository.commentsForPost(
-                            post.id,
-                          ),
-                          isLoading: _resolvedRepository.isLoadingComments(
-                            post.id,
-                            expectedCount: post.comments,
-                          ),
-                          expectedCount: post.comments,
-                          currentUser:
+                        builder: (context, _) {
+                          final viewer =
                               widget.currentUser ??
-                              _resolvedRepository.currentAuthor,
-                          repository: _resolvedRepository,
-                          postAuthorId: post.author.id,
-                          onAuthorTap: widget.onAuthorTap,
-                          onTagTap: widget.onTagTap,
-                          onAddComment: (text, {parentCommentId, sentiment}) =>
-                              _resolvedRepository.addComment(
-                                post.id,
-                                text,
-                                author:
-                                    widget.currentUser ??
-                                    _resolvedRepository.currentAuthor,
-                                parentId: parentCommentId,
-                                sentiment: sentiment,
-                              ),
-                          onLikeComment: (id, {reaction}) => _resolvedRepository
-                              .likeComment(post.id, id, reaction: reaction),
-                        ),
+                              _resolvedRepository.currentAuthor;
+                          final bool canReply = post.canUserReply(
+                            userId: viewer.id,
+                            userHandle: viewer.cleanHandle,
+                            isFollowedByAuthor: _resolvedRepository
+                                .followerAuthorIds
+                                .contains(post.author.id),
+                          );
+                          return CommunityPostDiscussion(
+                            key: ValueKey('discussion-${post.id}'),
+                            postId: post.id,
+                            comments: _resolvedRepository.commentsForPost(
+                              post.id,
+                            ),
+                            isLoading: _resolvedRepository.isLoadingComments(
+                              post.id,
+                              expectedCount: post.comments,
+                            ),
+                            expectedCount: post.comments,
+                            currentUser: viewer,
+                            repository: _resolvedRepository,
+                            postAuthorId: post.author.id,
+                            replyAudience: post.replyAudience,
+                            canReply: canReply,
+                            onAuthorTap: widget.onAuthorTap,
+                            onTagTap: widget.onTagTap,
+                            onAddComment:
+                                (text, {parentCommentId, sentiment}) =>
+                                    _resolvedRepository.addComment(
+                                      post.id,
+                                      text,
+                                      author: viewer,
+                                      parentId: parentCommentId,
+                                      sentiment: sentiment,
+                                    ),
+                            onLikeComment: (id, {reaction}) =>
+                                _resolvedRepository.likeComment(
+                                  post.id,
+                                  id,
+                                  reaction: reaction,
+                                ),
+                          );
+                        },
                       ),
                     ),
                   )

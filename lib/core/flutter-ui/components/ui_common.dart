@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -156,6 +158,25 @@ extension UiSizeX on UiSize {
       case UiSize.xl:
         return context.sz(s.controlHeightXl);
     }
+  }
+
+  /// Touch-friendly height for form fields (`UiInput`, `UiSelect`,
+  /// `UiDatePicker`, `UiDateRangePicker`, `UiSelectNative`, `UiOtpField`).
+  ///
+  /// On mobile screens, fields never collapse below `minTapTarget` (44 dp) or
+  /// shrink under `UiDensity.compact`, preventing cramped inputs on phones
+  /// while keeping tablet/desktop density unchanged.
+  double fieldHeight(
+    BuildContext context, {
+    UiDensity density = UiDensity.comfortable,
+  }) {
+    final bool isMobile = context.uiRes.isMobile;
+    final double factor = isMobile
+        ? math.max(density.factor, 1.0)
+        : density.factor;
+    final double base = height(context) * factor;
+    if (!isMobile) return base;
+    return math.max(base, context.uiSizes.minTapTarget);
   }
 
   double icon(BuildContext context) {

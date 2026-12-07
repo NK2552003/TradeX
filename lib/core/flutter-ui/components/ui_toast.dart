@@ -158,6 +158,48 @@ class UiToast extends StatelessWidget {
     final Color accent = data.intent.color(context);
     final IconData icon = _resolveIcon(data.intent);
 
+    final bool hasAction =
+        data.actionLabel != null && data.onAction != null;
+
+    Widget buildActionButton({required bool fullWidth}) => UiInteractive(
+      onTap: () {
+        data.onAction?.call();
+        onDismiss?.call();
+      },
+      semanticLabel: data.actionLabel!,
+      builder: (BuildContext ctx, UiInteractiveState s) => AnimatedContainer(
+        duration: MediaQuery.disableAnimationsOf(ctx)
+            ? Duration.zero
+            : theme.motion.fast,
+        width: fullWidth ? double.infinity : null,
+        constraints: BoxConstraints(
+          minHeight: fullWidth ? theme.sizes.minTapTarget : ctx.sz(30),
+        ),
+        alignment: Alignment.center,
+        padding: EdgeInsets.symmetric(
+          horizontal: ctx.sp(theme.spacing.md),
+          vertical: ctx.sp(theme.spacing.xs),
+        ),
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: s.hovered ? 0.22 : 0.14),
+          borderRadius: ctx.radius(theme.radii.pill),
+          border: Border.all(
+            color: accent.withValues(alpha: s.hovered ? 0.48 : 0.34),
+            width: theme.borders.hairline,
+          ),
+        ),
+        child: Text(
+          data.actionLabel!,
+          style: ctx.uiText.caption.copyWith(
+            fontWeight: FontWeight.w700,
+            color: colors.foreground,
+            fontSize: ctx.fs(fullWidth ? 13.0 : 12.0),
+            decoration: TextDecoration.none,
+          ),
+        ),
+      ),
+    );
+
     Widget toastBody = Material(
       type: MaterialType.transparency,
       child: DefaultTextStyle(
@@ -170,140 +212,155 @@ class UiToast extends StatelessWidget {
             minWidth: mobile ? 0 : context.sz(320),
             maxWidth: context.sz(420),
           ),
-          child: Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: context.sp(theme.spacing.md),
-              vertical:
-                  context.sp(theme.spacing.sm) + context.sp(theme.spacing.xxs),
-            ),
-            decoration: BoxDecoration(
-              color: colors.surface,
-              borderRadius: context.radius(theme.radii.lg),
-              border: Border.all(
-                color: colors.border,
-                width: theme.borders.hairline,
+          child: ClipRRect(
+            borderRadius: context.radius(theme.radii.lg),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.surface,
+                borderRadius: context.radius(theme.radii.lg),
+                border: Border.all(
+                  color: colors.border,
+                  width: theme.borders.hairline,
+                ),
+                boxShadow: theme.shadows.lg,
               ),
-              boxShadow: theme.shadows.lg,
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                // Sonner Status Icon Badge
-                Padding(
-                  padding: EdgeInsets.only(top: context.sp(theme.spacing.xxs)),
-                  child: Container(
-                    padding: EdgeInsets.all(context.sp(theme.spacing.xxs)),
-                    decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.12),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(icon, color: accent, size: context.sz(16)),
+              child: Stack(
+                children: <Widget>[
+                  Positioned.directional(
+                    textDirection: Directionality.of(context),
+                    start: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: 3,
+                    child: ColoredBox(color: accent),
                   ),
-                ),
-                SizedBox(
-                  width:
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      context.sp(theme.spacing.md) + 3,
                       context.sp(theme.spacing.sm) +
-                      context.sp(theme.spacing.xxs),
-                ),
-
-                // Title and Description Content
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: <Widget>[
-                          Expanded(
-                            child: Text(
-                              data.title,
-                              style: context.uiText.bodyStrong.copyWith(
-                                color: colors.foreground,
-                                fontSize: context.fs(13.5),
-                                fontWeight: FontWeight.w600,
-                                decoration: TextDecoration.none,
+                          context.sp(theme.spacing.xxs),
+                      context.sp(theme.spacing.md),
+                      context.sp(theme.spacing.sm) +
+                          context.sp(theme.spacing.xxs),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Row(
+                          crossAxisAlignment:
+                              (hasAction && !mobile) ||
+                                  (data.message == null ||
+                                      data.message!.isEmpty)
+                              ? CrossAxisAlignment.center
+                              : CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            // Sonner Status Icon Badge
+                            Container(
+                              width: context.sz(28),
+                              height: context.sz(28),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: accent.withValues(alpha: 0.14),
+                                borderRadius: context.radius(theme.radii.md),
+                              ),
+                              child: Icon(
+                                icon,
+                                color: accent,
+                                size: context.sz(16),
                               ),
                             ),
-                          ),
-                          if (count > 1) ...<Widget>[
-                            SizedBox(width: context.sp(theme.spacing.xs)),
-                            _RepeatCount(count: count, accent: accent),
+                            SizedBox(width: context.sp(theme.spacing.sm)),
+
+                            // Title and Description Content
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.center,
+                                    children: <Widget>[
+                                      Expanded(
+                                        child: Text(
+                                          data.title,
+                                          style: context.uiText.bodyStrong
+                                              .copyWith(
+                                                color: colors.foreground,
+                                                fontSize: context.fs(13.5),
+                                                fontWeight: FontWeight.w600,
+                                                decoration: TextDecoration.none,
+                                              ),
+                                        ),
+                                      ),
+                                      if (count > 1) ...<Widget>[
+                                        SizedBox(
+                                          width: context.sp(theme.spacing.xs),
+                                        ),
+                                        _RepeatCount(
+                                          count: count,
+                                          accent: accent,
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  if (data.message != null &&
+                                      data.message!.isNotEmpty) ...<Widget>[
+                                    SizedBox(
+                                      height: context.sp(theme.spacing.xxs),
+                                    ),
+                                    Text(
+                                      data.message!,
+                                      style: context.uiText.caption.copyWith(
+                                        color: colors.foregroundMuted,
+                                        fontSize: context.fs(12.5),
+                                        height: 1.4,
+                                        decoration: TextDecoration.none,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+
+                            // Desktop action button aligned cleanly on the right
+                            if (hasAction && !mobile) ...<Widget>[
+                              SizedBox(width: context.sp(theme.spacing.sm)),
+                              buildActionButton(fullWidth: false),
+                            ],
+
+                            // Close Button (desktop only)
+                            if (!mobile) ...<Widget>[
+                              SizedBox(width: context.sp(theme.spacing.xs)),
+                              GestureDetector(
+                                onTap: onDismiss,
+                                behavior: HitTestBehavior.opaque,
+                                child: Padding(
+                                  padding: EdgeInsets.all(
+                                    context.sp(theme.spacing.xxs),
+                                  ),
+                                  child: Icon(
+                                    Icons.close_rounded,
+                                    size: context.sz(14),
+                                    color: colors.foregroundSubtle,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
+                        ),
+                        // Mobile action button spans full width cleanly below text
+                        if (hasAction && mobile) ...<Widget>[
+                          SizedBox(height: context.sp(theme.spacing.sm)),
+                          buildActionButton(fullWidth: true),
                         ],
-                      ),
-                      if (data.message != null &&
-                          data.message!.isNotEmpty) ...<Widget>[
-                        SizedBox(height: context.sp(theme.spacing.xxs)),
-                        Text(
-                          data.message!,
-                          style: context.uiText.caption.copyWith(
-                            color: colors.foregroundMuted,
-                            fontSize: context.fs(12.5),
-                            height: 1.4,
-                            decoration: TextDecoration.none,
-                          ),
-                        ),
                       ],
-                    ],
-                  ),
-                ),
-
-                // Optional Sonner Action Button
-                if (data.actionLabel != null &&
-                    data.onAction != null) ...<Widget>[
-                  SizedBox(width: context.sp(theme.spacing.sm)),
-                  GestureDetector(
-                    onTap: () {
-                      data.onAction?.call();
-                      onDismiss?.call();
-                    },
-                    child: Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: context.sp(theme.spacing.sm),
-                        vertical: context.sp(theme.spacing.xxs),
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.surfaceMuted,
-                        borderRadius: context.radius(theme.radii.sm),
-                        border: Border.all(
-                          color: colors.border,
-                          width: theme.borders.hairline,
-                        ),
-                      ),
-                      child: Text(
-                        data.actionLabel!,
-                        style: context.uiText.caption.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: colors.foreground,
-                          fontSize: context.fs(11.5),
-                          decoration: TextDecoration.none,
-                        ),
-                      ),
                     ),
                   ),
                 ],
-
-                // Close Button (desktop only)
-                if (!mobile) ...<Widget>[
-                  SizedBox(width: context.sp(theme.spacing.xs)),
-                  GestureDetector(
-                    onTap: onDismiss,
-                    behavior: HitTestBehavior.opaque,
-                    child: Padding(
-                      padding: EdgeInsets.only(
-                        top: context.sp(theme.spacing.xxs),
-                      ),
-                      child: Icon(
-                        Icons.close_rounded,
-                        size: context.sz(14),
-                        color: colors.foregroundSubtle,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
+              ),
             ),
           ),
         ),

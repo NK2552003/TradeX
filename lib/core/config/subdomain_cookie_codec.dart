@@ -198,6 +198,9 @@ class SubdomainCookieCodec {
         seg.startsWith('@')) {
       key = 'community_profile';
       label = 'Profile';
+    } else if (seg == 'community_discussions' || seg == 'discussions') {
+      key = 'community_discussions';
+      label = 'Discussions';
     } else if (seg == 'community_bookmarks' || seg == 'bookmarks') {
       key = 'community_bookmarks';
       label = 'Bookmarks';

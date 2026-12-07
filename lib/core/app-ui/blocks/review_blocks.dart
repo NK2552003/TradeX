@@ -485,7 +485,7 @@ class _AppExperienceReviewSheetState extends State<AppExperienceReviewSheet> {
                       Text(
                         'Never include passwords, broker tokens, or account numbers. Your note is never copied automatically.',
                         style: textStyles.caption.copyWith(
-                          fontSize: 11,
+                          fontSize: context.fs(11),
                           color: colors.foregroundSubtle,
                         ),
                       ),
@@ -818,7 +818,7 @@ class _AppPushOptInSheetState extends State<AppPushOptInSheet> {
                     child: Text(
                       text,
                       style: context.uiText.body.copyWith(
-                        fontSize: 13.5,
+                        fontSize: context.fs(13.5),
                         color: colors.foreground,
                       ),
                     ),

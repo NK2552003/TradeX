@@ -251,9 +251,15 @@ class _JournalEntryScreenState extends State<JournalEntryScreen> {
   /// The picker returns the full selection rather than a delta, so unticking an
   /// already-linked record unlinks it. That is what makes one sheet do both jobs.
   Future<void> _pickLinks(AppLinkKind kind) async {
+    if (kind == AppLinkKind.communityDiscussion) {
+      await _links.ensureDiscussionsLoaded();
+      if (!mounted) return;
+    }
+    final AppLinkGraph latestGraph = _links.current;
     final List<AppLinkRef> linked = switch (kind) {
       AppLinkKind.note => _bundle.notes,
       AppLinkKind.strategy => _bundle.strategies,
+      AppLinkKind.communityDiscussion => _bundle.discussions,
       AppLinkKind.journal || AppLinkKind.ticker || _ => const <AppLinkRef>[],
     };
     final Set<String> before = <String>{
@@ -264,11 +270,16 @@ class _JournalEntryScreenState extends State<JournalEntryScreen> {
     final List<String>? chosen = await showAppLinkPicker(
       context,
       kind: kind,
-      options: _graph.options(kind, exclude: <String>[_entry.id, ...before]),
-      // One trade, one plan. Notes are many.
+      options: latestGraph.options(
+        kind,
+        exclude: <String>[_entry.id, ...before],
+      ),
+      // One trade, one plan. Notes and discussions are many.
       multiSelect: kind != AppLinkKind.strategy,
       title: kind == AppLinkKind.strategy
           ? 'File this trade under a playbook'
+          : kind == AppLinkKind.communityDiscussion
+          ? 'Cite a Community Discussion'
           : null,
     );
     if (chosen == null || chosen.isEmpty || !mounted) return;
@@ -790,6 +801,9 @@ class _JournalEntryScreenState extends State<JournalEntryScreen> {
           onRemove: _busy ? null : _removeLink,
           onAddNote: _busy ? null : () => _pickLinks(AppLinkKind.note),
           onAddStrategy: _busy ? null : () => _pickLinks(AppLinkKind.strategy),
+          onAddDiscussion: _busy
+              ? null
+              : () => _pickLinks(AppLinkKind.communityDiscussion),
         ),
         if (_siblings.isNotEmpty) ...<Widget>[
           SizedBox(height: gap),

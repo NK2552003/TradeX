@@ -639,7 +639,14 @@ class _AuthWrapperState extends State<AuthWrapper> {
               workspaceRole = UserRole.userAdmin;
             }
             final lastDest = await AuthSessionStorage.getLastDestination();
-            if (lastDest != null && lastDest.isNotEmpty) {
+            final bool onCommunityHost =
+                currentSubdomain == CustomerSubdomain.community;
+            if (onCommunityHost) {
+              _initialAppDestination =
+                  (lastDest != null && lastDest.startsWith('community'))
+                  ? lastDest
+                  : 'community_feed';
+            } else if (lastDest != null && lastDest.isNotEmpty) {
               _initialAppDestination = lastDest;
             }
             if (!mounted || gen != _restoreGeneration) return;
@@ -678,7 +685,16 @@ class _AuthWrapperState extends State<AuthWrapper> {
           if (!mounted || gen != _restoreGeneration) return;
           final lastDest = await AuthSessionStorage.getLastDestination();
           if (!mounted || gen != _restoreGeneration) return;
-          if (lastDest != null && lastDest.isNotEmpty) {
+          final bool onCommunityHost = Uri.base.host
+              .trim()
+              .toLowerCase()
+              .startsWith('community.');
+          if (onCommunityHost) {
+            _initialAppDestination =
+                (lastDest != null && lastDest.startsWith('community'))
+                ? lastDest
+                : 'community_feed';
+          } else if (lastDest != null && lastDest.isNotEmpty) {
             _initialAppDestination = lastDest;
           }
 

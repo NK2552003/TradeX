@@ -23,6 +23,7 @@ class CommunityPostOptionsSheet extends StatelessWidget {
     this.onEdit,
     this.onQuote,
     this.onShare,
+    this.onPromoteToDiscussion,
   });
 
   final CommunityPost post;
@@ -33,6 +34,7 @@ class CommunityPostOptionsSheet extends StatelessWidget {
   final VoidCallback? onEdit;
   final ValueChanged<CommunityPost>? onQuote;
   final VoidCallback? onShare;
+  final VoidCallback? onPromoteToDiscussion;
 
   static Future<void> show(
     BuildContext context, {
@@ -44,6 +46,7 @@ class CommunityPostOptionsSheet extends StatelessWidget {
     VoidCallback? onEdit,
     ValueChanged<CommunityPost>? onQuote,
     VoidCallback? onShare,
+    VoidCallback? onPromoteToDiscussion,
   }) {
     return showModalBottomSheet<void>(
       context: context,
@@ -86,6 +89,7 @@ class CommunityPostOptionsSheet extends StatelessWidget {
                   onEdit: onEdit,
                   onQuote: onQuote,
                   onShare: onShare,
+                  onPromoteToDiscussion: onPromoteToDiscussion,
                 ),
               ),
             ),
@@ -228,6 +232,19 @@ class CommunityPostOptionsSheet extends StatelessWidget {
               }
             },
           ),
+          if (onPromoteToDiscussion != null &&
+              post.promotedDiscussionId == null)
+            _optionRow(
+              context,
+              icon: Icons.forum_outlined,
+              title: 'Promote to Topic Discussion',
+              subtitle:
+                  'Turn this post into a searchable Q&A, Thesis, or Debate thread',
+              onTap: () {
+                Navigator.of(context).pop();
+                onPromoteToDiscussion!();
+              },
+            ),
           _optionRow(
             context,
             icon: post.isPinned

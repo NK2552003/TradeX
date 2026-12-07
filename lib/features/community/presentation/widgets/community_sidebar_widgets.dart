@@ -11,6 +11,7 @@ import 'package:alphajournal/core/data/app_session.dart';
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_article_sheet.dart';
 import 'package:alphajournal/features/market_data/models/market_snapshot.dart';
+import 'package:alphajournal/features/community/data/community_discussions_repository.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_advisor_disclosure_sheet.dart';
@@ -28,6 +29,9 @@ class CommunitySidebar extends StatefulWidget {
   const CommunitySidebar({
     super.key,
     required this.repository,
+    this.discussionsRepo,
+    this.onDiscussionTap,
+    this.onViewAllDiscussions,
     this.onFollow,
     this.onAuthorTap,
     this.onShowMore,
@@ -40,6 +44,9 @@ class CommunitySidebar extends StatefulWidget {
   });
 
   final CommunityRepository repository;
+  final CommunityDiscussionsRepository? discussionsRepo;
+  final ValueChanged<CommunityDiscussion>? onDiscussionTap;
+  final VoidCallback? onViewAllDiscussions;
   final ValueChanged<CommunityAuthor>? onFollow;
   final ValueChanged<CommunityAuthor>? onAuthorTap;
   final VoidCallback? onShowMore;
@@ -120,6 +127,15 @@ class _CommunitySidebarState extends State<CommunitySidebar> {
               onShowMore: widget.onNewsShowMore,
             ),
             300,
+          ),
+        if (widget.discussionsRepo != null)
+          deferred(
+            (_) => CommunityHotDiscussionsWidget(
+              discussionsRepo: widget.discussionsRepo!,
+              onDiscussionTap: widget.onDiscussionTap,
+              onViewAll: widget.onViewAllDiscussions,
+            ),
+            260,
           ),
         if (trending.isNotEmpty)
           deferred(
@@ -967,6 +983,125 @@ class CommunityFooterLinks extends StatelessWidget {
           style: context.uiText.caption,
         ),
       ],
+    );
+  }
+}
+
+/// Compact "Hot Discussions" discovery card rendered in the Community right
+/// sidebar so traders can jump straight into top active Topic Discussions.
+class CommunityHotDiscussionsWidget extends StatelessWidget {
+  const CommunityHotDiscussionsWidget({
+    super.key,
+    required this.discussionsRepo,
+    this.onDiscussionTap,
+    this.onViewAll,
+  });
+
+  final CommunityDiscussionsRepository discussionsRepo;
+  final ValueChanged<CommunityDiscussion>? onDiscussionTap;
+  final VoidCallback? onViewAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.ui;
+    final colors = theme.colors;
+    return ListenableBuilder(
+      listenable: discussionsRepo,
+      builder: (ctx, _) {
+        final hot = discussionsRepo.hotDiscussions(limit: 4);
+        if (hot.isEmpty) return const SizedBox.shrink();
+        return UiCard(
+          padding: EdgeInsets.all(ctx.sp(theme.spacing.md)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Icon(
+                    Icons.forum_outlined,
+                    size: ctx.sz(16),
+                    color: colors.primary,
+                  ),
+                  UiGap.h(theme.spacing.xs),
+                  Expanded(
+                    child: Text(
+                      'Hot Discussions',
+                      style: ctx.uiText.subheading.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (onViewAll != null)
+                    UiButton(
+                      label: 'View all',
+                      size: UiSize.xs,
+                      variant: UiVariant.ghost,
+                      rounded: true,
+                      onPressed: onViewAll,
+                    ),
+                ],
+              ),
+              UiGap.v(theme.spacing.xs),
+              for (int i = 0; i < hot.length; i++) ...<Widget>[
+                if (i > 0)
+                  Divider(
+                    height: 1,
+                    thickness: 0.5,
+                    color: colors.border.withValues(alpha: 0.45),
+                  ),
+                UiInteractive(
+                  onTap: onDiscussionTap == null
+                      ? null
+                      : () => onDiscussionTap!(hot[i]),
+                  builder: (tileCtx, state) => Container(
+                    color: state.hovered
+                        ? colors.surfaceHover.withValues(alpha: 0.5)
+                        : Colors.transparent,
+                    padding: EdgeInsets.symmetric(
+                      vertical: tileCtx.sp(theme.spacing.xs) + 2,
+                      horizontal: tileCtx.sp(theme.spacing.xxs),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            Text(
+                              '${hot[i].topicEmoji} ${hot[i].topicName}',
+                              style: tileCtx.uiText.caption.copyWith(
+                                color: colors.foregroundSubtle,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const Spacer(),
+                            Text(
+                              '▲ ${hot[i].upvotesCount} · ${hot[i].repliesCount}',
+                              style: tileCtx.uiText.caption.copyWith(
+                                color: colors.foregroundMuted,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                        SizedBox(height: tileCtx.sp(2)),
+                        Text(
+                          hot[i].title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: tileCtx.uiText.bodyStrong.copyWith(
+                            fontSize: tileCtx.fs(12.5),
+                            height: 1.28,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }

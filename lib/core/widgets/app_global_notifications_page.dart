@@ -61,7 +61,17 @@ class _AppGlobalNotificationsPageState
     final outcome = await NotificationRouter.instance.openItem(item);
     if (outcome == NotificationRouteOutcome.noHost) {
       await widget.repository.markNotificationRead(item.id);
-      if (item.postId != null && item.postId!.isNotEmpty) {
+      final discId = item.discussionId;
+      if (discId != null && discId.isNotEmpty) {
+        widget.onOpenRef?.call(
+          AppLinkRef(
+            kind: AppLinkKind.communityDiscussion,
+            id: discId,
+            title: item.title ?? 'Topic Discussion',
+            isPublicContext: true,
+          ),
+        );
+      } else if (item.postId != null && item.postId!.isNotEmpty) {
         widget.onOpenRef?.call(
           AppLinkRef(
             kind: AppLinkKind.communityPost,

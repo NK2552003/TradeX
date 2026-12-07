@@ -58,6 +58,7 @@ class AppShell extends StatefulWidget {
     this.workspaceName,
     this.tierLabel,
     this.onLogout,
+    this.onUpgrade,
     this.pageTitle,
     this.pageSectionTitle,
     this.pageIcon,
@@ -112,6 +113,7 @@ class AppShell extends StatefulWidget {
   final String? workspaceName;
   final String? tierLabel;
   final VoidCallback? onLogout;
+  final VoidCallback? onUpgrade;
   final IconData? pageIcon;
   final VoidCallback? onBack;
 
@@ -460,7 +462,9 @@ class _AppShellState extends State<AppShell> {
                   icon: _collapsed
                       ? Icons.view_sidebar_outlined
                       : Icons.view_sidebar_rounded,
-                  size: UiSize.sm,
+                  size: UiSize.md,
+                  iconSize: AppTopBar.headerIconSizeOf(context),
+                  dimension: AppTopBar.headerButtonExtentOf(context),
                   tooltip: 'Toggle sidebar',
                   onPressed: _toggleDesktopSidebar,
                 ),
@@ -526,6 +530,11 @@ class _AppShellState extends State<AppShell> {
                 if (item.id != 'community' && !item.id.startsWith('community_'))
                   item,
               const AppNavItem(
+                id: 'community_discussions',
+                label: 'Discussions',
+                icon: Icons.forum_outlined,
+              ),
+              const AppNavItem(
                 id: 'community_bookmarks',
                 label: 'Bookmarks',
                 icon: Icons.bookmark_outline_rounded,
@@ -549,6 +558,18 @@ class _AppShellState extends State<AppShell> {
         for (int i = 0; i < quickGridNavItems.length; i++)
           if (quickGridNavItems[i].tierLocked) i,
       };
+      final Map<int, AppNavIconBuilder> destinationIconBuilders =
+          <int, AppNavIconBuilder>{
+            for (int i = 0; i < destinations.length; i++)
+              if (destinations[i].iconBuilder != null)
+                i: destinations[i].iconBuilder!,
+          };
+      final Map<int, AppNavIconBuilder> centerItemIconBuilders =
+          <int, AppNavIconBuilder>{
+            for (int i = 0; i < quickGridNavItems.length; i++)
+              if (quickGridNavItems[i].iconBuilder != null)
+                i: quickGridNavItems[i].iconBuilder!,
+          };
       final Widget dockScaffold = AppQuietDockScaffold(
         key: ValueKey<String>(
           'quiet_dock_${_isCommunityRoute ? "community" : "main"}',
@@ -575,6 +596,11 @@ class _AppShellState extends State<AppShell> {
         },
         lockedDestinationIndices: lockedDestinationIndices,
         lockedCenterIndices: lockedCenterIndices,
+        destinationIconBuilders: destinationIconBuilders,
+        centerItemIconBuilders: centerItemIconBuilders,
+        centerActiveIconBuilder: moreRouteSelected
+            ? activeMoreItem.iconBuilder
+            : null,
         leftActionIcon: _isCommunityRoute
             ? Icons.edit_note_rounded
             : (widget.onSearch != null ? Icons.search_rounded : null),
@@ -710,6 +736,7 @@ class _AppShellState extends State<AppShell> {
         footer: widget.sidebarFooter,
         onNavigate: widget.onSelect,
         onUserLogout: widget.onLogout,
+        onUserUpgrade: widget.onUpgrade,
         userMenuItems: widget.userMenuItems,
       ),
     );
@@ -1094,8 +1121,8 @@ class AppSidebar extends StatelessWidget {
     final UiColors colors = theme.colors;
     final bool isDark = theme.brightness == Brightness.dark;
     final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final double railWidth = 46.0;
-    final double subPanelWidth = context.sz(222);
+    final double railWidth = 56.0;
+    final double subPanelWidth = context.sz(252);
 
     final String effectiveWorkspaceName =
         workspaceName ??
@@ -1145,9 +1172,41 @@ class AppSidebar extends StatelessWidget {
     final bool hasSublist = activeSubItems.isNotEmpty;
     final bool showSubPanel = !collapsed && hasSublist;
 
+    final bool canUpgrade =
+        onUserUpgrade != null && (trader?.tier ?? AppTier.free) == AppTier.free;
+
+    // Separate bottom-docked utility section (e.g. Account / Settings) so the
+    // primary icon rail breathes cleanly between workspace icons and bottom
+    // utility controls + user avatar.
+    final bool pinLastSectionBottom =
+        sections.length > 1 &&
+        (sections.last.title?.toLowerCase() == 'account' ||
+            sections.last.items.every(
+              (AppNavItem i) => i.id == 'settings' || i.id == 'markets',
+            ));
+    final List<AppNavSection> topRailSections = pinLastSectionBottom
+        ? sections.sublist(0, sections.length - 1)
+        : sections;
+    final List<AppNavItem> bottomRailItems = pinLastSectionBottom
+        ? sections.last.items
+        : const <AppNavItem>[];
+
+    void handleRailTap(AppNavItem item) {
+      final bool wasActive = _isPrimaryItemActive(item);
+      final bool itemHasSubs = item.subItems?.isNotEmpty ?? false;
+      if (wasActive && itemHasSubs && collapsed) {
+        onRequestExpandSubPanel?.call();
+        return;
+      }
+      if (!wasActive && itemHasSubs && collapsed) {
+        onRequestExpandSubPanel?.call();
+      }
+      onSelect(item.id);
+    }
+
     // -------------------------------------------------------------------------
-    // Tier 1: Slim ChatGPT-style Primary Icon Rail with single straight right
-    // separation hairline when expanded (no border when collapsed)
+    // Tier 1: Spacious Primary Icon Rail with subtle right hairline separator
+    // when the secondary sidebar is expanded.
     // -------------------------------------------------------------------------
     final Widget primaryRail = SafeArea(
       right: false,
@@ -1170,7 +1229,7 @@ class AppSidebar extends StatelessWidget {
               : null,
         ),
         padding: EdgeInsets.symmetric(
-          vertical: context.sp(theme.spacing.sm),
+          vertical: context.sp(theme.spacing.md),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -1186,42 +1245,44 @@ class AppSidebar extends StatelessWidget {
                   : selectedId,
               onSelectSwitch: onNavigate ?? onSelect,
             ),
-            SizedBox(height: context.sp(theme.spacing.sm)),
-            // Grouped primary icon-only items (compact, spacing only)
+            SizedBox(height: context.sp(theme.spacing.md) + 2),
+            // Primary workspace & community icon items
             Expanded(
               child: SingleChildScrollView(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: <Widget>[
-                    for (int sIdx = 0; sIdx < sections.length; sIdx++) ...<Widget>[
-                      if (sIdx > 0 && sections[sIdx].items.isNotEmpty)
-                        SizedBox(height: context.sp(theme.spacing.xs) + 2),
-                      for (final AppNavItem item in sections[sIdx].items)
+                    for (
+                      int sIdx = 0;
+                      sIdx < topRailSections.length;
+                      sIdx++
+                    ) ...<Widget>[
+                      if (sIdx > 0 && topRailSections[sIdx].items.isNotEmpty)
+                        SizedBox(height: context.sp(theme.spacing.xs)),
+                      for (final AppNavItem item in topRailSections[sIdx].items)
                         _RailNavIconButton(
                           key: ValueKey<String>('rail-nav-${item.id}'),
                           item: item,
                           active: _isPrimaryItemActive(item),
-                          onTap: () {
-                            final bool wasActive = _isPrimaryItemActive(item);
-                            final bool itemHasSubs =
-                                item.subItems?.isNotEmpty ?? false;
-                            if (wasActive && itemHasSubs && collapsed) {
-                              onRequestExpandSubPanel?.call();
-                              return;
-                            }
-                            if (!wasActive && itemHasSubs && collapsed) {
-                              onRequestExpandSubPanel?.call();
-                            }
-                            onSelect(item.id);
-                          },
+                          onTap: () => handleRailTap(item),
                         ),
                     ],
                   ],
                 ),
               ),
             ),
-            SizedBox(height: context.sp(theme.spacing.xs)),
-            // Compact User Avatar Menu anchored at bottom of rail
+            if (bottomRailItems.isNotEmpty) ...<Widget>[
+              SizedBox(height: context.sp(theme.spacing.xs)),
+              for (final AppNavItem item in bottomRailItems)
+                _RailNavIconButton(
+                  key: ValueKey<String>('rail-nav-${item.id}'),
+                  item: item,
+                  active: _isPrimaryItemActive(item),
+                  onTap: () => handleRailTap(item),
+                ),
+            ],
+            SizedBox(height: context.sp(theme.spacing.sm)),
+            // Circular User Avatar Menu anchored at bottom of rail
             if (trader case final AppTrader person)
               AppNavUserTile(
                 trader: person,
@@ -1286,46 +1347,104 @@ class AppSidebar extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
-                        // Secondary Sidebar Module Header (title + tier only)
+                        // Secondary Sidebar Module Header (Title + Plan + Upgrade pill)
                         Padding(
                           padding: EdgeInsets.fromLTRB(
-                            context.sp(theme.spacing.sm) + 2,
-                            context.sp(theme.spacing.sm) + 2,
-                            context.sp(theme.spacing.sm),
-                            context.sp(theme.spacing.xs),
+                            context.sp(20),
+                            context.sp(18),
+                            context.sp(16),
+                            context.sp(14),
                           ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
                             children: <Widget>[
-                              Text(
-                                activeParent?.label ?? effectiveWorkspaceName,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: context.uiText.subheading.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  color: colors.foreground,
-                                  letterSpacing: -0.2,
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Text(
+                                      activeParent?.label ??
+                                          effectiveWorkspaceName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: context.uiText.heading.copyWith(
+                                        fontSize: context.fs(19.0),
+                                        fontWeight: FontWeight.w700,
+                                        color: colors.foreground,
+                                        letterSpacing: -0.35,
+                                        height: 1.2,
+                                      ),
+                                    ),
+                                    SizedBox(height: context.sp(2)),
+                                    Text(
+                                      effectiveTierLabel,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: context.uiText.caption.copyWith(
+                                        fontSize: context.fs(12.5),
+                                        color: colors.foregroundSubtle,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                              Text(
-                                effectiveTierLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: context.uiText.caption.copyWith(
-                                  fontSize: context.fs(11.0),
-                                  color: colors.foregroundSubtle,
+                              if (canUpgrade) ...<Widget>[
+                                SizedBox(width: context.sp(theme.spacing.xs)),
+                                UiInteractive(
+                                  key: const ValueKey<String>(
+                                    'sidebar-header-upgrade-btn',
+                                  ),
+                                  onTap: onUserUpgrade,
+                                  semanticLabel: 'Upgrade plan',
+                                  builder:
+                                      (BuildContext ctx, UiInteractiveState s) =>
+                                          AnimatedContainer(
+                                            duration: reduceMotion
+                                                ? Duration.zero
+                                                : theme.motion.fast,
+                                            padding: EdgeInsets.symmetric(
+                                              horizontal: ctx.sp(13),
+                                              vertical: ctx.sp(7),
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: s.hovered
+                                                  ? colors.surfaceHover
+                                                  : (isDark
+                                                        ? colors.surface
+                                                        : colors.surfaceMuted),
+                                              borderRadius: BorderRadius.circular(
+                                                ctx.sz(10),
+                                              ),
+                                              border: Border.all(
+                                                color: colors.border.withValues(
+                                                  alpha: s.hovered ? 0.95 : 0.78,
+                                                ),
+                                                width: theme.borders.hairline,
+                                              ),
+                                            ),
+                                            child: Text(
+                                              'Upgrade',
+                                              style: ctx.uiText.caption.copyWith(
+                                                fontSize: ctx.fs(12.5),
+                                                fontWeight: FontWeight.w700,
+                                                color: colors.foreground,
+                                              ),
+                                            ),
+                                          ),
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                         ),
-                        // Sub-items + Quick links / Popular posts (only when sublist exists)
+                        // Sub-items + Quick links / Popular posts (aligned on 20px left axis)
                         Expanded(
                           child: SingleChildScrollView(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: context.sp(theme.spacing.xs) + 2,
-                              vertical: context.sp(theme.spacing.xs),
+                            padding: EdgeInsets.fromLTRB(
+                              context.sp(12),
+                              context.sp(4),
+                              context.sp(12),
+                              context.sp(18),
                             ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1333,17 +1452,17 @@ class AppSidebar extends StatelessWidget {
                                 if (activeMatch?.section.title != null)
                                   Padding(
                                     padding: EdgeInsets.fromLTRB(
-                                      context.sp(theme.spacing.xs),
-                                      0,
-                                      context.sp(theme.spacing.xs),
-                                      context.sp(theme.spacing.xs),
+                                      context.sp(8),
+                                      context.sp(2),
+                                      context.sp(8),
+                                      context.sp(10),
                                     ),
                                     child: Text(
                                       activeMatch!.section.title!.toUpperCase(),
                                       style: context.uiText.caption.copyWith(
-                                        fontSize: context.fs(10.5),
+                                        fontSize: context.fs(11.0),
                                         fontWeight: FontWeight.w700,
-                                        letterSpacing: 0.9,
+                                        letterSpacing: 1.0,
                                         color: colors.foregroundSubtle,
                                       ),
                                     ),
@@ -1358,9 +1477,7 @@ class AppSidebar extends StatelessWidget {
                                     onTap: () => onSelect(sub.id),
                                   ),
                                 if (hasSublist && quickLinks != null) ...<Widget>[
-                                  SizedBox(
-                                    height: context.sp(theme.spacing.md),
-                                  ),
+                                  SizedBox(height: context.sp(22)),
                                   quickLinks!,
                                 ],
                               ],
@@ -1416,21 +1533,26 @@ class _RailBrandMarkButton extends StatelessWidget {
     final UiTheme theme = context.ui;
     final UiColors colors = theme.colors;
 
+    final bool isDark = theme.brightness == Brightness.dark;
     Widget trigger = UiInteractive(
       onTap: switchItems.isEmpty
           ? () => onSelectSwitch(defaultDestinationId)
           : null,
       builder: (BuildContext ctx, UiInteractiveState state) => AnimatedContainer(
         duration: theme.motion.fast,
-        width: 32,
-        height: 32,
+        width: 38,
+        height: 38,
         decoration: BoxDecoration(
           color: state.hovered
               ? colors.surfaceHover
-              : Colors.transparent,
-          borderRadius: ctx.radius(theme.radii.md),
+              : (isDark ? colors.surface : colors.surfaceMuted),
+          borderRadius: BorderRadius.circular(ctx.sz(12)),
+          border: Border.all(
+            color: colors.border.withValues(alpha: isDark ? 0.72 : 0.85),
+            width: theme.borders.hairline,
+          ),
         ),
-        child: const Center(child: AppLogoMark(size: 18, rounded: false)),
+        child: const Center(child: AppLogoMark(size: 19, rounded: false)),
       ),
     );
 
@@ -1485,7 +1607,7 @@ class _RailNavIconButton extends StatelessWidget {
         : (subCount > 0 ? '${item.label} · $subCount views' : item.label);
 
     return Padding(
-      padding: EdgeInsets.symmetric(vertical: context.sp(2)),
+      padding: EdgeInsets.symmetric(vertical: context.sp(3)),
       child: UiTooltip(
         message: tooltip,
         child: Semantics(
@@ -1493,108 +1615,127 @@ class _RailNavIconButton extends StatelessWidget {
           selected: active,
           label: item.label,
           child: SizedBox(
-            width: 40,
-            height: 36,
-            child: Center(
-              child: UiInteractive(
-                onTap: onTap,
-                builder: (BuildContext ctx, UiInteractiveState state) {
-                  final Color fill = active
-                      ? Colors.transparent
-                      : (state.hovered
-                            ? colors.surfaceHover
-                            : Colors.transparent);
-                  final Color borderColor = active
-                      ? colors.primary.withValues(alpha: isDark ? 0.82 : 0.68)
-                      : Colors.transparent;
-                  final Color iconColor = active
-                      ? colors.primary
-                      : (state.hovered
-                            ? colors.foreground
-                            : colors.foregroundMuted);
-
-                  return AnimatedContainer(
-                    key: ValueKey<String>('rail-nav-pill-${item.id}'),
-                    duration: reduceMotion ? Duration.zero : theme.motion.fast,
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      color: fill,
-                      borderRadius: ctx.radius(theme.radii.md),
-                      border: Border.all(
-                        color: borderColor,
-                        width: active ? 1.2 : theme.borders.hairline,
+            width: 56,
+            height: 42,
+            child: Stack(
+              alignment: Alignment.center,
+              children: <Widget>[
+                if (active)
+                  Positioned(
+                    left: 0,
+                    child: Container(
+                      key: ValueKey<String>('rail-nav-indicator-${item.id}'),
+                      width: 3,
+                      height: 20,
+                      decoration: BoxDecoration(
+                        color: colors.foreground,
+                        borderRadius: const BorderRadius.horizontal(
+                          right: Radius.circular(3),
+                        ),
                       ),
                     ),
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      alignment: Alignment.center,
-                      children: <Widget>[
-                        Icon(
-                          active
-                              ? (item.selectedIcon ?? item.icon)
-                              : item.icon,
-                          size: ctx.sz(18),
-                          color: iconColor,
+                  ),
+                UiInteractive(
+                  onTap: onTap,
+                  builder: (BuildContext ctx, UiInteractiveState state) {
+                    final Color fill = active
+                        ? (isDark ? colors.surfaceMuted : colors.surfaceMuted)
+                        : (state.hovered
+                              ? colors.surfaceHover
+                              : Colors.transparent);
+                    final Color borderColor = active
+                        ? colors.border.withValues(alpha: isDark ? 0.62 : 0.78)
+                        : Colors.transparent;
+                    final Color iconColor = active
+                        ? colors.foreground
+                        : (state.hovered
+                              ? colors.foreground
+                              : colors.foregroundMuted);
+
+                    return AnimatedContainer(
+                      key: ValueKey<String>('rail-nav-pill-${item.id}'),
+                      duration: reduceMotion
+                          ? Duration.zero
+                          : theme.motion.fast,
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: fill,
+                        borderRadius: BorderRadius.circular(ctx.sz(11)),
+                        border: Border.all(
+                          color: borderColor,
+                          width: theme.borders.hairline,
                         ),
-                        if (item.badgeCount != null &&
-                            item.badgeCount! > 0)
-                          Positioned(
-                            top: 4,
-                            right: 4,
-                            child: Container(
-                              constraints: const BoxConstraints(
-                                minWidth: 14,
-                                minHeight: 14,
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: colors.destructive,
-                                borderRadius: BorderRadius.circular(99),
-                              ),
-                              alignment: Alignment.center,
-                              child: Text(
-                                item.badgeCount! > 9
-                                    ? '9+'
-                                    : '${item.badgeCount}',
-                                style: TextStyle(
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w700,
-                                  color: colors.onDestructive,
-                                  height: 1.0,
-                                ),
-                              ),
-                            ),
-                          )
-                        else if (item.tierLocked)
-                          Positioned(
-                            bottom: 4,
-                            right: 4,
-                            child: Container(
-                              width: 13,
-                              height: 13,
-                              decoration: BoxDecoration(
-                                color: colors.surface,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: colors.border,
-                                  width: theme.borders.hairline,
-                                ),
-                              ),
-                              child: Icon(
-                                Icons.lock_rounded,
-                                size: 8,
-                                color: colors.foregroundSubtle,
-                              ),
-                            ),
+                      ),
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        alignment: Alignment.center,
+                        children: <Widget>[
+                          item.buildIcon(
+                            ctx,
+                            selected: active,
+                            size: ctx.sz(19),
+                            color: iconColor,
                           ),
-                      ],
-                    ),
-                  );
-                },
-              ),
+                          if (item.badgeCount != null &&
+                              item.badgeCount! > 0)
+                            Positioned(
+                              top: 4,
+                              right: 4,
+                              child: Container(
+                                constraints: const BoxConstraints(
+                                  minWidth: 14,
+                                  minHeight: 14,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: colors.destructive,
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  item.badgeCount! > 9
+                                      ? '9+'
+                                      : '${item.badgeCount}',
+                                  style: TextStyle(
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.w700,
+                                    color: colors.onDestructive,
+                                    height: 1.0,
+                                  ),
+                                ),
+                              ),
+                            )
+                          else if (item.tierLocked)
+                            Positioned(
+                              bottom: 4,
+                              right: 4,
+                              child: Container(
+                                width: 13,
+                                height: 13,
+                                decoration: BoxDecoration(
+                                  color: colors.surface,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: colors.border,
+                                    width: theme.borders.hairline,
+                                  ),
+                                ),
+                                child: Icon(
+                                  Icons.lock_rounded,
+                                  size: 8,
+                                  color: colors.foregroundSubtle,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ],
             ),
           ),
         ),
@@ -1623,7 +1764,7 @@ class _SublistNavRow extends StatelessWidget {
     final bool reduceMotion = MediaQuery.disableAnimationsOf(context);
 
     return Padding(
-      padding: EdgeInsets.only(bottom: context.sp(3)),
+      padding: EdgeInsets.only(bottom: context.sp(4)),
       child: Semantics(
         button: true,
         selected: selected,
@@ -1632,12 +1773,12 @@ class _SublistNavRow extends StatelessWidget {
           onTap: onTap,
           builder: (BuildContext ctx, UiInteractiveState state) {
             final Color fill = selected
-                ? Colors.transparent
+                ? (isDark ? colors.surfaceMuted : colors.surfaceMuted)
                 : (state.hovered
                       ? colors.surfaceHover.withValues(alpha: 0.72)
                       : Colors.transparent);
             final Color border = selected
-                ? colors.primary.withValues(alpha: isDark ? 0.72 : 0.62)
+                ? colors.border.withValues(alpha: isDark ? 0.78 : 0.88)
                 : Colors.transparent;
             final Color fg = selected
                 ? colors.foreground
@@ -1646,36 +1787,37 @@ class _SublistNavRow extends StatelessWidget {
             return AnimatedContainer(
               key: ValueKey<String>('sublist-row-box-${item.id}'),
               duration: reduceMotion ? Duration.zero : theme.motion.fast,
-              constraints: const BoxConstraints(minHeight: 38),
+              constraints: const BoxConstraints(minHeight: 42),
               padding: EdgeInsets.symmetric(
-                horizontal: ctx.sp(theme.spacing.sm),
-                vertical: ctx.sp(theme.spacing.xs),
+                horizontal: ctx.sp(10),
+                vertical: ctx.sp(9),
               ),
               decoration: BoxDecoration(
                 color: fill,
-                borderRadius: ctx.radius(theme.radii.md),
+                borderRadius: BorderRadius.circular(ctx.sz(12)),
                 border: Border.all(
                   color: border,
-                  width: selected ? 1.15 : theme.borders.hairline,
+                  width: theme.borders.hairline,
                 ),
               ),
               child: Row(
                 children: <Widget>[
-                  Icon(
-                    selected ? (item.selectedIcon ?? item.icon) : item.icon,
-                    size: ctx.sz(16.5),
-                    color: selected ? colors.primary : fg,
+                  item.buildIcon(
+                    ctx,
+                    selected: selected,
+                    size: ctx.sz(18.5),
+                    color: selected ? colors.foreground : fg,
                   ),
-                  SizedBox(width: ctx.sp(theme.spacing.sm)),
+                  SizedBox(width: ctx.sp(13)),
                   Expanded(
                     child: Text(
                       item.label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: ctx.uiText.body.copyWith(
-                        fontSize: ctx.fs(13.0),
+                        fontSize: ctx.fs(14.0),
                         fontWeight: selected
-                            ? FontWeight.w700
+                            ? FontWeight.w600
                             : FontWeight.w500,
                         color: fg,
                       ),
@@ -1691,7 +1833,7 @@ class _SublistNavRow extends StatelessWidget {
                   else if (item.tierLocked)
                     Icon(
                       Icons.lock_outline_rounded,
-                      size: ctx.sz(13),
+                      size: ctx.sz(14),
                       color: colors.foregroundSubtle,
                     )
                   else if (selected)
@@ -1700,7 +1842,7 @@ class _SublistNavRow extends StatelessWidget {
                       width: 6,
                       height: 6,
                       decoration: BoxDecoration(
-                        color: colors.primary,
+                        color: colors.foreground,
                         shape: BoxShape.circle,
                       ),
                     ),
@@ -1778,12 +1920,59 @@ class AppNavUserTile extends StatelessWidget {
               ? MainAxisAlignment.center
               : MainAxisAlignment.start,
           children: <Widget>[
-            UiAvatar(
-              imageUrl: trader.avatarUrl,
-              name: name,
-              size: collapsed ? UiSize.sm : UiSize.md,
-              diameter: collapsed ? ctx.sz(28) : null,
-            ),
+            if (collapsed)
+              Stack(
+                clipBehavior: Clip.none,
+                children: <Widget>[
+                  Container(
+                    width: ctx.sz(36),
+                    height: ctx.sz(36),
+                    decoration: BoxDecoration(
+                      color: s.hovered
+                          ? theme.colors.surfaceHover
+                          : theme.colors.surfaceMuted,
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: theme.colors.border.withValues(alpha: 0.72),
+                        width: theme.borders.hairline,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: UiAvatar(
+                      imageUrl: trader.avatarUrl,
+                      name: name,
+                      size: UiSize.sm,
+                      diameter: ctx.sz(32),
+                    ),
+                  ),
+                  if (trader.verified)
+                    Positioned(
+                      right: -2,
+                      bottom: -2,
+                      child: Container(
+                        key: const ValueKey<String>(
+                          'sidebar-rail-avatar-verified-tick',
+                        ),
+                        padding: const EdgeInsets.all(1.5),
+                        decoration: BoxDecoration(
+                          color: theme.colors.background,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.verified_rounded,
+                          size: ctx.sz(13.5),
+                          color: trader.verifiedTickColor(theme),
+                        ),
+                      ),
+                    ),
+                ],
+              )
+            else
+              UiAvatar(
+                imageUrl: trader.avatarUrl,
+                name: name,
+                size: UiSize.md,
+              ),
             if (!collapsed) ...<Widget>[
               SizedBox(width: ctx.sp(theme.spacing.sm)),
               Expanded(
@@ -1808,7 +1997,7 @@ class AppNavUserTile extends StatelessWidget {
                           Icon(
                             Icons.verified_rounded,
                             size: ctx.sz(14),
-                            color: trader.verifiedColor,
+                            color: trader.verifiedTickColor(theme),
                           ),
                         ],
                       ],
@@ -1839,7 +2028,9 @@ class AppNavUserTile extends StatelessWidget {
 
     final Widget menu = UiDropdownMenu(
       actions: <UiMenuItem>[
-        if (onUpgrade != null && nextTier != null)
+        if (onUpgrade != null &&
+            nextTier != null &&
+            trader.tier == AppTier.free)
           UiMenuItem(
             label: 'Upgrade to ${AppTokens.tierLabel(nextTier)}',
             icon: Icons.auto_awesome,
@@ -1972,10 +2163,9 @@ class _AppNavTileState extends State<AppNavTile> {
             Stack(
               clipBehavior: Clip.none,
               children: <Widget>[
-                Icon(
-                  _isSelected
-                      ? (widget.item.selectedIcon ?? widget.item.icon)
-                      : widget.item.icon,
+                widget.item.buildIcon(
+                  ctx,
+                  selected: _isSelected,
                   size: ctx.sz(17),
                   color: _isSelected
                       ? theme.colors.primary
@@ -2259,6 +2449,26 @@ class AppTopBar extends StatelessWidget {
   final String statusBadgeText;
   final bool showStatusBadge;
 
+  /// Unified icon size for global header actions so every header icon matches
+  /// the left sidebar rail (`19px`) on desktop and the floating bottom dock
+  /// (`AppMobileDockMetrics.iconSize`) on mobile and tablet screens.
+  static double headerIconSizeOf(BuildContext context) {
+    if (context.uiRes.usesDockShell) {
+      return AppMobileDockMetrics.of(context).iconSize;
+    }
+    return context.sz(19);
+  }
+
+  /// Square hit-box extent for global header icon actions across desktop,
+  /// tablet, and compact phone widths.
+  static double headerButtonExtentOf(BuildContext context) {
+    final double width = MediaQuery.sizeOf(context).width;
+    if (!context.uiRes.usesDockShell) return context.sz(36);
+    if (width < 360) return 32;
+    if (width < 600) return 34;
+    return 36;
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) =>
@@ -2269,6 +2479,8 @@ class AppTopBar extends StatelessWidget {
     final UiTheme theme = context.ui;
     final bool isMobile = context.uiRes.isMobile;
     final bool useDock = context.uiRes.usesDockShell;
+    final double actionIconSize = headerIconSizeOf(context);
+    final double actionExtent = headerButtonExtentOf(context);
     final bool compactAndroid = isMobile && _isNativeAndroid;
     final bool isCompactHeader =
         useDock || availableWidth < context.sz(860);
@@ -2280,8 +2492,16 @@ class AppTopBar extends StatelessWidget {
       for (final s in sections!) {
         for (final item in s.items) {
           if (item.id == selectedId) {
-            sectionTitle = s.title ?? 'Terminal';
-            pageTitle = item.label;
+            if (!useDock &&
+                item.id == 'settings' &&
+                item.subItems != null &&
+                item.subItems!.isNotEmpty) {
+              sectionTitle = item.label;
+              pageTitle = item.subItems!.first.label;
+            } else {
+              sectionTitle = s.title ?? 'Terminal';
+              pageTitle = item.label;
+            }
           } else if (item.subItems != null) {
             for (final sub in item.subItems!) {
               if (sub.id == selectedId) {
@@ -2368,7 +2588,9 @@ class AppTopBar extends StatelessWidget {
           UiIconButton(
             icon: Icons.arrow_back_rounded,
             tooltip: 'Back',
-            size: UiSize.sm,
+            size: UiSize.md,
+            iconSize: actionIconSize,
+            dimension: actionExtent,
             onPressed: onBack,
           ),
           UiGap.h(theme.spacing.xs),
@@ -2429,7 +2651,7 @@ class AppTopBar extends StatelessWidget {
                             children: <Widget>[
                               Icon(
                                 Icons.search_rounded,
-                                size: ctx.sz(15),
+                                size: ctx.sz(17),
                                 color: colors.foregroundMuted,
                               ),
                               SizedBox(width: ctx.sp(theme.spacing.xs)),
@@ -2449,7 +2671,9 @@ class AppTopBar extends StatelessWidget {
               : UiIconButton(
                   icon: Icons.search_rounded,
                   tooltip: 'Search',
-                  size: UiSize.sm,
+                  size: UiSize.md,
+                  iconSize: actionIconSize,
+                  dimension: actionExtent,
                   onPressed: onSearch,
                 ),
         if (onResearch != null)
@@ -2457,7 +2681,9 @@ class AppTopBar extends StatelessWidget {
             icon: Icons.travel_explore_rounded,
             variant: researchVisible ? UiVariant.soft : UiVariant.ghost,
             tooltip: 'Research desk',
-            size: UiSize.sm,
+            size: UiSize.md,
+            iconSize: actionIconSize,
+            dimension: actionExtent,
             onPressed: onResearch,
           ),
         if (onCalculator != null)
@@ -2465,7 +2691,9 @@ class AppTopBar extends StatelessWidget {
             icon: Icons.calculate_outlined,
             variant: calculatorVisible ? UiVariant.soft : UiVariant.ghost,
             tooltip: 'Calculators',
-            size: UiSize.sm,
+            size: UiSize.md,
+            iconSize: actionIconSize,
+            dimension: actionExtent,
             onPressed: onCalculator,
           ),
         ...headerActions,
@@ -2482,7 +2710,9 @@ class AppTopBar extends StatelessWidget {
             key: const ValueKey<String>('app-header-theme-toggle'),
             iconWidget: AppThemeGlyph(isDark: isDark, matchMaterialIcon: true),
             tooltip: isDark ? 'Switch to light theme' : 'Switch to dark theme',
-            size: UiSize.sm,
+            size: UiSize.md,
+            iconSize: actionIconSize,
+            dimension: actionExtent,
             onPressed: () => themeController.setMode(
               isDark ? ThemeMode.light : ThemeMode.dark,
             ),
@@ -2492,14 +2722,18 @@ class AppTopBar extends StatelessWidget {
             icon: Icons.notifications_none_rounded,
             tooltip: 'Notifications',
             badgeCount: unread > 0 ? unread : null,
-            size: UiSize.sm,
+            size: UiSize.md,
+            iconSize: actionIconSize,
+            dimension: actionExtent,
             onPressed: onNotifications,
           ),
         if (onHelp != null || onAi != null)
           UiIconButton(
             icon: Icons.help_outline_rounded,
             tooltip: 'Help & Guides',
-            size: UiSize.sm,
+            size: UiSize.md,
+            iconSize: actionIconSize,
+            dimension: actionExtent,
             onPressed: onHelp ?? onAi,
           ),
       ],

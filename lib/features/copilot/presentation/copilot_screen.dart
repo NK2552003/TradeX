@@ -389,6 +389,7 @@ class CopilotScreenState extends State<CopilotScreen> {
             key: ValueKey(_page!.id),
             controller: _controller,
             page: _page!,
+            onOpenRef: widget.onOpenRef,
             onClose: () => setState(() => _page = null),
             onDiscuss: (page) async {
               final candidates = _controller.workspace.specialists

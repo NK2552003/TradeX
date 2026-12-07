@@ -27,6 +27,8 @@ void main() {
     role: () => role,
     onNavigateDestination: (d) => events.add('dest:$d'),
     onOpenPost: (id, {commentId}) => events.add('post:$id:${commentId ?? ''}'),
+    onOpenDiscussion: (id, {replyId}) =>
+        events.add('disc:$id:${replyId ?? ''}'),
     onOpenProfile: ({userId, handle}) =>
         events.add('profile:${userId ?? ''}:${handle ?? ''}'),
     onOpenConversation: (id) => events.add('dm:${id ?? ''}'),
@@ -133,6 +135,7 @@ void main() {
     test('routes every core target kind for an eligible paid user', () async {
       final cases = <(Map<String, dynamic>, String)>[
         ({'target_kind': 'post', 'target_id': 'p1', 'comment_id': 'c2'}, 'post:p1:c2'),
+        ({'target_kind': 'community_discussion', 'target_id': 'd1', 'reply_id': 'r4'}, 'disc:d1:r4'),
         ({'target_kind': 'profile', 'handle': '@arjun'}, 'profile::arjun'),
         ({'target_kind': 'live_room', 'target_id': 'r7'}, 'live:r7'),
         ({'target_kind': 'conversation', 'target_id': 't9'}, 'dm:t9'),
@@ -323,6 +326,69 @@ void main() {
       );
       expect(router.shouldSuppressBanner(sameThread), isTrue);
       expect(router.shouldSuppressBanner(otherThread), isFalse);
+    });
+
+    test('routes discussion notification subtypes and suppresses active discussion', () async {
+      // 1. discussion_shared payload with BOTH discussion_id and post_id must
+      //    route to the discussion (never hijacked by post_id).
+      final sharedItem = CommunityNotificationItem(
+        id: 'nd-1',
+        type: CommunityNotificationType.discussionShared,
+        rawType: 'discussion_shared',
+        targetKind: 'community_discussion',
+        targetId: 'disc-42',
+        postId: 'post-99',
+        deepLink: 'https://community.alphajournal.in/community/discussion/disc-42',
+        data: const <String, dynamic>{
+          'discussion_id': 'disc-42',
+          'post_id': 'post-99',
+        },
+        createdAt: now,
+      );
+      expect(sharedItem.discussionId, 'disc-42');
+      final sharedOut = await router.openItem(sharedItem);
+      expect(sharedOut, NotificationRouteOutcome.routed);
+      expect(events, ['disc:disc-42:']);
+
+      // 2. Deep-link URI parsing for HTTPS & native scheme discussion links
+      events.clear();
+      now = now.add(const Duration(seconds: 10));
+      final uriOutcome = await router.openPayload({
+        'notification_id': 'nd-2',
+        'type': 'discussion_reply',
+        'deep_link': 'alphajournal://discussion/disc-77?reply=rep-8',
+      });
+      expect(uriOutcome, NotificationRouteOutcome.routed);
+      expect(events, ['disc:disc-77:rep-8']);
+
+      // 3. Inferred discussion target when only type + discussion_id are present
+      events.clear();
+      now = now.add(const Duration(seconds: 10));
+      final inferredOut = await router.openPayload({
+        'notification_id': 'nd-3',
+        'type': 'discussion_accepted_answer',
+        'discussion_id': 'disc-88',
+        'reply_id': 'rep-12',
+      });
+      expect(inferredOut, NotificationRouteOutcome.routed);
+      expect(events, ['disc:disc-88:rep-12']);
+
+      // 4. Active discussion context suppresses banner for that discussion only
+      router.updateActiveContext(
+        const NotificationActiveContext(
+          destination: 'community_discussions',
+          activeDiscussionId: 'disc-42',
+        ),
+      );
+      expect(router.shouldSuppressBanner(sharedItem), isTrue);
+      final otherDiscItem = CommunityNotificationItem(
+        id: 'nd-4',
+        type: CommunityNotificationType.discussionMention,
+        targetKind: 'community_discussion',
+        targetId: 'disc-99',
+        createdAt: now,
+      );
+      expect(router.shouldSuppressBanner(otherDiscItem), isFalse);
     });
   });
 

@@ -168,7 +168,7 @@ class _UiOtpFieldState extends State<UiOtpField> {
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
     final UiColors c = theme.colors;
-    final double defaultBoxSize = widget.size.height(context);
+    final double defaultBoxSize = widget.size.fieldHeight(context);
     final double defaultSpacing = context.sp(widget.gap ?? theme.spacing.sm);
     final Color accent = _accent(context);
     final String value = _ctrl.value;

@@ -341,10 +341,16 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
   /// many trades and many instruments. That is the asymmetry with the journal,
   /// where one trade files under exactly one plan.
   Future<void> _pickLinks(AppLinkKind kind) async {
+    if (kind == AppLinkKind.communityDiscussion) {
+      await _links.ensureDiscussionsLoaded();
+      if (!mounted) return;
+    }
+    final AppLinkGraph latestGraph = _links.current;
     final List<AppLinkRef> linked = switch (kind) {
       AppLinkKind.note => _bundle.notes,
       AppLinkKind.journal => _bundle.journal,
       AppLinkKind.ticker => _bundle.tickers,
+      AppLinkKind.communityDiscussion => _bundle.discussions,
       AppLinkKind.strategy || _ => const <AppLinkRef>[],
     };
     final List<String>? chosen = await showAppLinkPicker(
@@ -352,7 +358,7 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
       kind: kind,
       // Only what is not linked yet — unlinking is the panel's job, not a
       // deselection buried in a sheet.
-      options: _graph.options(
+      options: latestGraph.options(
         kind,
         exclude: <String>[
           _strategy.id,
@@ -363,6 +369,8 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
         AppLinkKind.journal => 'File trades under this playbook',
         AppLinkKind.note => 'Attach research to this playbook',
         AppLinkKind.ticker => 'Instruments this playbook trades',
+        AppLinkKind.communityDiscussion =>
+          'Link Community Discussions to this playbook',
         AppLinkKind.strategy || _ => null,
       },
     );
@@ -1092,6 +1100,9 @@ class _StrategyDetailScreenState extends State<StrategyDetailScreen> {
               : null,
           onAddTicker: _canEdit && !_busy
               ? () => _pickLinks(AppLinkKind.ticker)
+              : null,
+          onAddDiscussion: _canEdit && !_busy
+              ? () => _pickLinks(AppLinkKind.communityDiscussion)
               : null,
         ),
         if (withFacts) ...<Widget>[

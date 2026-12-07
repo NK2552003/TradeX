@@ -1451,7 +1451,6 @@ class _AppCalcNumberFieldState extends State<AppCalcNumberField> {
     return UiField(
       label: widget.label,
       helper: widget.helper,
-      density: UiDensity.compact,
       enabled: widget.enabled,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1460,8 +1459,8 @@ class _AppCalcNumberFieldState extends State<AppCalcNumberField> {
           UiInput(
             controller: _ctrl,
             enabled: widget.enabled,
-            size: UiSize.sm,
-            density: UiDensity.compact,
+            size: UiSize.md,
+            density: UiDensity.comfortable,
             hintText: widget.hintText ?? '0',
             prefixText: widget.prefix,
             suffixText: widget.suffix,
@@ -1510,8 +1509,7 @@ class _AppCalcNumberFieldState extends State<AppCalcNumberField> {
                 _ctrl.text = _format(p);
                 widget.onChanged(p);
               },
-              size: UiSize.xs,
-              density: UiDensity.compact,
+              size: UiSize.sm,
               variant: UiToggleGroupVariant.joined,
               // The preset bar spans the field it belongs to. Left to hug its
               // labels it outgrows a narrow input rail instead of dividing it.
@@ -1548,13 +1546,11 @@ class AppCalcSegment<T> extends StatelessWidget {
   Widget build(BuildContext context) => UiField(
     label: label,
     helper: helper,
-    density: UiDensity.compact,
     child: UiToggleGroup<T>(
       options: options,
       value: value,
       onChanged: onChanged,
-      size: UiSize.xs,
-      density: UiDensity.compact,
+      size: UiSize.sm,
       expand: expand,
       allowEmpty: false,
     ),
@@ -1645,8 +1641,8 @@ class AppCalculatorFilterBlock extends StatelessWidget {
           onChanged: onQueryChanged,
           hintText: 'Search tools',
           leadingIcon: Icons.search,
-          size: UiSize.sm,
-          density: UiDensity.compact,
+          size: UiSize.md,
+          density: UiDensity.comfortable,
           clearable: true,
           onClear: () => onQueryChanged(''),
         ),
@@ -1661,8 +1657,7 @@ class AppCalculatorFilterBlock extends StatelessWidget {
                     (AppCalculatorCategory c) => c.name == v,
                   ),
           ),
-          size: UiSize.xs,
-          density: UiDensity.compact,
+          size: UiSize.sm,
           variant: UiToggleGroupVariant.pill,
           allowEmpty: false,
           options: <UiToggleOption<String>>[

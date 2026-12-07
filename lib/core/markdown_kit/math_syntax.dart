@@ -31,10 +31,13 @@ class MathInlineSyntax extends md.InlineSyntax {
     r'[\\^_=<>±×÷≤≥≠≈∑∫√]',
   );
   static final RegExp _currencyStart = RegExp(
-    r'^\d[\d,.]*(?:\s|[kKmMbBtT]\b)',
+    r'^\d[\d,.]*(?:\s|[-–—/]|[kKmMbBtT]\b|$)',
   );
   static final RegExp _multiWordProse = RegExp(
     r'[A-Za-z]{3,}\s+[A-Za-z]{2,}\s+[A-Za-z]{3,}',
+  );
+  static final RegExp _priceRange = RegExp(
+    r'^\d[\d,.]*\s*[-–—]\s*$',
   );
 
   @override
@@ -44,6 +47,9 @@ class MathInlineSyntax extends md.InlineSyntax {
     if (tex.contains('http://') ||
         tex.contains('https://') ||
         tex.contains('](')) {
+      return false;
+    }
+    if (_priceRange.hasMatch(tex)) {
       return false;
     }
     if (!_hasMathOperator.hasMatch(tex) &&

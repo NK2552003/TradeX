@@ -2,8 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
+import 'package:alphajournal/features/community/data/community_discussions_repository.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
+import 'package:alphajournal/features/community/presentation/views/community_discussion_detail_view.dart';
+import 'package:alphajournal/features/community/presentation/views/community_discussions_board_view.dart';
 import 'package:alphajournal/features/community/presentation/views/community_post_detail_view.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_composer_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_design.dart';
@@ -17,8 +20,11 @@ class CommunityHashtagPage extends StatefulWidget {
     super.key,
     required this.tag,
     required this.repository,
+    this.discussionsRepo,
     this.currentUser,
     this.onPostTap,
+    this.onOpenDiscussion,
+    this.onShareDiscussionToFeed,
     this.onAuthorTap,
     this.onBack,
     this.onOpenRef,
@@ -27,8 +33,11 @@ class CommunityHashtagPage extends StatefulWidget {
 
   final String tag;
   final CommunityRepository repository;
+  final CommunityDiscussionsRepository? discussionsRepo;
   final CommunityAuthor? currentUser;
   final ValueChanged<CommunityPost>? onPostTap;
+  final ValueChanged<CommunityDiscussion>? onOpenDiscussion;
+  final ValueChanged<CommunityDiscussionSummary>? onShareDiscussionToFeed;
   final ValueChanged<CommunityAuthor>? onAuthorTap;
   final VoidCallback? onBack;
   final ValueChanged<AppLinkRef>? onOpenRef;
@@ -43,8 +52,28 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
   late final TabController _tabController;
   bool _joining = false;
   late List<CommunityPost> _posts;
+  List<CommunityPost> _remotePosts = const <CommunityPost>[];
+  bool _loadingRemote = false;
+  String? _remoteError;
+  int _remoteRequestId = 0;
 
-  static const List<String> _tabs = <String>['Top', 'Recent', 'Traders'];
+  static const List<String> _tabs = <String>[
+    'Top',
+    'Recent',
+    'Discussions',
+    'Traders',
+  ];
+
+  CommunityDiscussionsRepository? _localDiscussionsRepo;
+
+  CommunityDiscussionsRepository get _effectiveDiscussionsRepo {
+    final provided =
+        widget.discussionsRepo ?? CommunityDiscussionsRepositoryScope.active;
+    if (provided != null) return provided;
+    return _localDiscussionsRepo ??= CommunityDiscussionsRepository(
+      autoFetch: false,
+    );
+  }
 
   bool get _isExplicitTopic =>
       widget.tag.trim().toLowerCase().startsWith('topic:');
@@ -71,12 +100,29 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
         }
       });
     _loadData();
+    _fetchRemoteTagPosts();
     widget.repository.addListener(_onRepoChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant CommunityHashtagPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.tag != widget.tag ||
+        oldWidget.repository != widget.repository) {
+      if (oldWidget.repository != widget.repository) {
+        oldWidget.repository.removeListener(_onRepoChanged);
+        widget.repository.addListener(_onRepoChanged);
+      }
+      _remotePosts = const <CommunityPost>[];
+      _loadData();
+      _fetchRemoteTagPosts();
+    }
   }
 
   @override
   void dispose() {
     _tabController.dispose();
+    _localDiscussionsRepo?.dispose();
     widget.repository.removeListener(_onRepoChanged);
     super.dispose();
   }
@@ -93,7 +139,46 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
       _posts = const <CommunityPost>[];
       return;
     }
-    _posts = widget.repository.fetchTopicPosts(clean);
+    final Map<String, CommunityPost> byId = <String, CommunityPost>{};
+    for (final p in widget.repository.fetchTopicPosts(clean)) {
+      byId[p.id] = p;
+    }
+    for (final p in _remotePosts) {
+      byId.putIfAbsent(p.id, () => p);
+    }
+    _posts = byId.values.toList(growable: false);
+  }
+
+  Future<void> _fetchRemoteTagPosts() async {
+    final clean = _cleanTopicName;
+    if (clean.isEmpty) return;
+    final int req = ++_remoteRequestId;
+    if (mounted) {
+      setState(() {
+        _loadingRemote = true;
+        _remoteError = null;
+      });
+    }
+    try {
+      final results = await widget.repository.searchPostsRemote(
+        tag: (!_isExplicitTopic && !_isTicker) ? clean : null,
+        topic: _isExplicitTopic ? clean : null,
+        ticker: _isTicker ? clean : null,
+        limit: 40,
+      );
+      if (!mounted || req != _remoteRequestId) return;
+      setState(() {
+        _remotePosts = results;
+        _loadingRemote = false;
+        _loadData();
+      });
+    } catch (e) {
+      if (!mounted || req != _remoteRequestId) return;
+      setState(() {
+        _loadingRemote = false;
+        _remoteError = 'Could not sync older posts right now.';
+      });
+    }
   }
 
   Future<void> _toggleJoin() async {
@@ -235,7 +320,7 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
                       child: Text(
                         _isTicker ? r'$' : topic.emoji,
                         style: TextStyle(
-                          fontSize: _isTicker ? 18 : 20,
+                          fontSize: context.fs(_isTicker ? 18 : 20),
                           fontWeight: FontWeight.w800,
                           color: colors.primary,
                         ),
@@ -373,6 +458,34 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
                 ),
               ),
 
+              if (_loadingRemote && _posts.isEmpty)
+                Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: context.sp(theme.spacing.md),
+                    vertical: context.sp(theme.spacing.xs),
+                  ),
+                  child: const LinearProgressIndicator(minHeight: 2),
+                ),
+              if (_remoteError != null)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    context.sp(theme.spacing.md),
+                    0,
+                    context.sp(theme.spacing.md),
+                    context.sp(theme.spacing.xs),
+                  ),
+                  child: UiCallout(
+                    message: _remoteError!,
+                    intent: UiIntent.warning,
+                    action: UiButton(
+                      label: 'Retry',
+                      size: UiSize.xs,
+                      variant: UiVariant.outline,
+                      onPressed: _fetchRemoteTagPosts,
+                    ),
+                  ),
+                ),
+
               // Tab content — strip already-consumed top MediaQuery padding so
               // CommunityFeedList's framed shell doesn't insert a second top gap.
               Expanded(
@@ -384,6 +497,7 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
                     children: <Widget>[
                       _buildPostsList(_postsForTab(0)),
                       _buildPostsList(_postsForTab(1)),
+                      _buildDiscussionsTab(topic),
                       _buildTradersList(),
                     ],
                   ),
@@ -394,6 +508,61 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
         ),
       ),
     ),
+    );
+  }
+
+  Widget _buildDiscussionsTab(CommunityTopic topic) {
+    final user = widget.currentUser ?? widget.repository.currentAuthor;
+    final repo = _effectiveDiscussionsRepo;
+    return CommunityDiscussionsBoardView(
+      discussionsRepo: repo,
+      communityRepo: widget.repository,
+      currentUser: user,
+      topicSlug: topic.slug,
+      topicName: topic.name,
+      onOpenDiscussion: (disc) {
+        if (widget.onOpenDiscussion != null) {
+          widget.onOpenDiscussion!(disc);
+        } else {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => Scaffold(
+                appBar: AppBar(
+                  title: Text('Discussion #${disc.discussionNumber}'),
+                ),
+                body: CommunityDiscussionDetailView(
+                  discussionId: disc.id,
+                  initialDiscussion: disc,
+                  discussionsRepo: repo,
+                  communityRepo: widget.repository,
+                  currentUser: user,
+                  onShareToFeed: widget.onShareDiscussionToFeed,
+                  onAuthorTap: widget.onAuthorTap,
+                  onTagTap: widget.onTagTap,
+                ),
+              ),
+            ),
+          );
+        }
+      },
+      onShareDiscussionToFeed: (summary) {
+        if (widget.onShareDiscussionToFeed != null) {
+          widget.onShareDiscussionToFeed!(summary);
+        } else {
+          UiDialog.show<void>(
+            context,
+            maxWidth: 640,
+            child: CommunityComposerCard(
+              author: user,
+              repository: widget.repository,
+              initialSharedDiscussion: summary,
+              onPostCreated: () => Navigator.of(context).pop(),
+              onClose: () => Navigator.of(context).pop(),
+            ),
+          );
+        }
+      },
+      onTagTap: widget.onTagTap,
     );
   }
 

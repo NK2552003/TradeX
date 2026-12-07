@@ -54,13 +54,17 @@ class AppThemeController extends ChangeNotifier {
     String initialColorConvention = 'Standard (Green/Red)',
     AppZoom initialZoom = AppZoom.system,
     AppTextSize initialTextSize = AppTextSize.system,
+    bool initialReduceMotion = false,
   ]) : _mode = initialMode,
        _density = initialDensity,
        _chartRange = initialChartRange,
        _chartStyle = initialChartStyle,
        _colorConvention = initialColorConvention,
        _zoom = initialZoom,
-       _textSize = initialTextSize;
+       _textSize = initialTextSize,
+       _reduceMotion = initialReduceMotion;
+
+  static const String reduceMotionPreferenceKey = 'ax_reduce_motion';
 
   ThemeMode _mode;
   String _density;
@@ -69,6 +73,7 @@ class AppThemeController extends ChangeNotifier {
   String _colorConvention;
   AppZoom _zoom;
   AppTextSize _textSize;
+  bool _reduceMotion;
 
   ThemeMode get value => _mode;
   ThemeMode get mode => _mode;
@@ -78,6 +83,7 @@ class AppThemeController extends ChangeNotifier {
   String get colorConvention => _colorConvention;
   AppZoom get zoom => _zoom;
   AppTextSize get textSize => _textSize;
+  bool get reduceMotion => _reduceMotion;
 
   UiPriceChartType get preferredPriceChartType => switch (_chartStyle) {
     'Line' => UiPriceChartType.line,
@@ -125,6 +131,12 @@ class AppThemeController extends ChangeNotifier {
   void setTextSize(AppTextSize textSize) {
     if (_textSize == textSize) return;
     _textSize = textSize;
+    notifyListeners();
+  }
+
+  void setReduceMotion(bool reduceMotion) {
+    if (_reduceMotion == reduceMotion) return;
+    _reduceMotion = reduceMotion;
     notifyListeners();
   }
 

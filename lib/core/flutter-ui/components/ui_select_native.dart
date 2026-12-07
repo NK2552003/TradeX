@@ -40,7 +40,7 @@ class UiSelectNative<T> extends StatelessWidget {
       builder: (BuildContext context, BoxConstraints constraints) {
         final bool shouldExpand = expand || constraints.hasTightWidth;
         final Widget field = Container(
-          height: size.height(context),
+          height: size.fieldHeight(context),
           padding: EdgeInsets.symmetric(
             horizontal: context.sp(theme.spacing.md),
           ),
@@ -60,10 +60,13 @@ class UiSelectNative<T> extends StatelessWidget {
               borderRadius: context.radius(theme.radii.lg),
               dropdownColor: c.surface,
               focusColor: Colors.transparent,
-              icon: Icon(
-                Icons.keyboard_arrow_down_rounded,
-                size: context.sz(theme.sizes.iconSm),
-                color: c.foregroundMuted,
+              icon: Padding(
+                padding: EdgeInsets.only(left: context.sp(theme.spacing.sm)),
+                child: Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  size: context.sz(theme.sizes.iconSm),
+                  color: c.foregroundMuted,
+                ),
               ),
               hint: Text(
                 hintText,

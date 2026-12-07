@@ -172,8 +172,6 @@ class _PipValueCalculatorScreenState extends State<PipValueCalculatorScreen> {
               value: _pair,
               expand: true,
               searchable: true,
-              size: UiSize.sm,
-              density: UiDensity.compact,
               helperText: quote == 'JPY'
                   ? 'Yen quotes carry two decimals, so a pip is 0.01.'
                   : 'Quoted in $quote — a pip is 0.0001.',

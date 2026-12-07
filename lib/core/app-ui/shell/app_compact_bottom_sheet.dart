@@ -289,7 +289,7 @@ class _AppCompactBottomSheetState extends State<AppCompactBottomSheet> {
                                 Text(
                                   widget.title!,
                                   style: textStyles.bodyStrong.copyWith(
-                                    fontSize: 16,
+                                    fontSize: context.fs(16),
                                     color: colors.foreground,
                                   ),
                                   maxLines: 2,
@@ -361,7 +361,12 @@ class _AppCompactBottomSheetState extends State<AppCompactBottomSheet> {
       label: widget.semanticLabel ?? widget.title ?? 'Popup sheet',
       child: Material(
         type: MaterialType.transparency,
-        child: Stack(
+        child: DefaultTextStyle(
+          style: textStyles.body.copyWith(
+            color: colors.foreground,
+            decoration: TextDecoration.none,
+          ),
+          child: Stack(
           children: [
             if (widget.dismissible)
               Positioned.fill(
@@ -406,6 +411,7 @@ class _AppCompactBottomSheetState extends State<AppCompactBottomSheet> {
               ),
             ),
           ],
+          ),
         ),
       ),
     );

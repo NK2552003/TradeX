@@ -19,6 +19,7 @@ class MarkdownFormatRibbon extends StatelessWidget {
     this.onInsertTicker,
     this.onInsertStrategy,
     this.onInsertJournal,
+    this.onInsertDiscussion,
     this.onInsertRecord,
     this.onToggleVoice,
     this.listening = false,
@@ -34,6 +35,9 @@ class MarkdownFormatRibbon extends StatelessWidget {
   /// links up to the playbook it followed, a playbook links down to the trades
   /// that prove or disprove it.
   final VoidCallback? onInsertJournal;
+
+  /// Links and embeds a live Community Topic Discussion preview card.
+  final VoidCallback? onInsertDiscussion;
   final VoidCallback? onInsertRecord;
   final VoidCallback? onToggleVoice;
   final bool listening;
@@ -221,6 +225,13 @@ class MarkdownFormatRibbon extends StatelessWidget {
               tooltip: 'Cite a trade',
               size: UiSize.sm,
               onPressed: onInsertJournal,
+            ),
+          if (onInsertDiscussion != null)
+            UiIconButton(
+              icon: Icons.forum_outlined,
+              tooltip: 'Link a Community Discussion',
+              size: UiSize.sm,
+              onPressed: onInsertDiscussion,
             ),
         ],
       ),

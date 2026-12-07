@@ -671,6 +671,7 @@ class AppTrader {
     this.riskMantra,
     this.createdAt,
     this.postsCount = 0,
+    this.isAdmin = false,
   }) : rawVerified = verified;
 
   final String id;
@@ -693,10 +694,14 @@ class AppTrader {
   final String? riskMantra;
   final DateTime? createdAt;
   final int postsCount;
+  final bool isAdmin;
 
-  /// Plan-based verified tick: Free accounts have no tick; Basic/Pro have ticks.
-  bool get verified => tier != AppTier.free;
+  /// Verified tick shown for Basic, Pro, and Admin accounts (never for Free
+  /// non-admin accounts).
+  bool get verified => isAdmin || tier != AppTier.free;
   Color get verifiedColor => AppTokens.verifiedTickColor(tier);
+  Color verifiedTickColor(UiTheme theme) =>
+      isAdmin ? theme.colors.destructive : AppTokens.verifiedTickColor(tier);
 
   String get cleanHandle => handle.replaceFirst(RegExp(r'^@+'), '').trim();
   String get displayHandle => '@$cleanHandle';
@@ -971,6 +976,16 @@ class AppNavActionItem {
   final bool destructive;
 }
 
+/// Optional custom widget icon renderer for an [AppNavItem] (e.g. a pure-Dart
+/// vector glyph such as `AppCommunityIcon.buildNavIcon`).
+typedef AppNavIconBuilder =
+    Widget Function(
+      BuildContext context, {
+      required bool selected,
+      required double size,
+      required Color color,
+    });
+
 @immutable
 class AppNavItem {
   const AppNavItem({
@@ -978,6 +993,7 @@ class AppNavItem {
     required this.label,
     required this.icon,
     this.selectedIcon,
+    this.iconBuilder,
     this.badgeCount,
     this.tierLocked = false,
     this.subItems,
@@ -989,11 +1005,31 @@ class AppNavItem {
   final String label;
   final IconData icon;
   final IconData? selectedIcon;
+  final AppNavIconBuilder? iconBuilder;
   final int? badgeCount;
   final bool tierLocked;
   final List<AppNavItem>? subItems;
   final List<AppNavActionItem>? actionItems;
   final String? url;
+
+  /// Renders either [iconBuilder] (when configured) or the Material [Icon] for
+  /// this destination.
+  Widget buildIcon(
+    BuildContext context, {
+    required bool selected,
+    required double size,
+    required Color color,
+  }) {
+    final AppNavIconBuilder? builder = iconBuilder;
+    if (builder != null) {
+      return builder(context, selected: selected, size: size, color: color);
+    }
+    return Icon(
+      selected ? (selectedIcon ?? icon) : icon,
+      size: size,
+      color: color,
+    );
+  }
 }
 
 @immutable
@@ -1307,6 +1343,7 @@ enum AppLinkKind {
   ticker,
   aiCopilot,
   communityPost,
+  communityDiscussion,
   messageThread;
 
   String get label => switch (this) {
@@ -1316,6 +1353,7 @@ enum AppLinkKind {
     AppLinkKind.ticker => 'Ticker',
     AppLinkKind.aiCopilot => 'AI Copilot',
     AppLinkKind.communityPost => 'Community Post',
+    AppLinkKind.communityDiscussion => 'Topic Discussion',
     AppLinkKind.messageThread => 'Conversation',
   };
 
@@ -1327,6 +1365,7 @@ enum AppLinkKind {
     AppLinkKind.ticker => 'Tickers',
     AppLinkKind.aiCopilot => 'AI Copilots',
     AppLinkKind.communityPost => 'Community Posts',
+    AppLinkKind.communityDiscussion => 'Topic Discussions',
     AppLinkKind.messageThread => 'Conversations',
   };
 
@@ -1337,6 +1376,7 @@ enum AppLinkKind {
     AppLinkKind.ticker => Icons.candlestick_chart_outlined,
     AppLinkKind.aiCopilot => Icons.auto_awesome_rounded,
     AppLinkKind.communityPost => Icons.public_rounded,
+    AppLinkKind.communityDiscussion => Icons.forum_outlined,
     AppLinkKind.messageThread => Icons.chat_bubble_outline_rounded,
   };
 
@@ -1347,6 +1387,7 @@ enum AppLinkKind {
     AppLinkKind.ticker => UiIntent.warning,
     AppLinkKind.aiCopilot => UiIntent.primary,
     AppLinkKind.communityPost => UiIntent.info,
+    AppLinkKind.communityDiscussion => UiIntent.primary,
     AppLinkKind.messageThread => UiIntent.success,
   };
 
@@ -1359,6 +1400,7 @@ enum AppLinkKind {
     AppLinkKind.ticker => 'market',
     AppLinkKind.aiCopilot => 'ai_copilot',
     AppLinkKind.communityPost => 'community_feed',
+    AppLinkKind.communityDiscussion => 'community_feed',
     AppLinkKind.messageThread => 'messages',
   };
 
@@ -1370,6 +1412,7 @@ enum AppLinkKind {
     AppLinkKind.ticker => 'ticker',
     AppLinkKind.aiCopilot => 'copilot',
     AppLinkKind.communityPost => 'community',
+    AppLinkKind.communityDiscussion => 'discussion',
     AppLinkKind.messageThread => 'message',
   };
 
@@ -1380,6 +1423,9 @@ enum AppLinkKind {
     'ticker' || 'symbol' => AppLinkKind.ticker,
     'copilot' || 'ai' || 'ai_copilot' => AppLinkKind.aiCopilot,
     'community' || 'post' || 'posts' => AppLinkKind.communityPost,
+    'discussion' ||
+    'discussions' ||
+    'community_discussion' => AppLinkKind.communityDiscussion,
     'message' || 'messages' || 'chat' => AppLinkKind.messageThread,
     _ => null,
   };
@@ -1474,6 +1520,105 @@ class AppLinkRef {
   String get markdownLink => '[$title]($uri)';
 }
 
+/// Lightweight, feature-agnostic summary of a Community Topic Discussion used
+/// across the linking graph, Markdown live preview embeds, and workspace
+/// backlinks so `core/` never depends on `features/community/`.
+@immutable
+class AppDiscussionLinkSummary {
+  const AppDiscussionLinkSummary({
+    required this.id,
+    required this.discussionNumber,
+    required this.title,
+    this.excerpt = '',
+    this.topicSlug = 'general',
+    this.topicName = 'Community',
+    this.topicEmoji = '💬',
+    this.categoryLabel = 'Discussion',
+    this.categoryEmoji = '💬',
+    this.categoryIntent = UiIntent.primary,
+    this.statusLabel = 'Open',
+    this.statusIntent = UiIntent.info,
+    this.authorName = 'Trader',
+    this.authorHandle = '',
+    this.upvotesCount = 0,
+    this.repliesCount = 0,
+    this.viewsCount = 0,
+    this.isPinned = false,
+    this.isAnswered = false,
+    this.isLocked = false,
+    this.tickers = const <String>[],
+    this.bullVotes = 0,
+    this.neutralVotes = 0,
+    this.bearVotes = 0,
+    this.setupTicker,
+    this.setupSide,
+    this.setupEntry,
+    this.setupStopLoss,
+    this.setupTarget,
+    this.setupTimeframe,
+    this.pollQuestion,
+    this.pollTotalVotes = 0,
+    this.acceptedReplyAuthor,
+    this.acceptedReplyExcerpt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final int discussionNumber;
+  final String title;
+  final String excerpt;
+  final String topicSlug;
+  final String topicName;
+  final String topicEmoji;
+  final String categoryLabel;
+  final String categoryEmoji;
+  final UiIntent categoryIntent;
+  final String statusLabel;
+  final UiIntent statusIntent;
+  final String authorName;
+  final String authorHandle;
+  final int upvotesCount;
+  final int repliesCount;
+  final int viewsCount;
+  final bool isPinned;
+  final bool isAnswered;
+  final bool isLocked;
+  final List<String> tickers;
+  final int bullVotes;
+  final int neutralVotes;
+  final int bearVotes;
+  final String? setupTicker;
+  final String? setupSide;
+  final double? setupEntry;
+  final double? setupStopLoss;
+  final double? setupTarget;
+  final String? setupTimeframe;
+  final String? pollQuestion;
+  final int pollTotalVotes;
+  final String? acceptedReplyAuthor;
+  final String? acceptedReplyExcerpt;
+  final DateTime updatedAt;
+
+  int get totalConsensusVotes => bullVotes + neutralVotes + bearVotes;
+
+  bool get hasTradeSetup =>
+      (setupTicker != null && setupTicker!.trim().isNotEmpty) ||
+      setupEntry != null ||
+      setupStopLoss != null ||
+      setupTarget != null;
+
+  double? get riskRewardRatio {
+    final double? entry = setupEntry;
+    final double? sl = setupStopLoss;
+    final double? tgt = setupTarget;
+    if (entry == null || sl == null || tgt == null) return null;
+    final double risk = (entry - sl).abs();
+    final double reward = (tgt - entry).abs();
+    if (risk <= 0 || reward <= 0) return null;
+    return reward / risk;
+  }
+}
+
 /// Everything linked to one record, grouped by kind.
 @immutable
 class AppLinkBundle {
@@ -1482,6 +1627,7 @@ class AppLinkBundle {
     this.journal = const <AppLinkRef>[],
     this.strategies = const <AppLinkRef>[],
     this.tickers = const <AppLinkRef>[],
+    this.discussions = const <AppLinkRef>[],
   });
 
   static const AppLinkBundle empty = AppLinkBundle();
@@ -1490,19 +1636,29 @@ class AppLinkBundle {
   final List<AppLinkRef> journal;
   final List<AppLinkRef> strategies;
   final List<AppLinkRef> tickers;
+  final List<AppLinkRef> discussions;
 
   bool get isEmpty =>
-      notes.isEmpty && journal.isEmpty && strategies.isEmpty && tickers.isEmpty;
+      notes.isEmpty &&
+      journal.isEmpty &&
+      strategies.isEmpty &&
+      tickers.isEmpty &&
+      discussions.isEmpty;
 
   bool get isNotEmpty => !isEmpty;
 
   int get length =>
-      notes.length + journal.length + strategies.length + tickers.length;
+      notes.length +
+      journal.length +
+      strategies.length +
+      tickers.length +
+      discussions.length;
 
   List<AppLinkRef> get all => <AppLinkRef>[
     ...strategies,
     ...journal,
     ...notes,
+    ...discussions,
     ...tickers,
   ];
 
@@ -1511,6 +1667,7 @@ class AppLinkBundle {
     AppLinkKind.journal => journal,
     AppLinkKind.strategy => strategies,
     AppLinkKind.ticker => tickers,
+    AppLinkKind.communityDiscussion => discussions,
     _ => const <AppLinkRef>[],
   };
 }

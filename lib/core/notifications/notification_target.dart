@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 /// `push-dispatch`, local reminders, and `/open/...` universal links.
 enum NotificationTargetKind {
   post,
+  discussion,
   profile,
   liveRoom,
   conversation,
@@ -108,6 +109,8 @@ class NotificationTarget {
     return switch (normalized) {
       'post' || 'community_post' || 'poll' || 'article' || 'setup' =>
         NotificationTargetKind.post,
+      'community_discussion' || 'discussion' || 'discussions' =>
+        NotificationTargetKind.discussion,
       'profile' || 'user' || 'trader' => NotificationTargetKind.profile,
       'live_room' || 'live' || 'room' => NotificationTargetKind.liveRoom,
       'conversation' || 'message' || 'thread' || 'chat' =>
@@ -160,6 +163,7 @@ class NotificationTarget {
     final category = payload['category']?.toString().trim().toLowerCase();
     final explicitKind = parseKind(payload['target_kind']?.toString());
     final rawTargetId = payload['target_id']?.toString().trim();
+    final discussionId = payload['discussion_id']?.toString().trim();
     final postId = payload['post_id']?.toString().trim();
     final conversationId = payload['conversation_id']?.toString().trim();
     final roomId = payload['room_id']?.toString().trim();
@@ -168,7 +172,9 @@ class NotificationTarget {
         payload['handle']?.toString().trim() ??
         payload['actor_handle']?.toString().trim();
     final handle = rawHandle?.replaceFirst(RegExp(r'^@+'), '');
-    final commentId = payload['comment_id']?.toString().trim();
+    final commentId =
+        payload['comment_id']?.toString().trim() ??
+        payload['reply_id']?.toString().trim();
     final title = payload['title']?.toString();
     final body = payload['body']?.toString();
 
@@ -185,11 +191,16 @@ class NotificationTarget {
     }
 
     if (explicitKind != NotificationTargetKind.unknown) {
+      final preferredFallback = explicitKind == NotificationTargetKind.discussion
+          ? (discussionId?.isNotEmpty == true ? discussionId : postId)
+          : (postId?.isNotEmpty == true
+                ? postId
+                : (discussionId ?? conversationId ?? roomId));
       return NotificationTarget(
         kind: explicitKind,
         targetId: rawTargetId?.isNotEmpty == true
             ? rawTargetId
-            : (postId ?? conversationId ?? roomId),
+            : preferredFallback,
         notificationId: notificationId,
         rawType: rawType,
         category: category,
@@ -221,11 +232,16 @@ class NotificationTarget {
 
     // Infer from notification type/category.
     final inferred = inferKindFromType(rawType, category);
+    final inferredFallback = inferred == NotificationTargetKind.discussion
+        ? (discussionId?.isNotEmpty == true ? discussionId : postId)
+        : (postId?.isNotEmpty == true
+              ? postId
+              : (discussionId ?? conversationId ?? roomId));
     return NotificationTarget(
       kind: inferred,
       targetId: rawTargetId?.isNotEmpty == true
           ? rawTargetId
-          : (postId ?? conversationId ?? roomId),
+          : inferredFallback,
       notificationId: notificationId,
       rawType: rawType,
       category: category,
@@ -327,6 +343,30 @@ class NotificationTarget {
         kind: NotificationTargetKind.post,
         targetId: segments[2],
         commentId: uri.queryParameters['comment'],
+        notificationId: notificationId,
+        deepLink: uri,
+      );
+    }
+
+    if ((first == 'discussion' || first == 'discussions') &&
+        segments.length >= 2) {
+      return NotificationTarget(
+        kind: NotificationTargetKind.discussion,
+        targetId: segments[1],
+        commentId: uri.queryParameters['reply'],
+        notificationId: notificationId,
+        deepLink: uri,
+      );
+    }
+
+    if (first == 'community_discussions' ||
+        (first == 'community' &&
+            segments.length >= 2 &&
+            (segments[1] == 'discussion' || segments[1] == 'discussions'))) {
+      return NotificationTarget(
+        kind: NotificationTargetKind.discussion,
+        targetId: segments.length >= 3 ? segments[2] : null,
+        commentId: uri.queryParameters['reply'],
         notificationId: notificationId,
         deepLink: uri,
       );
@@ -487,6 +527,13 @@ class NotificationTarget {
     if (t == 'follower_note') return NotificationTargetKind.note;
     if (t == 'follower_journal') return NotificationTargetKind.journal;
     if (t == 'follower_strategy') return NotificationTargetKind.strategy;
+    if (t == 'discussion_reply' ||
+        t == 'discussion_accepted_answer' ||
+        t == 'discussion_mention' ||
+        t == 'discussion_shared' ||
+        t.startsWith('discussion_')) {
+      return NotificationTargetKind.discussion;
+    }
     if (t == 'like' ||
         t == 'comment' ||
         t == 'reply' ||

@@ -169,8 +169,17 @@ class UiSelect<T> extends StatelessWidget {
   Future<T?> _showMenu(BuildContext context) {
     final theme = context.ui;
     final RenderBox box = context.findRenderObject() as RenderBox;
-    final Offset offset = box.localToGlobal(Offset.zero);
-    final Size screenSize = MediaQuery.sizeOf(context);
+    final OverlayState? overlay = Navigator.of(context).overlay;
+    final RenderBox? overlayBox =
+        overlay?.context.findRenderObject() as RenderBox?;
+    final Offset offset = overlayBox != null
+        ? box.localToGlobal(Offset.zero, ancestor: overlayBox)
+        : box.localToGlobal(Offset.zero);
+    final Size screenSize =
+        overlayBox?.size ??
+        (overlay != null
+            ? MediaQuery.sizeOf(overlay.context)
+            : MediaQuery.sizeOf(context));
     return showMenu<T>(
       context: context,
       color: theme.colors.surface,
@@ -246,6 +255,8 @@ class UiSelect<T> extends StatelessWidget {
       builder: (BuildContext layoutContext, BoxConstraints available) {
         final bool fillsAvailableWidth =
             explicitlySized || available.hasTightWidth;
+        final bool hasBoundedWidth =
+            available.hasBoundedWidth || explicitlySized;
         final bool isGhost = variant == UiInputVariant.ghost;
         final bool isFilled = variant == UiInputVariant.filled;
         final bool isUnderline = variant == UiInputVariant.underline;
@@ -269,9 +280,33 @@ class UiSelect<T> extends StatelessWidget {
                 : s.hovered
                 ? c.borderStrong
                 : c.border;
+            final Widget leadingAndLabel = Padding(
+              padding: EdgeInsets.only(right: ctx.sp(theme.spacing.md)),
+              child: Row(
+                mainAxisSize: fillsAvailableWidth
+                    ? MainAxisSize.max
+                    : MainAxisSize.min,
+                children: <Widget>[
+                  if (leadingIcon != null || sel?.icon != null) ...<Widget>[
+                    Icon(
+                      sel?.icon ?? leadingIcon,
+                      size: size.icon(ctx),
+                      color: c.foregroundMuted,
+                    ),
+                    SizedBox(width: ctx.sp(theme.spacing.sm)),
+                  ],
+                  if (fillsAvailableWidth)
+                    Expanded(child: selectedLabel)
+                  else if (hasBoundedWidth)
+                    Flexible(child: selectedLabel)
+                  else
+                    selectedLabel,
+                ],
+              ),
+            );
             return AnimatedContainer(
               duration: theme.motion.fast,
-              height: size.height(ctx),
+              height: size.fieldHeight(ctx),
               width: expand
                   ? double.infinity
                   : (width == null ? null : ctx.sz(width!)),
@@ -313,22 +348,19 @@ class UiSelect<T> extends StatelessWidget {
                 mainAxisSize: fillsAvailableWidth
                     ? MainAxisSize.max
                     : MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: <Widget>[
-                  if (leadingIcon != null || sel?.icon != null) ...<Widget>[
-                    Icon(
-                      sel?.icon ?? leadingIcon,
-                      size: size.icon(ctx),
-                      color: c.foregroundMuted,
-                    ),
-                    SizedBox(width: ctx.sp(theme.spacing.sm)),
-                  ],
-                  if (fillsAvailableWidth)
-                    Expanded(child: selectedLabel)
+                  if (hasBoundedWidth)
+                    Flexible(
+                      fit: fillsAvailableWidth
+                          ? FlexFit.tight
+                          : FlexFit.loose,
+                      child: leadingAndLabel,
+                    )
                   else
-                    Flexible(child: selectedLabel),
-                  SizedBox(width: ctx.sp(theme.spacing.xs)),
+                    leadingAndLabel,
                   Icon(
-                    Icons.keyboard_arrow_down,
+                    Icons.keyboard_arrow_down_rounded,
                     size: size.icon(ctx),
                     color: c.foregroundSubtle,
                   ),

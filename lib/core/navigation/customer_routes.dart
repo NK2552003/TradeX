@@ -89,7 +89,8 @@ class CustomerRoute {
   /// Resolves the canonical subdomain for a linked record [kind].
   static CustomerSubdomain subdomainForRecord(AppLinkKind kind) =>
       switch (kind) {
-        AppLinkKind.communityPost => CustomerSubdomain.community,
+        AppLinkKind.communityPost ||
+        AppLinkKind.communityDiscussion => CustomerSubdomain.community,
         _ => CustomerSubdomain.app,
       };
 
@@ -137,6 +138,15 @@ class CustomerRoute {
         return CustomerSubdomain.admin;
       }
       return CustomerSubdomain.affiliate;
+    }
+    if (normalized == 'search' || normalized == 'notifications') {
+      final current = subdomainFromHost(currentHost);
+      if (current == CustomerSubdomain.community ||
+          current == CustomerSubdomain.admin ||
+          current == CustomerSubdomain.affiliate) {
+        return current;
+      }
+      return CustomerSubdomain.app;
     }
     if (normalized == 'settings' ||
         normalized == 'settings_profile' ||
@@ -406,6 +416,8 @@ class CustomerRoute {
       }
       final known =
           destination == 'affiliate_application' ||
+          destination == 'search' ||
+          destination == 'notifications' ||
           UserRole.values.any(
             (role) => RoleNavigationConfig.forRole(role).allows(destination),
           );
@@ -451,6 +463,7 @@ class CustomerRoute {
       AppLinkKind.strategy => 'strategies',
       AppLinkKind.ticker => 'market',
       AppLinkKind.communityPost => 'community_feed',
+      AppLinkKind.communityDiscussion => 'community_feed',
       AppLinkKind.messageThread => 'messages',
       AppLinkKind.aiCopilot => 'ai_copilot',
     },
@@ -461,6 +474,7 @@ class CustomerRoute {
       publicContext:
           publicContext ||
           kind == AppLinkKind.communityPost ||
+          kind == AppLinkKind.communityDiscussion ||
           uri.queryParameters['public'] == 'true',
     ),
   );
@@ -474,6 +488,7 @@ class CustomerRoute {
         AppLinkKind.strategy => ['strategies', ref.id],
         AppLinkKind.ticker => ['market', ref.id],
         AppLinkKind.communityPost => ['community', 'post', ref.id],
+        AppLinkKind.communityDiscussion => ['community', 'discussion', ref.id],
         AppLinkKind.messageThread => ['messages', ref.id],
         AppLinkKind.aiCopilot => ['ai_copilot'],
       },

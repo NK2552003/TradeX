@@ -1,216 +1,98 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-06T10:10:17+00:00",
-  "release_notes_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.4",
+  "generated_at": "2026-12-07T04:33:10+00:00",
+  "release_notes_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
   "platforms": {
     "web": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.4",
-      "latest_build_number": 5,
+      "latest_version": "1.0.0-beta.5",
+      "latest_build_number": 6,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://app.alphajournal.in",
       "summary": "AlphaJournal web updates are applied by securely reloading the latest deployed build.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.4",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.4",
-      "downloads": [
-        {
-          "filename": "AlphaJournal-1.0.0-beta.4-web.tar.gz",
-          "label": "Web Static Bundle (.tar.gz)",
-          "format": "tar.gz",
-          "arch": "universal",
-          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.4/AlphaJournal-1.0.0-beta.4-web.tar.gz",
-          "size_bytes": 21251599,
-          "sha256": "489c34e5ed9e76b53ad58bdec33328086e879b3825ed6616500ace44ec25793e",
-          "primary": true,
-          "signed": true
-        },
-        {
-          "filename": "AlphaJournal-1.0.0-beta.4-web.zip",
-          "label": "Web Static Bundle (.zip)",
-          "format": "zip",
-          "arch": "universal",
-          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.4/AlphaJournal-1.0.0-beta.4-web.zip",
-          "size_bytes": 21173748,
-          "sha256": "15a89b39cb168bd3e2264e8e4f8e6e021b2f39c50c3b24512970308653c1c67b",
-          "primary": false,
-          "signed": true
-        }
-      ]
+      "release_tag": "v1.0.0-beta.5",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5"
     },
     "android": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.4",
-      "latest_build_number": 5,
+      "latest_version": "1.0.0-beta.5",
+      "latest_build_number": 6,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://play.google.com/store/apps/details?id=com.nk2552003.alphajournal",
       "summary": "Update AlphaJournal through Google Play for the latest features and fixes.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.4",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.4"
+      "release_tag": "v1.0.0-beta.5",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5"
     },
     "ios": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.4",
-      "latest_build_number": 5,
+      "latest_version": "1.0.0-beta.5",
+      "latest_build_number": 6,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.4",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
       "summary": "Download the latest AlphaJournal iOS beta archive (.ipa) or release notes from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.4",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.4"
+      "release_tag": "v1.0.0-beta.5",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5"
     },
     "macos": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.4",
-      "latest_build_number": 5,
+      "latest_version": "1.0.0-beta.5",
+      "latest_build_number": 6,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.4/AlphaJournal-1.0.0-beta.4-macos-universal.dmg",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
       "summary": "Download the latest AlphaJournal macOS beta disk image (.dmg) or portable .zip from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.4",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.4",
-      "downloads": [
-        {
-          "filename": "AlphaJournal-1.0.0-beta.4-macos-universal.dmg",
-          "label": "macOS Disk Image (universal, .dmg)",
-          "format": "dmg",
-          "arch": "universal",
-          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.4/AlphaJournal-1.0.0-beta.4-macos-universal.dmg",
-          "size_bytes": 47426953,
-          "sha256": "d8a2cf40497571b760abe87fff333b73a2c5cf2b1a0aad0b954b0e71a2239d47",
-          "primary": true,
-          "signed": false
-        },
-        {
-          "filename": "AlphaJournal-1.0.0-beta.4-macos-universal.zip",
-          "label": "macOS Portable App (universal, .zip)",
-          "format": "zip",
-          "arch": "universal",
-          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.4/AlphaJournal-1.0.0-beta.4-macos-universal.zip",
-          "size_bytes": 45131107,
-          "sha256": "5527bc8ba35b3d35dda49ce8819a56d9471aca1e58415f8bb7207b0a4b5aeb77",
-          "primary": false,
-          "signed": false
-        }
-      ]
+      "release_tag": "v1.0.0-beta.5",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5"
     },
     "windows": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.4",
-      "latest_build_number": 5,
+      "latest_version": "1.0.0-beta.5",
+      "latest_build_number": 6,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.4/AlphaJournal-1.0.0-beta.4-windows-x64-portable.zip",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
       "summary": "Download the latest AlphaJournal Windows beta installer (.exe), portable .zip, or .msix from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.4",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.4",
-      "downloads": [
-        {
-          "filename": "AlphaJournal-1.0.0-beta.4-windows-x64-portable.zip",
-          "label": "Windows Portable Archive (x64, .zip)",
-          "format": "zip",
-          "arch": "x64",
-          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.4/AlphaJournal-1.0.0-beta.4-windows-x64-portable.zip",
-          "size_bytes": 24968046,
-          "sha256": "441e6ec4e5ce4e0af574cefede71e49323aeab04e011b6b541c235a634dcca25",
-          "primary": false,
-          "signed": false
-        },
-        {
-          "filename": "AlphaJournal-1.0.0-beta.4-windows-x64.msix",
-          "label": "Windows App Package (x64, .msix)",
-          "format": "msix",
-          "arch": "x64",
-          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.4/AlphaJournal-1.0.0-beta.4-windows-x64.msix",
-          "size_bytes": 26014612,
-          "sha256": "5c60e5ff8931e79a5025acd3e4207f9fa0b37778a4e0bc1474dd58390b9e002e",
-          "primary": false,
-          "signed": false
-        }
-      ]
+      "release_tag": "v1.0.0-beta.5",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5"
     },
     "linux": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.4",
-      "latest_build_number": 5,
+      "latest_version": "1.0.0-beta.5",
+      "latest_build_number": 6,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.4/AlphaJournal-1.0.0-beta.4-linux-x64.AppImage",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
       "summary": "Download the latest AlphaJournal Linux beta package (.AppImage, .deb, .rpm, or .tar.gz) from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.4",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.4",
-      "downloads": [
-        {
-          "filename": "AlphaJournal-1.0.0-beta.4-linux-x64.AppImage",
-          "label": "Linux Universal AppImage (x64, .AppImage)",
-          "format": "appimage",
-          "arch": "x64",
-          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.4/AlphaJournal-1.0.0-beta.4-linux-x64.AppImage",
-          "size_bytes": 21010936,
-          "sha256": "9f8f89ae0a1767f6ce48c6a2318ad07e0057204f988953c366bca92d782d1d0d",
-          "primary": true,
-          "signed": false
-        },
-        {
-          "filename": "AlphaJournal-1.0.0-beta.4-linux-x64.deb",
-          "label": "Debian / Ubuntu Package (x64, .deb)",
-          "format": "deb",
-          "arch": "x64",
-          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.4/AlphaJournal-1.0.0-beta.4-linux-x64.deb",
-          "size_bytes": 17061604,
-          "sha256": "95575438de475ca8ef918ff8114f4d70c013edce6d8cef2d493150d70ef8fbc5",
-          "primary": false,
-          "signed": false
-        },
-        {
-          "filename": "AlphaJournal-1.0.0-beta.4-linux-x64.rpm",
-          "label": "Fedora / RHEL / openSUSE Package (x64, .rpm)",
-          "format": "rpm",
-          "arch": "x64",
-          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.4/AlphaJournal-1.0.0-beta.4-linux-x64.rpm",
-          "size_bytes": 17084984,
-          "sha256": "02b86f01bf27c2a0cb6a3d24d1d91512b1625f497abef935a10fb8dd58844c99",
-          "primary": false,
-          "signed": false
-        },
-        {
-          "filename": "AlphaJournal-1.0.0-beta.4-linux-x64.tar.gz",
-          "label": "Linux Portable Tarball (x64, .tar.gz)",
-          "format": "tar.gz",
-          "arch": "x64",
-          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.4/AlphaJournal-1.0.0-beta.4-linux-x64.tar.gz",
-          "size_bytes": 21952386,
-          "sha256": "168c34373067423e83b9c5bd81ddeb34ffa0d644f3934381471f137d6eb96c42",
-          "primary": false,
-          "signed": false
-        }
-      ]
+      "release_tag": "v1.0.0-beta.5",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5"
     }
   },
-  "release_tag": "v1.0.0-beta.4",
+  "release_tag": "v1.0.0-beta.5",
   "channel": "beta",
   "prerelease": true,
   "web_release_notes_url": "https://alphajournal.in/help/release-notes",
-  "checksums_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.4/SHA256SUMS.txt",
+  "checksums_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/SHA256SUMS.txt",
   "changes": [
-    "Rich mobile & web push notifications: Android monochrome status bar icon (ic_stat_alphajournal), #10B981 notification accent, 5 Android notification channel groups and 13...",
-    "Per-trader follower alert bells: AppTraderNotifyBellButton and compact AppTraderNotifySheet (All posts, Highlights, Off, Live rooms, Shared notes & setups, and 7-day snooze)...",
-    "Watchlist price alerts: WatchlistAlertsRepository and AppTickerAlertSheet (Rises above / Drops below + optional repeat after 4h cooldown) on market instrument views with...",
-    "Unified Notification Center & live glassmorphic banner: AppNotificationsCenterBody, AppNotificationTile (stacked multi-actor avatars, thumbnails, swipe-right read/unread...",
-    "Upgraded Notification Settings: 4-point Delivery Health diagnostics (Device permission, Push credentials, Android notification channels, detected timezone offset), server...",
-    "Compact floating bottom popup sheets & 2-hour experience rating system: AppCompactBottomSheet, foreground-only AppUsageTracker (7,200s active time + >= 2 sessions + >= 3..."
+    "Community Topic Discussions (GitHub Discussions-style trading forums): Topic-scoped (Discussions tab in every Topic Hub) and global Discussions board supporting 6 trader...",
+    "Feed ↔ Discussion Bridge & Universal Linking: 1-click Share to Post from any Topic Discussion or standout Accepted Answer (embedding a live interactive AppDiscussionShareCard...",
+    "Custom #Tag & Topic Creation + Live Server Autocomplete: Normalized public.community_tags catalog and public.community_post_tags index, inline + Create #tag action inside live...",
+    "Community Composer & Comment Upgrades: Local draft persistence with non-intrusive restore/discard bar, automatic HTTPS link previews (fetch-link-preview Edge Function with SSRF...",
+    "Custom Theme-Matched Desktop Window Chrome (macOS & Linux): Frameless native window chrome with custom theme-synced titlebar and window controls (AppDesktopWindowFrame...",
+    "Custom Community SVG Navigation Icon (AppCommunityIcon): Pure-Dart 4-node network glyph matching assets/icon/community-outline.svg (unselected) and..."
   ]
 }

@@ -106,6 +106,35 @@ class AppDeepLink {
     required String label,
   }) =>
       '[${label.replaceAll('\\', r'\\').replaceAll('[', r'\[').replaceAll(']', r'\]')}](${of(kind, id)})';
+
+  /// Standalone Markdown paragraph for a Community Discussion reference.
+  ///
+  /// Because it sits on its own paragraph, `RichMarkdownPreview` upgrades it
+  /// automatically into a live interactive discussion preview card (status,
+  /// consensus, R:R setup, poll, upvotes, replies), while `AppLinkGraph`
+  /// indexes it as a durable linked discussion edge and plain Markdown / PDF
+  /// exports still render a clean human-readable link.
+  static String discussionEmbedMarkdown({
+    required String id,
+    required String title,
+    int? discussionNumber,
+  }) {
+    final String cleanTitle = title.trim().isEmpty
+        ? (discussionNumber != null
+              ? 'Topic Discussion #$discussionNumber'
+              : 'Topic Discussion')
+        : title.trim();
+    final String label =
+        discussionNumber != null && !cleanTitle.startsWith('#$discussionNumber')
+        ? '#$discussionNumber $cleanTitle'
+        : cleanTitle;
+    final String link = markdown(
+      kind: AppLinkKind.communityDiscussion,
+      id: id,
+      label: label,
+    );
+    return '\n$link\n\n';
+  }
 }
 
 /// A request to open one record, handed from one destination to another.
@@ -160,6 +189,8 @@ class AppLinkGraph {
     List<AppTrade> journal = const <AppTrade>[],
     List<AppStrategy> strategies = const <AppStrategy>[],
     List<AppTicker> tickers = const <AppTicker>[],
+    List<AppDiscussionLinkSummary> discussions =
+        const <AppDiscussionLinkSummary>[],
   }) : _notes = <String, AppNote>{for (final AppNote n in notes) n.id: n},
        _journal = <String, AppTrade>{for (final AppTrade t in journal) t.id: t},
        _strategies = <String, AppStrategy>{
@@ -168,9 +199,15 @@ class AppLinkGraph {
        _tickers = <String, AppTicker>{
          for (final AppTicker t in tickers) t.symbol.toUpperCase(): t,
        },
+       _discussions = <String, AppDiscussionLinkSummary>{
+         for (final AppDiscussionLinkSummary d in discussions) d.id: d,
+       },
        noteList = List<AppNote>.unmodifiable(notes),
        journalList = List<AppTrade>.unmodifiable(journal),
-       strategyList = List<AppStrategy>.unmodifiable(strategies);
+       strategyList = List<AppStrategy>.unmodifiable(strategies),
+       discussionList = List<AppDiscussionLinkSummary>.unmodifiable(
+         discussions,
+       );
 
   static final AppLinkGraph empty = AppLinkGraph();
 
@@ -178,13 +215,18 @@ class AppLinkGraph {
   final Map<String, AppTrade> _journal;
   final Map<String, AppStrategy> _strategies;
   final Map<String, AppTicker> _tickers;
+  final Map<String, AppDiscussionLinkSummary> _discussions;
 
   final List<AppNote> noteList;
   final List<AppTrade> journalList;
   final List<AppStrategy> strategyList;
+  final List<AppDiscussionLinkSummary> discussionList;
 
   bool get isEmpty =>
-      noteList.isEmpty && journalList.isEmpty && strategyList.isEmpty;
+      noteList.isEmpty &&
+      journalList.isEmpty &&
+      strategyList.isEmpty &&
+      discussionList.isEmpty;
 
   // ── Record lookup ──────────────────────────────────────────────────────────
 
@@ -192,6 +234,7 @@ class AppLinkGraph {
   AppTrade? entry(String id) => _journal[id];
   AppStrategy? strategy(String id) => _strategies[id];
   AppTicker? ticker(String symbol) => _tickers[symbol.toUpperCase()];
+  AppDiscussionLinkSummary? discussion(String id) => _discussions[id];
 
   // ── Refs ───────────────────────────────────────────────────────────────────
 
@@ -238,6 +281,26 @@ class AppLinkGraph {
     );
   }
 
+  AppLinkRef discussionRef(AppDiscussionLinkSummary d) {
+    final List<String> subParts = <String>[
+      '${d.topicEmoji} ${d.topicName}',
+      '${d.categoryEmoji} ${d.categoryLabel}',
+      d.statusLabel,
+      if (d.tickers.isNotEmpty) '\$${d.tickers.first}',
+    ];
+    return AppLinkRef(
+      kind: AppLinkKind.communityDiscussion,
+      id: d.id,
+      title: d.discussionNumber > 0
+          ? '#${d.discussionNumber} ${d.title}'
+          : d.title,
+      subtitle: subParts.join(' · '),
+      meta: '▲ ${d.upvotesCount} · ${d.repliesCount} replies',
+      intent: d.statusIntent,
+      icon: AppLinkKind.communityDiscussion.icon,
+    );
+  }
+
   /// Resolves one edge. Unresolvable ids come back as [AppLinkRef.missing]
   /// rather than null so callers render the broken edge instead of hiding it.
   AppLinkRef refFor(AppLinkKind kind, String id) {
@@ -270,6 +333,17 @@ class AppLinkGraph {
           subtitle: 'Shared Post',
           icon: AppLinkKind.communityPost.icon,
           intent: AppLinkKind.communityPost.intent,
+        );
+      case AppLinkKind.communityDiscussion:
+        final AppDiscussionLinkSummary? d = discussion(id);
+        if (d != null) return discussionRef(d);
+        return AppLinkRef(
+          kind: AppLinkKind.communityDiscussion,
+          id: id,
+          title: 'Topic Discussion #$id',
+          subtitle: 'Community Discussion',
+          icon: AppLinkKind.communityDiscussion.icon,
+          intent: AppLinkKind.communityDiscussion.intent,
         );
       case AppLinkKind.messageThread:
         return AppLinkRef(
@@ -332,6 +406,7 @@ class AppLinkGraph {
           .where((AppLinkRef r) => this.note(r.id)?.isPublic ?? false)
           .toList(growable: false),
       tickers: bundle.tickers,
+      discussions: bundle.discussions,
     );
   }
 
@@ -376,6 +451,7 @@ class AppLinkGraph {
           .where((AppLinkRef r) => note(r.id)?.isPublic ?? false)
           .toList(growable: false),
       tickers: bundle.tickers,
+      discussions: bundle.discussions,
     );
   }
 
@@ -426,6 +502,7 @@ class AppLinkGraph {
           .where((AppLinkRef r) => note(r.id)?.isPublic ?? false)
           .toList(growable: false),
       tickers: bundle.tickers,
+      discussions: bundle.discussions,
     );
   }
 
@@ -448,6 +525,11 @@ class AppLinkGraph {
           ? AppLinkBundle.empty
           : bundleForStrategy(strategy(id)!, onlyPublic: onlyPublic),
     AppLinkKind.ticker => bundleForTicker(id, onlyPublic: onlyPublic),
+    AppLinkKind.communityDiscussion => _withInline(
+      AppLinkKind.communityDiscussion,
+      id,
+      AppLinkBundle.empty,
+    ),
     _ => AppLinkBundle.empty,
   };
 
@@ -476,6 +558,11 @@ class AppLinkGraph {
                 (!onlyPublic || n.isPublic))
               noteRef(n),
         ],
+        discussions: <AppLinkRef>[
+          for (final AppDiscussionLinkSummary d in discussionList)
+            if (d.tickers.any((String t) => t.toUpperCase() == s))
+              discussionRef(d),
+        ],
       ),
     );
     if (!onlyPublic) return raw;
@@ -490,6 +577,7 @@ class AppLinkGraph {
           .where((r) => note(r.id)?.isPublic ?? false)
           .toList(growable: false),
       tickers: raw.tickers,
+      discussions: raw.discussions,
     );
   }
 
@@ -527,9 +615,31 @@ class AppLinkGraph {
       }
     }
 
-    if (content.toLowerCase().contains('alphajournal:')) {
-      for (final node in md.Document().parseLines(content.split('\n'))) {
+    final String lower = content.toLowerCase();
+    if (lower.contains('alphajournal:') || lower.contains('alphajournal.in/')) {
+      for (final node in md.Document(
+        extensionSet: md.ExtensionSet.gitHubFlavored,
+      ).parseLines(content.split('\n'))) {
         visit(node);
+      }
+    }
+    // Also index fenced ```discussion embed blocks so embedded discussion
+    // previews show up automatically in Linked -> Topic Discussions panels.
+    if (lower.contains('```discussion')) {
+      final RegExp fenceRe = RegExp(
+        r'```discussion\s*\n([\s\S]*?)```',
+        caseSensitive: false,
+      );
+      final RegExp idRe = RegExp(
+        r'''(?:"id"|'id'|id)\s*:\s*["']?([A-Za-z0-9_\-]+)["']?''',
+      );
+      for (final RegExpMatch m in fenceRe.allMatches(content)) {
+        final String body = m.group(1) ?? '';
+        final RegExpMatch? idMatch = idRe.firstMatch(body);
+        final String id = idMatch?.group(1)?.trim() ?? '';
+        if (id.isNotEmpty) {
+          targets.add((AppLinkKind.communityDiscussion, id));
+        }
       }
     }
     final tickerMatches = RegExp(
@@ -585,6 +695,7 @@ class AppLinkGraph {
       journal: group(AppLinkKind.journal),
       strategies: group(AppLinkKind.strategy),
       tickers: group(AppLinkKind.ticker),
+      discussions: group(AppLinkKind.communityDiscussion),
     );
   }
 
@@ -690,6 +801,12 @@ class AppLinkGraph {
         ),
       ],
       AppLinkKind.communityPost => <AppLinkRef>[],
+      AppLinkKind.communityDiscussion => <AppLinkRef>[
+        for (final AppDiscussionLinkSummary d in _byDiscussionUpdated(
+          discussionList,
+        ))
+          discussionRef(d),
+      ],
       AppLinkKind.messageThread => <AppLinkRef>[],
     };
     return refs
@@ -788,4 +905,12 @@ class AppLinkGraph {
         final DateTime y = a.updatedAt ?? a.createdAt ?? DateTime(1970);
         return x.compareTo(y);
       });
+
+  static List<AppDiscussionLinkSummary> _byDiscussionUpdated(
+    List<AppDiscussionLinkSummary> items,
+  ) => items.toList()
+    ..sort(
+      (AppDiscussionLinkSummary a, AppDiscussionLinkSummary b) =>
+          b.updatedAt.compareTo(a.updatedAt),
+    );
 }

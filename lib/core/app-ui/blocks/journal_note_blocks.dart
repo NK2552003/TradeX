@@ -744,7 +744,7 @@ class AppJournalNoteCard extends StatelessWidget {
                         style: context.uiText.caption.copyWith(
                           color: colors.foregroundMuted,
                           fontFamily: theme.typography.monoFontFamily,
-                          fontSize: 11,
+                          fontSize: context.fs(11),
                         ),
                       ),
                     ],

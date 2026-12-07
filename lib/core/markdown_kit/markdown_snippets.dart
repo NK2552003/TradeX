@@ -143,6 +143,9 @@ class MarkdownSnippets {
       '| --- | --- | --- | --- | --- | --- | --- |\n'
       '|  |  |  |  |  |  |  |\n\n';
 
+  static const String discussionEmbedTemplate =
+      '\n```discussion\n{\n  "id": "disc_price_action_nvda_breakout",\n  "title": "Topic Discussion Reference"\n}\n```\n\n';
+
   static const List<MarkdownSnippet> basics = <MarkdownSnippet>[
     MarkdownSnippet(
       id: 'h1',
@@ -401,6 +404,15 @@ class MarkdownSnippets {
       body: tradeLogTemplate,
       description: 'One row per trade with the R multiple',
       keywords: <String>['log', 'journal', 'table'],
+    ),
+    MarkdownSnippet(
+      id: 'community-discussion',
+      label: 'Community discussion',
+      icon: Icons.forum_outlined,
+      group: groupTrading,
+      body: discussionEmbedTemplate,
+      description: 'Embed a live Topic Discussion card with status & consensus',
+      keywords: <String>['discussion', 'community', 'thread', 'forum', 'embed'],
     ),
   ];
 

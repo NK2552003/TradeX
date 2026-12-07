@@ -43,8 +43,17 @@ class UiPopover extends StatelessWidget {
         } else {
           final RenderBox? box = context.findRenderObject() as RenderBox?;
           if (box == null || !box.hasSize) return;
-          final Offset o = box.localToGlobal(Offset.zero);
-          final Size screen = MediaQuery.sizeOf(context);
+          final NavigatorState rootNavigator = Navigator.of(
+            context,
+            rootNavigator: true,
+          );
+          final RenderBox? overlayBox =
+              rootNavigator.overlay?.context.findRenderObject() as RenderBox?;
+          final Offset o = overlayBox != null
+              ? box.localToGlobal(Offset.zero, ancestor: overlayBox)
+              : box.localToGlobal(Offset.zero);
+          final Size screen =
+              overlayBox?.size ?? MediaQuery.sizeOf(rootNavigator.context);
           final double effectiveWidth = math.min(
             context.sz(width ?? 300),
             math.max(120.0, screen.width - 32),

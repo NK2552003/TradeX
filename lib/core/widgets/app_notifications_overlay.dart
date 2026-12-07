@@ -41,66 +41,80 @@ class AppNotificationsOverlay extends StatefulWidget {
     VoidCallback? onOpenSecuritySettings,
     VoidCallback? onOpenNotificationSettings,
   }) {
-    final theme = context.ui;
-    final bool isMobile = context.uiRes.isMobile;
-    final bool reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final initialTheme = context.ui;
+    final bool initialReducedMotion = MediaQuery.disableAnimationsOf(context);
 
     final prevCtx = NotificationRouter.instance.activeContext;
     NotificationRouter.instance.updateActiveContext(
-      NotificationActiveContext(
-        destination: prevCtx.destination,
-        activeConversationId: prevCtx.activeConversationId,
-        activePostId: prevCtx.activePostId,
-        activeLiveRoomId: prevCtx.activeLiveRoomId,
-        activeTicker: prevCtx.activeTicker,
-        isNotificationsCenterOpen: true,
-      ),
+      prevCtx.copyWith(isNotificationsCenterOpen: true),
     );
 
     return showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Notifications',
-      barrierColor: theme.colors.overlay,
-      transitionDuration: reducedMotion ? Duration.zero : theme.motion.normal,
+      barrierColor: initialTheme.colors.overlay,
+      transitionDuration: initialReducedMotion
+          ? Duration.zero
+          : initialTheme.motion.slow,
       pageBuilder: (BuildContext ctx, _, _) {
+        final theme = ctx.ui;
+        final bool isMobile = ctx.uiRes.isMobile;
+        final bool reducedMotion = MediaQuery.disableAnimationsOf(ctx);
+        final EdgeInsets floatingPadding = isMobile
+            ? EdgeInsets.zero
+            : EdgeInsets.all(ctx.sp(theme.spacing.md));
         return SafeArea(
           top: true,
           bottom: !isMobile,
-          child: Align(
-            alignment: isMobile
-                ? Alignment.bottomCenter
-                : Alignment.centerRight,
-            child: SizedBox(
-              width: isMobile ? double.infinity : ctx.sz(440),
-              height: isMobile
-                  ? MediaQuery.sizeOf(ctx).height * 0.94
-                  : double.infinity,
-              child: UiCard(
-                key: const ValueKey<String>(
-                  'app-notifications-overlay-surface',
-                ),
-                padding: EdgeInsets.zero,
-                variant: UiCardVariant.elevated,
-                borderRadius: isMobile
-                    ? BorderRadius.vertical(
-                        top: Radius.circular(ctx.sz(theme.radii.xl)),
-                      )
-                    : null,
-                child: SafeArea(
-                  top: false,
-                  bottom: isMobile,
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: AppNotificationsOverlay(
-                      repository: repository,
-                      currentUser: currentUser,
-                      onOpenRef: onOpenRef,
-                      onOpenPost: onOpenPost,
-                      onOpenAuthor: onOpenAuthor,
-                      onOpenSecuritySettings: onOpenSecuritySettings,
-                      onOpenNotificationSettings: onOpenNotificationSettings,
-                      onClose: () => Navigator.of(ctx).maybePop(),
+          child: AnimatedPadding(
+            duration: reducedMotion ? Duration.zero : theme.motion.fast,
+            curve: Curves.easeOutCubic,
+            padding: MediaQuery.viewInsetsOf(ctx) + floatingPadding,
+            child: LayoutBuilder(
+              builder: (BuildContext layoutCtx, BoxConstraints box) => Align(
+                alignment: isMobile
+                    ? Alignment.bottomCenter
+                    : Alignment.centerRight,
+                child: SizedBox(
+                  width: isMobile
+                      ? double.infinity
+                      : layoutCtx.sz(440).clamp(0.0, box.maxWidth),
+                  height: isMobile ? box.maxHeight * 0.94 : box.maxHeight,
+                  child: UiCard(
+                    key: const ValueKey<String>(
+                      'app-notifications-overlay-surface',
+                    ),
+                    padding: EdgeInsets.zero,
+                    variant: UiCardVariant.elevated,
+                    borderRadius: isMobile
+                        ? BorderRadius.vertical(
+                            top: Radius.circular(layoutCtx.sz(theme.radii.xl)),
+                          )
+                        : layoutCtx.radius(theme.radii.xl),
+                    child: SafeArea(
+                      top: false,
+                      bottom: isMobile,
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: DefaultTextStyle(
+                          style: layoutCtx.uiText.body.copyWith(
+                            color: theme.colors.foreground,
+                            decoration: TextDecoration.none,
+                          ),
+                          child: AppNotificationsOverlay(
+                            repository: repository,
+                            currentUser: currentUser,
+                            onOpenRef: onOpenRef,
+                            onOpenPost: onOpenPost,
+                            onOpenAuthor: onOpenAuthor,
+                            onOpenSecuritySettings: onOpenSecuritySettings,
+                            onOpenNotificationSettings:
+                                onOpenNotificationSettings,
+                            onClose: () => Navigator.of(ctx).maybePop(),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -110,33 +124,49 @@ class AppNotificationsOverlay extends StatefulWidget {
         );
       },
       transitionBuilder: (ctx, animation, _, child) {
-        if (reducedMotion) return child;
+        if (MediaQuery.disableAnimationsOf(ctx)) return child;
+        final bool isMobile = ctx.uiRes.isMobile;
         final curved = CurvedAnimation(
           parent: animation,
           curve: Curves.easeOutCubic,
           reverseCurve: Curves.easeInCubic,
         );
-        final beginOffset =
-            isMobile ? const Offset(0, 1) : const Offset(1, 0);
-        return SlideTransition(
-          position: Tween<Offset>(
-            begin: beginOffset,
-            end: Offset.zero,
-          ).animate(curved),
-          child: child,
+        final fadeAnim = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOut,
+          reverseCurve: Curves.easeIn,
+        );
+        if (isMobile) {
+          return FadeTransition(
+            opacity: fadeAnim,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 1),
+                end: Offset.zero,
+              ).animate(curved),
+              child: child,
+            ),
+          );
+        }
+        return FadeTransition(
+          opacity: fadeAnim,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.06, 0),
+              end: Offset.zero,
+            ).animate(curved),
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.97, end: 1.0).animate(curved),
+              alignment: Alignment.topRight,
+              child: child,
+            ),
+          ),
         );
       },
     ).whenComplete(() {
       final current = NotificationRouter.instance.activeContext;
       NotificationRouter.instance.updateActiveContext(
-        NotificationActiveContext(
-          destination: current.destination,
-          activeConversationId: current.activeConversationId,
-          activePostId: current.activePostId,
-          activeLiveRoomId: current.activeLiveRoomId,
-          activeTicker: current.activeTicker,
-          isNotificationsCenterOpen: false,
-        ),
+        current.copyWith(isNotificationsCenterOpen: false),
       );
     });
   }
@@ -202,9 +232,12 @@ class _AppNotificationsOverlayState extends State<AppNotificationsOverlay> {
 
     // Inline single-column post detail when tapping a post alert inside the
     // overlay without an external post-navigation callback or router host.
+    // Discussion alerts (including discussion_shared, which carries both
+    // discussion_id and post_id) always route to the Topic Discussion instead.
+    final discId = item.discussionId;
     final pid = item.postId ??
         (item.targetKind == 'post' ? item.targetId : null);
-    if (pid != null && pid.isNotEmpty) {
+    if (discId == null && pid != null && pid.isNotEmpty) {
       final post = widget.repository.feedPosts
           .where((p) => p.id == pid)
           .firstOrNull;
@@ -229,7 +262,17 @@ class _AppNotificationsOverlayState extends State<AppNotificationsOverlay> {
     }
 
     // Standalone fallback when no host is attached (e.g. isolated widget tests).
-    if (item.actor != null &&
+    if (discId != null && discId.isNotEmpty && widget.onOpenRef != null) {
+      widget.onClose?.call();
+      widget.onOpenRef!(
+        AppLinkRef(
+          kind: AppLinkKind.communityDiscussion,
+          id: discId,
+          title: item.title ?? 'Topic Discussion',
+          isPublicContext: true,
+        ),
+      );
+    } else if (item.actor != null &&
         item.type.isFollowAlert &&
         widget.onOpenAuthor != null) {
       widget.onClose?.call();
@@ -267,7 +310,9 @@ class _AppNotificationsOverlayState extends State<AppNotificationsOverlay> {
                 Expanded(
                   child: Text(
                     'Post',
-                    style: context.uiText.bodyStrong.copyWith(fontSize: 16),
+                    style: context.uiText.subheading.copyWith(
+                      color: context.ui.colors.foreground,
+                    ),
                   ),
                 ),
                 if (widget.onClose != null)

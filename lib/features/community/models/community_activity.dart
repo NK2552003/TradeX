@@ -51,5 +51,14 @@ List<CommunityComment> buildCommunityCommentTree(
   ]) {
     if (build(id) case final root?) roots.add(root);
   }
-  return roots;
+  final pinned = <CommunityComment>[];
+  final regular = <CommunityComment>[];
+  for (final root in roots) {
+    if (root.isPinned) {
+      pinned.add(root);
+    } else {
+      regular.add(root);
+    }
+  }
+  return <CommunityComment>[...pinned, ...regular];
 }

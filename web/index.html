@@ -339,8 +339,19 @@
       border: 1px solid color-mix(in srgb, var(--fg) 18%, transparent);
       border-radius: 20px;
       background: color-mix(in srgb, var(--bg) 88%, var(--fg) 12%);
+      color: var(--aj-fg, var(--fg));
       font-family: "Noto Sans", system-ui, sans-serif;
       text-align: center;
+    }
+    .aj-webgl-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 999998;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: color-mix(in srgb, var(--aj-bg, var(--bg)) 88%, transparent);
     }
     .startup-recovery h2 { margin: 0 0 10px; font-size: 20px; }
     .startup-recovery p { margin: 0; color: var(--muted); line-height: 1.5; }
@@ -532,6 +543,7 @@
       let startupWatchdog;
       let startupReady = false;
       let recoveryShown = false;
+      window.__ajStartupReady = false;
 
       function sanitizeCode(raw) {
         const clean = String(raw || 'ERR_TIMEOUT')
@@ -719,9 +731,55 @@
         showStartupRecovery(safeCode);
       }
 
+      function showWebGlRecovery() {
+        if (document.getElementById('aj-webgl-recovery') || !document.body) return;
+        const overlay = document.createElement('div');
+        overlay.id = 'aj-webgl-recovery';
+        overlay.className = 'aj-webgl-overlay';
+
+        const card = document.createElement('section');
+        card.className = 'startup-recovery';
+        card.setAttribute('role', 'alert');
+
+        const title = document.createElement('h2');
+        title.textContent = 'Graphics context reset';
+        const body = document.createElement('p');
+        body.textContent =
+          'Your browser paused hardware graphics rendering. Your session is safe — reload to restore the canvas, or check hardware acceleration if this repeats.';
+
+        const actions = document.createElement('div');
+        actions.className = 'startup-recovery-actions';
+
+        const reloadBtn = document.createElement('button');
+        reloadBtn.type = 'button';
+        reloadBtn.textContent = 'Reload app';
+        reloadBtn.addEventListener('click', function() {
+          clearRecoveryFlag('aj_webgl_recovery_v1');
+          triggerCacheBustedReload();
+        });
+
+        const dismissBtn = document.createElement('button');
+        dismissBtn.type = 'button';
+        dismissBtn.className = 'startup-secondary-btn';
+        dismissBtn.textContent = 'Dismiss';
+        dismissBtn.addEventListener('click', function() {
+          overlay.remove();
+        });
+        actions.append(reloadBtn, dismissBtn);
+
+        const codeNote = document.createElement('p');
+        codeNote.className = 'startup-code';
+        codeNote.textContent = 'Code: ERR_WEBGL';
+
+        card.append(title, body, actions, codeNote);
+        overlay.appendChild(card);
+        document.body.appendChild(overlay);
+      }
+
       function hideSplash() {
         if (startupReady) return;
         startupReady = true;
+        window.__ajStartupReady = true;
         clearTimeout(startupHintTimer);
         clearTimeout(startupWatchdog);
         clearRecoveryFlag(startupReloadKey);
@@ -753,6 +811,7 @@
       // Flutter calls this after authentication AND account access resolve.
       // A first frame or a timer alone can expose intermediate loading screens.
       window.alphajournalReady = hideSplash;
+      window.alphajournalWebGlRecovery = showWebGlRecovery;
       window.alphajournalStartupError = function(code) {
         recoverStartup(code || 'ERR_DART_BOOT');
       };

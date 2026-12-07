@@ -348,6 +348,9 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
   late final bool _hadRangeCookie;
   late final bool _hadStyleCookie;
   late final bool _hadColorsCookie;
+  late final bool _hadZoomCookie;
+  late final bool _hadTextSizeCookie;
+  late final bool _hadReduceMotionCookie;
   bool _cloudHydrated = false;
   bool _userOrLocalThemeApplied = false;
 
@@ -404,6 +407,7 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
           widget.initialZoom,
       AppTextSize.fromPreference(_readInitialPref(AppTextSize.preferenceKey)) ??
           widget.initialTextSize,
+      _readInitialPref(AppThemeController.reduceMotionPreferenceKey) == 'true',
     );
   }
 
@@ -476,6 +480,21 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
       _themeController.colorConvention,
       maxAgeDays: 180,
     );
+    CrossSubdomainState.setFlag(
+      AppZoom.preferenceKey,
+      _themeController.zoom.name,
+      maxAgeDays: 180,
+    );
+    CrossSubdomainState.setFlag(
+      AppTextSize.preferenceKey,
+      _themeController.textSize.name,
+      maxAgeDays: 180,
+    );
+    CrossSubdomainState.setFlag(
+      AppThemeController.reduceMotionPreferenceKey,
+      _themeController.reduceMotion ? 'true' : 'false',
+      maxAgeDays: 180,
+    );
     _syncWebThemeDom();
     if (saveLocal) {
       _saveAppearancePrefs();
@@ -510,6 +529,19 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
           'Monochrome (High Contrast)',
         }.contains(colors)) {
       _themeController.setColorConvention(colors!);
+    }
+    final parsedZoom = AppZoom.fromPreference(map['zoom'] as String?);
+    if (!_hadZoomCookie && parsedZoom != null) {
+      _themeController.setZoom(parsedZoom);
+    }
+    final parsedTextSize = AppTextSize.fromPreference(
+      map['text_size'] as String?,
+    );
+    if (!_hadTextSizeCookie && parsedTextSize != null) {
+      _themeController.setTextSize(parsedTextSize);
+    }
+    if (!_hadReduceMotionCookie && map.containsKey('reduce_motion')) {
+      _themeController.setReduceMotion(map['reduce_motion'] == true);
     }
   }
 
@@ -578,6 +610,27 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
         _themeController.setColorConvention(savedColors);
         appliedLocal = true;
       }
+      final savedZoom = AppZoom.fromPreference(
+        sp.getString(AppZoom.preferenceKey),
+      );
+      if (savedZoom != null && !_hadZoomCookie) {
+        _themeController.setZoom(savedZoom);
+        appliedLocal = true;
+      }
+      final savedTextSize = AppTextSize.fromPreference(
+        sp.getString(AppTextSize.preferenceKey),
+      );
+      if (savedTextSize != null && !_hadTextSizeCookie) {
+        _themeController.setTextSize(savedTextSize);
+        appliedLocal = true;
+      }
+      final savedReduceMotion = sp.getString(
+        AppThemeController.reduceMotionPreferenceKey,
+      );
+      if (savedReduceMotion != null && !_hadReduceMotionCookie) {
+        _themeController.setReduceMotion(savedReduceMotion == 'true');
+        appliedLocal = true;
+      }
 
       if (!appliedLocal && !_hadThemeModeCookie) {
         await _hydrateCloudAppearanceIfUnset();
@@ -599,6 +652,15 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
       await sp.setString('ax_chart_range', _themeController.chartRange);
       await sp.setString('ax_chart_style', _themeController.chartStyle);
       await sp.setString('ax_chart_colors', _themeController.colorConvention);
+      await sp.setString(AppZoom.preferenceKey, _themeController.zoom.name);
+      await sp.setString(
+        AppTextSize.preferenceKey,
+        _themeController.textSize.name,
+      );
+      await sp.setString(
+        AppThemeController.reduceMotionPreferenceKey,
+        _themeController.reduceMotion ? 'true' : 'false',
+      );
     } catch (_) {}
   }
 
@@ -610,6 +672,14 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
     _hadRangeCookie = CrossSubdomainState.getFlag('ax_chart_range') != null;
     _hadStyleCookie = CrossSubdomainState.getFlag('ax_chart_style') != null;
     _hadColorsCookie = CrossSubdomainState.getFlag('ax_chart_colors') != null;
+    _hadZoomCookie = CrossSubdomainState.getFlag(AppZoom.preferenceKey) != null;
+    _hadTextSizeCookie =
+        CrossSubdomainState.getFlag(AppTextSize.preferenceKey) != null;
+    _hadReduceMotionCookie =
+        CrossSubdomainState.getFlag(
+          AppThemeController.reduceMotionPreferenceKey,
+        ) !=
+        null;
     WidgetsBinding.instance.addObserver(this);
     _syncWebThemeDom();
     _hydrateAppearancePrefs();
@@ -707,20 +777,32 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
                       textScaler: _themeController.textSize.resolve(
                         media.textScaler,
                       ),
+                      disableAnimations:
+                          media.disableAnimations ||
+                          _themeController.reduceMotion,
                     ),
                     child: AppUpdateCoordinator(
                       navigatorKey: _rootNavigatorKey,
                       enabled: EnvConfig.appUpdateChecksEnabled,
                       child: UiToastScope(
                         dockHiddenListenable: AppDockVisibility.chromeHidden,
-                        child: Material(
-                          type: MaterialType.transparency,
-                          child: DefaultTextStyle.merge(
-                            style: const TextStyle(
-                              decoration: TextDecoration.none,
-                            ),
-                            child: child ?? const SizedBox.shrink(),
-                          ),
+                        child: Builder(
+                          builder: (BuildContext ctx) {
+                            final UiTheme activeUi = ctx.ui;
+                            return AppDesktopWindowFrame(
+                              title: AppConstants.appName,
+                              child: Material(
+                                type: MaterialType.transparency,
+                                child: DefaultTextStyle(
+                                  style: ctx.uiText.body.copyWith(
+                                    color: activeUi.colors.foreground,
+                                    decoration: TextDecoration.none,
+                                  ),
+                                  child: child ?? const SizedBox.shrink(),
+                                ),
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ),

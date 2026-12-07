@@ -121,6 +121,29 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
       activeController.setDensity(rawDensity!);
       _syncControllerToSubdomain(activeController);
     }
+    final AppZoom? parsedZoom = AppZoom.fromPreference(map['zoom'] as String?);
+    if (parsedZoom != null &&
+        CrossSubdomainState.getFlag(AppZoom.preferenceKey) == null &&
+        CrossSubdomainState.getLocalPreferenceFallback(AppZoom.preferenceKey) ==
+            null) {
+      activeController.setZoom(parsedZoom);
+      _syncControllerToSubdomain(activeController);
+    }
+    final AppTextSize? parsedTextSize = AppTextSize.fromPreference(
+      map['text_size'] as String?,
+    );
+    if (parsedTextSize != null &&
+        CrossSubdomainState.getFlag(AppTextSize.preferenceKey) == null &&
+        CrossSubdomainState.getLocalPreferenceFallback(
+              AppTextSize.preferenceKey,
+            ) ==
+            null) {
+      activeController.setTextSize(parsedTextSize);
+      _syncControllerToSubdomain(activeController);
+    }
+    if (map.containsKey('reduce_motion')) {
+      activeController.setReduceMotion(map['reduce_motion'] == true);
+    }
   }
 
   void _persistAppearanceChange(
@@ -179,6 +202,21 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
       controller.colorConvention,
       maxAgeDays: 180,
     );
+    CrossSubdomainState.setFlag(
+      AppZoom.preferenceKey,
+      controller.zoom.name,
+      maxAgeDays: 180,
+    );
+    CrossSubdomainState.setFlag(
+      AppTextSize.preferenceKey,
+      controller.textSize.name,
+      maxAgeDays: 180,
+    );
+    CrossSubdomainState.setFlag(
+      AppThemeController.reduceMotionPreferenceKey,
+      controller.reduceMotion ? 'true' : 'false',
+      maxAgeDays: 180,
+    );
     final Brightness systemBrightness =
         (mounted ? MediaQuery.maybePlatformBrightnessOf(context) : null) ??
         WidgetsBinding.instance.platformDispatcher.platformBrightness;
@@ -211,6 +249,8 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
       'reduce_motion': _reduceMotion,
       'theme_mode': activeController.value.name,
       'density': activeController.density,
+      'zoom': activeController.zoom.name,
+      'text_size': activeController.textSize.name,
       'chart_range': activeController.chartRange,
       'chart_style': activeController.chartStyle,
       'color_convention': activeController.colorConvention,
@@ -453,6 +493,12 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
                               zoom.name,
                               'app zoom',
                             );
+                            _saveExtras(
+                              '',
+                              '',
+                              showToast: false,
+                              controller: themeController,
+                            );
                           },
                         ),
                       ),
@@ -477,6 +523,12 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
                               AppTextSize.preferenceKey,
                               size.name,
                               'text size',
+                            );
+                            _saveExtras(
+                              '',
+                              '',
+                              showToast: false,
+                              controller: themeController,
                             );
                           },
                         ),
@@ -714,9 +766,16 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
                             'Minimize slide transitions and decorative shimmer animations across Settings and charts.',
                         icon: Icons.accessibility_new_rounded,
                         control: UiSwitch(
+                          key: const ValueKey('appearance-reduce-motion'),
                           value: _reduceMotion,
                           onChanged: (val) {
                             setState(() => _reduceMotion = val);
+                            themeController.setReduceMotion(val);
+                            _saveDisplayPreference(
+                              AppThemeController.reduceMotionPreferenceKey,
+                              val ? 'true' : 'false',
+                              'reduce motion',
+                            );
                             _saveExtras(
                               val
                                   ? 'Reduced Motion Enabled'
@@ -724,6 +783,7 @@ class _AppearanceSettingsPageState extends State<AppearanceSettingsPage> {
                               val
                                   ? 'Simplified transitions active.'
                                   : 'Full fluid transitions active.',
+                              controller: themeController,
                             );
                           },
                         ),

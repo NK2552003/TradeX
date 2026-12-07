@@ -16,6 +16,7 @@ class NotificationActiveContext {
     this.destination,
     this.activeConversationId,
     this.activePostId,
+    this.activeDiscussionId,
     this.activeLiveRoomId,
     this.activeTicker,
     this.isNotificationsCenterOpen = false,
@@ -24,9 +25,34 @@ class NotificationActiveContext {
   final String? destination;
   final String? activeConversationId;
   final String? activePostId;
+  final String? activeDiscussionId;
   final String? activeLiveRoomId;
   final String? activeTicker;
   final bool isNotificationsCenterOpen;
+
+  NotificationActiveContext copyWith({
+    String? destination,
+    String? activeConversationId,
+    String? activePostId,
+    String? activeDiscussionId,
+    bool clearActiveDiscussionId = false,
+    String? activeLiveRoomId,
+    String? activeTicker,
+    bool? isNotificationsCenterOpen,
+  }) {
+    return NotificationActiveContext(
+      destination: destination ?? this.destination,
+      activeConversationId: activeConversationId ?? this.activeConversationId,
+      activePostId: activePostId ?? this.activePostId,
+      activeDiscussionId: clearActiveDiscussionId
+          ? null
+          : (activeDiscussionId ?? this.activeDiscussionId),
+      activeLiveRoomId: activeLiveRoomId ?? this.activeLiveRoomId,
+      activeTicker: activeTicker ?? this.activeTicker,
+      isNotificationsCenterOpen:
+          isNotificationsCenterOpen ?? this.isNotificationsCenterOpen,
+    );
+  }
 
   bool suppresses(NotificationTarget target) {
     if (isNotificationsCenterOpen) return true;
@@ -40,6 +66,10 @@ class NotificationActiveContext {
         activePostId != null &&
             activePostId!.isNotEmpty &&
             activePostId == target.targetId,
+      NotificationTargetKind.discussion =>
+        activeDiscussionId != null &&
+            activeDiscussionId!.isNotEmpty &&
+            activeDiscussionId == target.targetId,
       NotificationTargetKind.liveRoom =>
         activeLiveRoomId != null &&
             activeLiveRoomId!.isNotEmpty &&
@@ -58,6 +88,7 @@ class NotificationRouterHost {
     required this.role,
     required this.onNavigateDestination,
     required this.onOpenPost,
+    this.onOpenDiscussion,
     required this.onOpenProfile,
     required this.onOpenConversation,
     required this.onOpenLiveRoom,
@@ -79,6 +110,7 @@ class NotificationRouterHost {
   final UserRole Function() role;
   final void Function(String destination) onNavigateDestination;
   final void Function(String postId, {String? commentId}) onOpenPost;
+  final void Function(String discussionId, {String? replyId})? onOpenDiscussion;
   final void Function({String? userId, String? handle}) onOpenProfile;
   final void Function(String? conversationId) onOpenConversation;
   final void Function(String? roomId) onOpenLiveRoom;
@@ -169,6 +201,7 @@ class NotificationRouter {
       if (item.targetKind != null) 'target_kind': item.targetKind,
       if (item.targetId != null) 'target_id': item.targetId,
       if (item.deepLink != null) 'deep_link': item.deepLink,
+      if (item.discussionId != null) 'discussion_id': item.discussionId,
       if (item.postId != null) 'post_id': item.postId,
       if (item.actor?.handle != null) 'actor_handle': item.actor!.handle,
       if (item.title != null) 'title': item.title,
@@ -350,6 +383,14 @@ class NotificationRouter {
           host.onOpenPost(target.targetId!, commentId: target.commentId);
         } else {
           host.onNavigateDestination('community_feed');
+        }
+      case NotificationTargetKind.discussion:
+        if (target.targetId != null &&
+            target.targetId!.isNotEmpty &&
+            host.onOpenDiscussion != null) {
+          host.onOpenDiscussion!(target.targetId!, replyId: target.commentId);
+        } else {
+          host.onNavigateDestination('community_discussions');
         }
       case NotificationTargetKind.profile:
         if ((target.targetId != null && target.targetId!.isNotEmpty) ||

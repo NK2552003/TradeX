@@ -119,9 +119,9 @@ class DeskNotificationBanner extends StatelessWidget {
                                 ),
                                 child: Text(
                                   actions[i].badge!,
-                                  style: TextStyle(
+                                  style: context.uiText.caption.copyWith(
                                     color: actions[i].intent.color(context),
-                                    fontSize: 9,
+                                    fontSize: context.fs(9),
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
@@ -218,7 +218,7 @@ class DeskStatsOverview extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: context.uiText.caption.copyWith(
                   color: colors.foregroundSubtle,
-                  fontSize: 10,
+                  fontSize: context.fs(10),
                   fontWeight: FontWeight.w700,
                   letterSpacing: 0.7,
                 ),
@@ -241,7 +241,7 @@ class DeskStatsOverview extends StatelessWidget {
                           color: data.valueColor ?? colors.foreground,
                           fontFamily: theme.typography.monoFontFamily,
                           fontWeight: FontWeight.bold,
-                          fontSize: 18,
+                          fontSize: context.fs(18),
                         ),
                       ),
                       if (data.secondary != null) ...<Widget>[
@@ -271,7 +271,7 @@ class DeskStatsOverview extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: context.uiText.caption.copyWith(
                 color: colors.foregroundMuted,
-                fontSize: 11,
+                fontSize: context.fs(11),
               ),
             )
           else
@@ -423,7 +423,7 @@ class DeskFilterDropdown extends StatelessWidget {
               style: context.uiText.caption.copyWith(
                 color: isActive ? colors.foreground : colors.foregroundMuted,
                 fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
-                fontSize: 12,
+                fontSize: context.fs(12),
               ),
             ),
           ),
@@ -728,7 +728,7 @@ class DeskStatusBarFooter extends StatelessWidget {
                     style: context.uiText.caption.copyWith(
                       color: colors.success,
                       fontWeight: FontWeight.w500,
-                      fontSize: 11,
+                      fontSize: context.fs(11),
                     ),
                   ),
                 ),
@@ -737,7 +737,7 @@ class DeskStatusBarFooter extends StatelessWidget {
                     '  •  $latency',
                     style: context.uiText.caption.copyWith(
                       color: colors.foregroundSubtle,
-                      fontSize: 11,
+                      fontSize: context.fs(11),
                     ),
                   ),
                 ],
@@ -753,7 +753,7 @@ class DeskStatusBarFooter extends StatelessWidget {
                 textAlign: TextAlign.end,
                 style: context.uiText.caption.copyWith(
                   color: colors.foregroundSubtle,
-                  fontSize: 11,
+                  fontSize: context.fs(11),
                 ),
               ),
             ),

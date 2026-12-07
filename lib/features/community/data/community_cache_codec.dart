@@ -291,6 +291,9 @@ class CommunityCacheCodec {
         if (s.pnl != null) 'pnl': s.pnl,
         if (s.isWin != null) 'is_win': s.isWin,
         if (s.candlesFromImage) 'candles_from_image': true,
+        if (s.instrumentType != null) 'instrument_type': s.instrumentType,
+        if (s.catalyst != null) 'catalyst': s.catalyst,
+        if (s.timeframe != null) 'timeframe': s.timeframe,
       };
 
   static CommunityTradeSetup decodeTradeSetup(Object? raw) {
@@ -308,6 +311,9 @@ class CommunityCacheCodec {
       pnl: map['pnl']?.toString(),
       isWin: map['is_win'] as bool?,
       candlesFromImage: map['candles_from_image'] == true,
+      instrumentType: map['instrument_type']?.toString(),
+      catalyst: map['catalyst']?.toString(),
+      timeframe: map['timeframe']?.toString(),
     );
   }
 
@@ -438,6 +444,7 @@ class CommunityCacheCodec {
         'link_preview': <String, dynamic>{
           'title': p.linkPreview!.title,
           'domain': p.linkPreview!.domain,
+          if (p.linkPreview!.url != null) 'url': p.linkPreview!.url,
           if (_cacheableUrl(p.linkPreview!.imageUrl) != null)
             'image_url': _cacheableUrl(p.linkPreview!.imageUrl)!,
           if (p.linkPreview!.description != null)
@@ -467,6 +474,13 @@ class CommunityCacheCodec {
       'is_edited': p.isEdited,
       if (p.editedAt != null)
         'edited_at': p.editedAt!.toUtc().toIso8601String(),
+      if (p.scheduledFor != null)
+        'scheduled_for': p.scheduledFor!.toUtc().toIso8601String(),
+      'publish_status': p.publishStatus,
+      if (p.contentWarning != null) 'content_warning': p.contentWarning,
+      if (p.isNfaDisclosed) 'is_nfa_disclosed': true,
+      if (p.threadRootId != null) 'thread_root_id': p.threadRootId,
+      if (p.threadPosition != 0) 'thread_position': p.threadPosition,
       'moderation_status': p.moderationStatus,
     };
   }
@@ -477,13 +491,7 @@ class CommunityCacheCodec {
         : const <String, dynamic>{};
     CommunityLinkPreview? linkPreview;
     if (map['link_preview'] is Map) {
-      final lp = Map<String, dynamic>.from(map['link_preview'] as Map);
-      linkPreview = CommunityLinkPreview(
-        title: lp['title']?.toString() ?? '',
-        domain: lp['domain']?.toString() ?? '',
-        imageUrl: lp['image_url']?.toString(),
-        description: lp['description']?.toString(),
-      );
+      linkPreview = CommunityLinkPreview.fromJson(map['link_preview']);
     }
     CommunitySentiment? sentiment;
     final rawSentiment = map['sentiment']?.toString();
@@ -550,6 +558,12 @@ class CommunityCacheCodec {
       isDeskAlert: map['is_desk_alert'] == true,
       isEdited: map['is_edited'] == true,
       editedAt: DateTime.tryParse(map['edited_at']?.toString() ?? ''),
+      scheduledFor: DateTime.tryParse(map['scheduled_for']?.toString() ?? ''),
+      publishStatus: map['publish_status']?.toString() ?? 'published',
+      contentWarning: map['content_warning']?.toString(),
+      isNfaDisclosed: map['is_nfa_disclosed'] == true,
+      threadRootId: map['thread_root_id']?.toString(),
+      threadPosition: (map['thread_position'] as num?)?.toInt() ?? 0,
       moderationStatus: map['moderation_status']?.toString() ?? 'approved',
     );
   }
@@ -563,6 +577,8 @@ class CommunityCacheCodec {
     'author': encodeAuthor(c.author, compact: true),
     'body': _truncateText(c.body, 2000) ?? '',
     'created_at': c.createdAt.toUtc().toIso8601String(),
+    if (c.editedAt != null) 'edited_at': c.editedAt!.toUtc().toIso8601String(),
+    if (c.isPinned) 'is_pinned': true,
     'likes': c.likes,
     'liked': c.liked,
     if (c.sentiment != null) 'sentiment': c.sentiment,
@@ -588,6 +604,8 @@ class CommunityCacheCodec {
       createdAt:
           DateTime.tryParse(map['created_at']?.toString() ?? '') ??
           DateTime.now(),
+      editedAt: DateTime.tryParse(map['edited_at']?.toString() ?? ''),
+      isPinned: map['is_pinned'] == true,
       likes: (map['likes'] as num?)?.toInt() ?? 0,
       liked: map['liked'] == true,
       sentiment: map['sentiment']?.toString(),

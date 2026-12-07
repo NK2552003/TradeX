@@ -15,6 +15,7 @@ export 'models/app_models.dart';
 export 'models/app_models_extra.dart';
 export '../sharing/app_post_attachment.dart';
 export 'brand/alpha_thread.dart';
+export 'brand/app_community_icon.dart';
 export 'brand/app_logo.dart';
 export 'brand/app_theme_glyph.dart';
 export 'brand/google_logo.dart';
@@ -45,6 +46,7 @@ export 'blocks/canonical_blocks.dart';
 export 'blocks/dashboard_blocks.dart';
 export 'blocks/journal_blocks.dart';
 export 'blocks/community_blocks.dart';
+export 'blocks/discussion_blocks.dart';
 export 'blocks/account_blocks.dart';
 export 'blocks/ai_blocks.dart';
 export 'blocks/chart_blocks.dart';
@@ -65,6 +67,7 @@ export 'blocks/notification_blocks.dart';
 
 // Shell
 export 'shell/app_compact_bottom_sheet.dart';
+export 'shell/app_desktop_window_bar.dart';
 export 'shell/app_floating_tab_shell.dart';
 export 'shell/app_quiet_dock.dart'
     show
@@ -75,6 +78,7 @@ export 'shell/app_quiet_dock.dart'
         AppDockSafePadding,
         AppDockVisibility,
         AppDockSyncedFab,
+        AppQuietDockIconOverlay,
         AppQuietDockScaffold;
 export 'shell/app_shell.dart';
 export 'shell/app_workspace.dart';

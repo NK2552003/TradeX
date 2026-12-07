@@ -1,28 +1,39 @@
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
+import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_composer_pickers.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_highlighted_text.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_quote_card.dart';
 
 /// Reusable comment / reply row supporting threaded indents, author verification,
-/// highlighted text ($TICKER, #tags), like action with counter, and reply button.
+/// highlighted text ($TICKER, #tags, @mentions), linked quote cards, like action
+/// with counter, and reply button.
 class CommunityCommentCard extends StatelessWidget {
   const CommunityCommentCard({
     super.key,
     required this.comment,
     this.onLike,
     this.onReply,
+    this.onLikeComment,
+    this.onReplyComment,
     this.onAuthorTap,
     this.onTagTap,
+    this.onPostTap,
+    this.repository,
     this.indent = 0,
   });
 
   final CommunityComment comment;
   final VoidCallback? onLike;
   final VoidCallback? onReply;
+  final ValueChanged<CommunityComment>? onLikeComment;
+  final ValueChanged<CommunityComment>? onReplyComment;
   final ValueChanged<CommunityAuthor>? onAuthorTap;
   final ValueChanged<String>? onTagTap;
+  final ValueChanged<CommunityPost>? onPostTap;
+  final CommunityRepository? repository;
   final int indent;
 
   @override
@@ -130,18 +141,51 @@ class CommunityCommentCard extends StatelessWidget {
                     ),
 
                     // Comment Body
-                    Padding(
-                      padding: EdgeInsets.only(
-                        top: context.sp(theme.spacing.xxs),
-                      ),
-                      child: CommunityHighlightedText(
-                        text: CommunityCommentLinkCodec.strip(comment.body),
-                        style: context.uiText.body.copyWith(
-                          fontSize: context.fs(13),
-                          height: 1.4,
-                        ),
-                        onTagTap: onTagTap,
-                      ),
+                    Builder(
+                      builder: (_) {
+                        final cleanBody = CommunityCommentLinkCodec.strip(
+                          comment.body,
+                        );
+                        final linkedId = CommunityCommentLinkCodec.extractPostId(
+                          comment.body,
+                        );
+                        final linkedPost = linkedId == null
+                            ? null
+                            : repository?.findPost(linkedId);
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            if (cleanBody.isNotEmpty)
+                              Padding(
+                                padding: EdgeInsets.only(
+                                  top: context.sp(theme.spacing.xxs),
+                                ),
+                                child: CommunityHighlightedText(
+                                  text: cleanBody,
+                                  style: context.uiText.body.copyWith(
+                                    fontSize: context.fs(13),
+                                    height: 1.4,
+                                  ),
+                                  onTagTap: onTagTap,
+                                ),
+                              ),
+                            if (linkedPost != null)
+                              Padding(
+                                padding: EdgeInsets.only(
+                                  top: context.sp(theme.spacing.xs),
+                                ),
+                                child: CommunityQuoteCard(
+                                  post: linkedPost,
+                                  onTap: onPostTap == null
+                                      ? null
+                                      : () => onPostTap!(linkedPost),
+                                  onAuthorTap: onAuthorTap,
+                                  onTagTap: onTagTap,
+                                ),
+                              ),
+                          ],
+                        );
+                      },
                     ),
 
                     // Actions Row (Like & Reply)
@@ -153,7 +197,9 @@ class CommunityCommentCard extends StatelessWidget {
                         children: <Widget>[
                           // Like button
                           InkWell(
-                            onTap: onLike,
+                            onTap: onLikeComment != null
+                                ? () => onLikeComment!(comment)
+                                : onLike,
                             borderRadius: context.radius(theme.radii.sm),
                             child: Padding(
                               padding: EdgeInsets.symmetric(
@@ -192,9 +238,11 @@ class CommunityCommentCard extends StatelessWidget {
                           SizedBox(width: context.sp(theme.spacing.md)),
 
                           // Reply button
-                          if (onReply != null)
+                          if (onReplyComment != null || onReply != null)
                             InkWell(
-                              onTap: onReply,
+                              onTap: onReplyComment != null
+                                  ? () => onReplyComment!(comment)
+                                  : onReply,
                               borderRadius: context.radius(theme.radii.sm),
                               child: Padding(
                                 padding: EdgeInsets.symmetric(
@@ -230,15 +278,19 @@ class CommunityCommentCard extends StatelessWidget {
             ],
           ),
 
-          // Render nested replies if present
+          // Render nested replies if present (target each reply individually,
+          // never leaking the parent's VoidCallback onto children).
           if (comment.replies.isNotEmpty) ...<Widget>[
             for (final reply in comment.replies)
               CommunityCommentCard(
+                key: ValueKey<String>('comment-card-${reply.id}'),
                 comment: reply,
-                onLike: onLike,
-                onReply: onReply,
+                onLikeComment: onLikeComment,
+                onReplyComment: onReplyComment,
                 onAuthorTap: onAuthorTap,
                 onTagTap: onTagTap,
+                onPostTap: onPostTap,
+                repository: repository,
                 indent: indent + 1,
               ),
           ],

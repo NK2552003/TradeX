@@ -391,6 +391,8 @@ void main() {
                 onSearch: () {},
                 onNotifications: () {},
                 onHelp: () {},
+                onUpgrade: () {},
+                tierLabel: 'Basic plan',
                 sidebarQuickLinks: const Text('QUICK NOTES'),
                 child: const Center(child: Text('Body')),
               ),
@@ -409,9 +411,9 @@ void main() {
         );
         expect(rail, findsOneWidget);
         expect(subPanel, findsOneWidget);
-        // Ultra-slim ChatGPT-style primary icon rail (~46px) with single straight right separation hairline when expanded
-        expect(tester.getSize(rail).width, greaterThanOrEqualTo(42.0));
-        expect(tester.getSize(rail).width, lessThanOrEqualTo(52.0));
+        // Spacious primary icon rail (~56px) with single straight right separation hairline when expanded
+        expect(tester.getSize(rail).width, greaterThanOrEqualTo(52.0));
+        expect(tester.getSize(rail).width, lessThanOrEqualTo(60.0));
         final BoxDecoration expandedRailDeco =
             tester.widget<AnimatedContainer>(rail).decoration! as BoxDecoration;
         final Border expandedRailBorder = expandedRailDeco.border! as Border;
@@ -423,18 +425,27 @@ void main() {
         // Landing on parent id `community` highlights its default active sub-page (`community_feed`)
         expect(find.text('Feed'), findsWidgets);
         expect(find.text('Explore'), findsOneWidget);
+        expect(find.text('Basic plan'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey<String>('sidebar-header-upgrade-btn')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey<String>('rail-nav-indicator-community')),
+          findsOneWidget,
+        );
         expect(
           find.byKey(const ValueKey<String>('sublist-active-dot-community_feed')),
           findsOneWidget,
         );
-        // Active states are border-only with transparent background fill (no left bar / no filled bg)
+        // Active rail icon pill and active sublist row use soft elevated surface fill + crisp hairline border
         final BoxDecoration activeRailPillDeco =
             tester
                 .widget<AnimatedContainer>(
                   find.byKey(const ValueKey<String>('rail-nav-pill-community')),
                 )
                 .decoration! as BoxDecoration;
-        expect(activeRailPillDeco.color, Colors.transparent);
+        expect(activeRailPillDeco.color, isNot(Colors.transparent));
         expect(activeRailPillDeco.border, isNotNull);
         final BoxDecoration activeSubRowDeco =
             tester
@@ -444,7 +455,7 @@ void main() {
                   ),
                 )
                 .decoration! as BoxDecoration;
-        expect(activeSubRowDeco.color, Colors.transparent);
+        expect(activeSubRowDeco.color, isNot(Colors.transparent));
         expect(activeSubRowDeco.border, isNotNull);
 
         expect(find.text('QUICK NOTES'), findsOneWidget);

@@ -1,7 +1,10 @@
 import 'package:alphajournal/core/cache/stale_cache_store.dart';
 import 'package:alphajournal/core/config/record_access.dart';
+import 'package:alphajournal/core/data/app_entitlements.dart';
+import 'package:alphajournal/core/data/app_session.dart';
 import 'package:alphajournal/core/data/owned_record_writer.dart';
 import 'community_cache_codec.dart';
+import 'community_discussions_repository.dart';
 import 'community_post_writer.dart';
 import '../models/community_activity.dart';
 import 'workspace_attachment_service.dart';
@@ -257,11 +260,22 @@ class CommunityRepository extends ChangeNotifier {
     if (_topicsLoadedFromRemote && !force) return;
     try {
       final client = SupabaseConfig.client!;
-      final dynamic rows = await client
-          .from('community_topics')
-          .select('slug, name, emoji, description, members_count')
-          .order('members_count', ascending: false)
-          .limit(60);
+      dynamic rows;
+      try {
+        rows = await client
+            .from('community_topics')
+            .select(
+              'slug, name, emoji, description, category, members_count, posts_count, is_verified',
+            )
+            .order('members_count', ascending: false)
+            .limit(80);
+      } catch (_) {
+        rows = await client
+            .from('community_topics')
+            .select('slug, name, emoji, description, members_count')
+            .order('members_count', ascending: false)
+            .limit(80);
+      }
       if (rows is List) {
         for (final item in rows.whereType<Map>()) {
           final map = Map<String, dynamic>.from(item);
@@ -275,8 +289,13 @@ class CommunityRepository extends ChangeNotifier {
                 ? map['emoji'].toString().trim()
                 : '💬',
             description: map['description']?.toString() ?? '',
+            category: map['category']?.toString().trim().isNotEmpty == true
+                ? map['category'].toString().trim()
+                : 'markets',
             membersCount: (map['members_count'] as num?)?.toInt() ?? 0,
+            postsCount: (map['posts_count'] as num?)?.toInt() ?? 0,
             isJoined: _joinedTopicSlugs.contains(slug),
+            isVerified: map['is_verified'] == true,
           );
         }
       }
@@ -301,6 +320,720 @@ class CommunityRepository extends ChangeNotifier {
       if (!_disposed) notifyListeners();
     } catch (e) {
       debugPrint('[CommunityRepository] fetchTopicsFromSupabase skipped: $e');
+    }
+  }
+
+  /// Creates or fetches an existing Community Topic (and auto-joins the creator).
+  Future<CommunityTopic> createOrGetTopic({
+    required String name,
+    String emoji = '💬',
+    String description = '',
+    String category = 'markets',
+  }) async {
+    final String cleanName = name.trim();
+    if (cleanName.length < 2 || cleanName.length > 48) {
+      throw ArgumentError('Topic name must be between 2 and 48 characters.');
+    }
+    final String slug = CommunityTopic.normalizeSlug(cleanName);
+    final String cleanEmoji = emoji.trim().isEmpty ? '💬' : emoji.trim();
+    final String cleanDesc = description.trim();
+    final String cleanCategory =
+        category.trim().isEmpty ? 'markets' : category.trim();
+
+    CommunityTopic result = CommunityTopic(
+      slug: slug,
+      name: cleanName,
+      emoji: cleanEmoji,
+      description: cleanDesc,
+      category: cleanCategory,
+      membersCount: 1,
+      isJoined: true,
+    );
+
+    if (SupabaseConfig.isConfigured) {
+      final client = SupabaseConfig.client!;
+      final String? actor = client.auth.currentUser?.id;
+      if (actor == null || !_isUuid(actor)) {
+        throw StateError('Sign in to create a topic.');
+      }
+      try {
+        final dynamic rpcRes = await client.rpc(
+          'create_or_get_community_topic',
+          params: <String, dynamic>{
+            'p_name': cleanName,
+            'p_emoji': cleanEmoji,
+            'p_description': cleanDesc,
+            'p_category': cleanCategory,
+          },
+        );
+        final Map<String, dynamic>? row = rpcRes is List && rpcRes.isNotEmpty
+            ? Map<String, dynamic>.from(rpcRes.first as Map)
+            : (rpcRes is Map ? Map<String, dynamic>.from(rpcRes) : null);
+        if (row != null && (row['slug']?.toString().isNotEmpty ?? false)) {
+          result = CommunityTopic(
+            slug: row['slug'].toString(),
+            name: row['name']?.toString() ?? cleanName,
+            emoji: row['emoji']?.toString() ?? cleanEmoji,
+            description: row['description']?.toString() ?? cleanDesc,
+            category: row['category']?.toString() ?? cleanCategory,
+            membersCount: (row['members_count'] as num?)?.toInt() ?? 1,
+            postsCount: (row['posts_count'] as num?)?.toInt() ?? 0,
+            isJoined: true,
+            isVerified: row['is_verified'] == true,
+          );
+        }
+      } on PostgrestException catch (error) {
+        // Re-throw rate-limit or validation errors from RPC; only fall back if
+        // the RPC does not exist yet on an older backend.
+        if (error.code != 'PGRST202' && error.code != '42883') rethrow;
+        await client.from('community_topics').upsert({
+          'slug': slug,
+          'name': cleanName,
+          'emoji': cleanEmoji,
+          'description': cleanDesc,
+          'created_by': actor,
+          'members_count': 0,
+        }, onConflict: 'slug', ignoreDuplicates: true);
+        await client.from('community_topic_memberships').upsert({
+          'topic_slug': slug,
+          'user_id': actor,
+        }, onConflict: 'topic_slug,user_id');
+      }
+    }
+
+    _topicsBySlug[result.slug] = result;
+    _joinedTopicSlugs.add(result.slug);
+    if (!_disposed) notifyListeners();
+    return result;
+  }
+
+  // -------------------------------------------------------------------------
+  // Community Hashtags Directory, Search & Creation
+  // -------------------------------------------------------------------------
+  final Map<String, CommunityTag> _tagsBySlug = <String, CommunityTag>{
+    for (final t in CommunityTag.curatedDefaults) t.slug: t,
+  };
+  bool _tagsLoadedFromRemote = false;
+
+  /// All known hashtags sorted by usage count and featured status.
+  List<CommunityTag> get trendingTags {
+    final Map<String, CommunityTag> merged = Map<String, CommunityTag>.from(
+      _tagsBySlug,
+    );
+    for (final post in _forYouPosts) {
+      for (final raw in post.tags) {
+        final display = CommunityTag.sanitizeDisplayName(raw);
+        final slug = display.toLowerCase();
+        if (slug.length < 2) continue;
+        final existing = merged[slug];
+        if (existing == null) {
+          merged[slug] = CommunityTag(
+            slug: slug,
+            displayName: display,
+            usageCount: 1,
+          );
+        } else if (existing.usageCount == 0) {
+          merged[slug] = CommunityTag(
+            slug: existing.slug,
+            displayName: existing.displayName,
+            category: existing.category,
+            usageCount: 1,
+            isFeatured: existing.isFeatured,
+          );
+        }
+      }
+    }
+    final list = merged.values.toList();
+    list.sort((a, b) {
+      final usageCmp = b.usageCount.compareTo(a.usageCount);
+      if (usageCmp != 0) return usageCmp;
+      if (a.isFeatured != b.isFeatured) return a.isFeatured ? -1 : 1;
+      return a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase());
+    });
+    return list;
+  }
+
+  Future<void> fetchTagsFromSupabase({bool force = false}) async {
+    if (_disposed || !SupabaseConfig.isConfigured) return;
+    if (_tagsLoadedFromRemote && !force) return;
+    try {
+      final client = SupabaseConfig.client!;
+      final dynamic rows = await client
+          .from('community_tags')
+          .select('slug, display_name, category, usage_count, is_featured')
+          .order('usage_count', ascending: false)
+          .limit(100);
+      if (rows is List) {
+        for (final item in rows.whereType<Map>()) {
+          final map = Map<String, dynamic>.from(item);
+          final slug = map['slug']?.toString().trim().toLowerCase() ?? '';
+          final display = map['display_name']?.toString().trim() ?? '';
+          if (slug.isEmpty || display.isEmpty) continue;
+          _tagsBySlug[slug] = CommunityTag(
+            slug: slug,
+            displayName: display,
+            category: map['category']?.toString().trim() ?? 'general',
+            usageCount: (map['usage_count'] as num?)?.toInt() ?? 0,
+            isFeatured: map['is_featured'] == true,
+          );
+        }
+      }
+      _tagsLoadedFromRemote = true;
+      if (!_disposed) notifyListeners();
+    } catch (e) {
+      debugPrint('[CommunityRepository] fetchTagsFromSupabase skipped: $e');
+    }
+  }
+
+  Future<List<CommunityTag>> searchTagsRemote(
+    String query, {
+    int limit = 12,
+  }) async {
+    final String clean = CommunityTag.normalizeSlug(query);
+    final Map<String, CommunityTag> results = <String, CommunityTag>{};
+
+    if (SupabaseConfig.isConfigured) {
+      try {
+        final client = SupabaseConfig.client!;
+        dynamic rows;
+        try {
+          rows = await client.rpc(
+            'search_community_tags',
+            params: <String, dynamic>{'p_query': clean, 'p_limit': limit},
+          );
+        } catch (_) {
+          var q = client
+              .from('community_tags')
+              .select('slug, display_name, category, usage_count, is_featured');
+          if (clean.isNotEmpty) {
+            q = q.ilike('slug', '%$clean%');
+          }
+          rows = await q
+              .order('usage_count', ascending: false)
+              .limit(limit);
+        }
+        if (rows is List) {
+          for (final item in rows.whereType<Map>()) {
+            final map = Map<String, dynamic>.from(item);
+            final slug = map['slug']?.toString().trim().toLowerCase() ?? '';
+            final display = map['display_name']?.toString().trim() ?? '';
+            if (slug.isEmpty || display.isEmpty) continue;
+            final tag = CommunityTag(
+              slug: slug,
+              displayName: display,
+              category: map['category']?.toString().trim() ?? 'general',
+              usageCount: (map['usage_count'] as num?)?.toInt() ?? 0,
+              isFeatured: map['is_featured'] == true,
+            );
+            _tagsBySlug[slug] = tag;
+            results[slug] = tag;
+          }
+        }
+      } catch (e) {
+        debugPrint('[CommunityRepository] searchTagsRemote fallback: $e');
+      }
+    }
+
+    for (final tag in trendingTags) {
+      if (results.containsKey(tag.slug)) continue;
+      if (clean.isEmpty ||
+          tag.slug.contains(clean) ||
+          tag.displayName.toLowerCase().contains(clean)) {
+        results[tag.slug] = tag;
+      }
+    }
+
+    final list = results.values.toList();
+    list.sort((a, b) {
+      if (clean.isNotEmpty) {
+        final aExact = a.slug == clean ? 0 : (a.slug.startsWith(clean) ? 1 : 2);
+        final bExact = b.slug == clean ? 0 : (b.slug.startsWith(clean) ? 1 : 2);
+        if (aExact != bExact) return aExact.compareTo(bExact);
+      }
+      final usageCmp = b.usageCount.compareTo(a.usageCount);
+      if (usageCmp != 0) return usageCmp;
+      return a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase());
+    });
+    return list.take(limit).toList(growable: false);
+  }
+
+  /// Creates or returns an existing normalized `#hashtag` in `community_tags`.
+  Future<CommunityTag> createTag(
+    String rawName, {
+    String category = 'general',
+  }) async {
+    final String display = CommunityTag.sanitizeDisplayName(rawName);
+    final String slug = display.toLowerCase();
+    if (slug.length < 2 || slug.length > 40) {
+      throw ArgumentError(
+        'Tag must be 2–40 characters using letters, numbers, hyphens, or underscores.',
+      );
+    }
+    final CommunityTag? existing = _tagsBySlug[slug];
+    if (existing != null) return existing;
+
+    final String cleanCategory =
+        category.trim().isEmpty ? 'general' : category.trim();
+    final CommunityTag created = CommunityTag(
+      slug: slug,
+      displayName: display,
+      category: cleanCategory,
+      usageCount: 0,
+      isFeatured: false,
+    );
+
+    if (SupabaseConfig.isConfigured) {
+      final client = SupabaseConfig.client!;
+      final String? actor = client.auth.currentUser?.id;
+      if (actor != null && _isUuid(actor)) {
+        try {
+          await client.from('community_tags').upsert({
+            'slug': slug,
+            'display_name': display,
+            'category': cleanCategory,
+            'created_by': actor,
+            'usage_count': 0,
+            'recent_7d_count': 0,
+            'is_featured': false,
+          }, onConflict: 'slug', ignoreDuplicates: true);
+        } catch (e) {
+          debugPrint('[CommunityRepository] createTag remote upsert skipped: $e');
+        }
+      }
+    }
+
+    _tagsBySlug[slug] = created;
+    if (!_disposed) notifyListeners();
+    return created;
+  }
+
+  // -------------------------------------------------------------------------
+  // Remote Mentions, Handle Lookup, Tickers, Post Search & Link Previews
+  // -------------------------------------------------------------------------
+  final Map<String, CommunityAuthor> _authorsByHandleCache =
+      <String, CommunityAuthor>{};
+  final Map<String, CommunityLinkPreview?> _linkPreviewCache =
+      <String, CommunityLinkPreview?>{};
+  final Map<String, Future<CommunityLinkPreview?>> _inFlightLinkPreviews =
+      <String, Future<CommunityLinkPreview?>>{};
+
+  /// Resolves an `@handle` to a [CommunityAuthor], checking local caches first
+  /// and falling back to the server `get_profile_by_handle` RPC.
+  Future<CommunityAuthor?> fetchAuthorByHandle(String rawHandle) async {
+    final String clean = rawHandle
+        .trim()
+        .replaceFirst(RegExp(r'^@+'), '')
+        .toLowerCase();
+    if (clean.isEmpty) return null;
+
+    if (currentAuthor.cleanHandle.toLowerCase() == clean) {
+      return currentAuthor;
+    }
+    final CommunityAuthor? memHit = _authorsByHandleCache[clean];
+    if (memHit != null) return memHit;
+
+    for (final author in allKnownAuthors) {
+      if (author.cleanHandle.toLowerCase() == clean) {
+        _authorsByHandleCache[clean] = author;
+        return author;
+      }
+    }
+
+    if (!SupabaseConfig.isConfigured) return null;
+    try {
+      final client = SupabaseConfig.client!;
+      Map<String, dynamic>? row;
+      try {
+        final dynamic rpcRes = await client.rpc(
+          'get_profile_by_handle',
+          params: <String, dynamic>{'p_handle': clean},
+        );
+        if (rpcRes is List && rpcRes.isNotEmpty && rpcRes.first is Map) {
+          row = Map<String, dynamic>.from(rpcRes.first as Map);
+        } else if (rpcRes is Map) {
+          row = Map<String, dynamic>.from(rpcRes);
+        }
+      } catch (_) {
+        final dynamic directRes = await client
+            .from('profiles')
+            .select(
+              'id, handle, display_name, avatar_url, bio, role, verified, '
+              'subscription_tier, followers_count, following_count, posts_count',
+            )
+            .ilike('handle', clean)
+            .maybeSingle();
+        if (directRes is Map) {
+          row = Map<String, dynamic>.from(directRes);
+        }
+      }
+      if (row == null) return null;
+      final String authorId = row['id']?.toString() ?? '';
+      if (authorId.isEmpty || _blockedUsers.contains(authorId)) return null;
+      final CommunityAuthor author = mapProfileToCommunityAuthor(
+        authorId: authorId,
+        authorProfile: row,
+        isFollowing: _followedAuthorIds.contains(authorId),
+      );
+      _authorsByHandleCache[clean] = author;
+      return author;
+    } catch (e) {
+      debugPrint('[CommunityRepository] fetchAuthorByHandle error: $e');
+      return null;
+    }
+  }
+
+  /// Searches community user profiles remotely via `search_community_mentions`
+  /// RPC, merged with locally known authors for instant responsiveness.
+  Future<List<CommunityAuthor>> searchProfilesRemote(
+    String query, {
+    int limit = 10,
+  }) async {
+    final String clean = query
+        .trim()
+        .replaceFirst(RegExp(r'^@+'), '')
+        .toLowerCase();
+    final Map<String, CommunityAuthor> byId = <String, CommunityAuthor>{};
+
+    if (SupabaseConfig.isConfigured && clean.isNotEmpty) {
+      try {
+        final client = SupabaseConfig.client!;
+        dynamic rows;
+        try {
+          rows = await client.rpc(
+            'search_community_mentions',
+            params: <String, dynamic>{'p_query': clean, 'p_limit': limit},
+          );
+        } catch (_) {
+          rows = await client
+              .from('profiles')
+              .select(
+                'id, handle, display_name, avatar_url, role, verified, subscription_tier',
+              )
+              .or('handle.ilike.%$clean%,display_name.ilike.%$clean%')
+              .limit(limit);
+        }
+        if (rows is List) {
+          for (final item in rows.whereType<Map>()) {
+            final map = Map<String, dynamic>.from(item);
+            final String id = map['id']?.toString() ?? '';
+            if (id.isEmpty || _blockedUsers.contains(id)) continue;
+            final author = mapProfileToCommunityAuthor(
+              authorId: id,
+              authorProfile: map,
+              isFollowing: _followedAuthorIds.contains(id),
+            );
+            byId[id] = author;
+            if (author.cleanHandle.isNotEmpty) {
+              _authorsByHandleCache[author.cleanHandle.toLowerCase()] = author;
+            }
+          }
+        }
+      } catch (e) {
+        debugPrint('[CommunityRepository] searchProfilesRemote fallback: $e');
+      }
+    }
+
+    for (final author in allKnownAuthors) {
+      if (byId.containsKey(author.id) || _blockedUsers.contains(author.id)) {
+        continue;
+      }
+      if (clean.isEmpty ||
+          author.cleanHandle.toLowerCase().contains(clean) ||
+          author.displayName.toLowerCase().contains(clean)) {
+        byId[author.id] = author;
+      }
+    }
+
+    final list = byId.values.toList();
+    list.sort((a, b) {
+      final aFollowed = _followedAuthorIds.contains(a.id) ? 0 : 1;
+      final bFollowed = _followedAuthorIds.contains(b.id) ? 0 : 1;
+      if (aFollowed != bFollowed) return aFollowed.compareTo(bFollowed);
+      if (clean.isNotEmpty) {
+        final aStarts = a.cleanHandle.toLowerCase().startsWith(clean) ? 0 : 1;
+        final bStarts = b.cleanHandle.toLowerCase().startsWith(clean) ? 0 : 1;
+        if (aStarts != bStarts) return aStarts.compareTo(bStarts);
+      }
+      return b.followers.compareTo(a.followers);
+    });
+    return list.take(limit).toList(growable: false);
+  }
+
+  static const List<({String ticker, String name, String exchange})>
+  _curatedCommunityTickers = <({String ticker, String name, String exchange})>[
+    (ticker: 'NIFTY', name: 'Nifty 50 Index', exchange: 'NSE'),
+    (ticker: 'BANKNIFTY', name: 'Nifty Bank Index', exchange: 'NSE'),
+    (ticker: 'SENSEX', name: 'BSE Sensex', exchange: 'BSE'),
+    (ticker: 'RELIANCE', name: 'Reliance Industries', exchange: 'NSE'),
+    (ticker: 'HDFCBANK', name: 'HDFC Bank', exchange: 'NSE'),
+    (ticker: 'ICICIBANK', name: 'ICICI Bank', exchange: 'NSE'),
+    (ticker: 'TCS', name: 'Tata Consultancy Services', exchange: 'NSE'),
+    (ticker: 'INFY', name: 'Infosys', exchange: 'NSE'),
+    (ticker: 'SBIN', name: 'State Bank of India', exchange: 'NSE'),
+    (ticker: 'BAJFINANCE', name: 'Bajaj Finance', exchange: 'NSE'),
+    (ticker: 'M&M', name: 'Mahindra & Mahindra', exchange: 'NSE'),
+    (ticker: 'L&T', name: 'Larsen & Toubro', exchange: 'NSE'),
+    (ticker: 'TATAMOTORS', name: 'Tata Motors', exchange: 'NSE'),
+    (ticker: 'AAPL', name: 'Apple Inc.', exchange: 'NASDAQ'),
+    (ticker: 'NVDA', name: 'NVIDIA Corp.', exchange: 'NASDAQ'),
+    (ticker: 'MSFT', name: 'Microsoft Corp.', exchange: 'NASDAQ'),
+    (ticker: 'TSLA', name: 'Tesla Inc.', exchange: 'NASDAQ'),
+    (ticker: 'SPY', name: 'SPDR S&P 500 ETF', exchange: 'NYSE'),
+    (ticker: 'BTC', name: 'Bitcoin', exchange: 'CRYPTO'),
+    (ticker: 'ETH', name: 'Ethereum', exchange: 'CRYPTO'),
+    (ticker: 'SOL', name: 'Solana', exchange: 'CRYPTO'),
+    (ticker: 'XAUUSD', name: 'Gold Spot / USD', exchange: 'FX'),
+    (ticker: 'EURUSD', name: 'Euro / US Dollar', exchange: 'FX'),
+  ];
+
+  /// Searches tradable `$tickers` for Community autocomplete while respecting
+  /// Market Intelligence tier boundaries (Free users stay on the curated
+  /// Community preview catalog without querying full Market Intelligence).
+  Future<List<({String ticker, String name, String exchange})>>
+  searchMarketTickersRemote(String query, {int limit = 10}) async {
+    final String clean = query
+        .trim()
+        .replaceFirst(RegExp(r'^\$+'), '')
+        .toUpperCase();
+    final Map<String, ({String ticker, String name, String exchange})> results =
+        <String, ({String ticker, String name, String exchange})>{};
+
+    // Full Market Intelligence ticker directory lookup is restricted to
+    // Basic/Pro subscribers; Free users use the Community preview catalog.
+    final bool canQueryFullMarket = AppEntitlement.marketIntelligence.allows(
+      AppSession.instance.tier.value,
+    );
+    if (SupabaseConfig.isConfigured && canQueryFullMarket && clean.isNotEmpty) {
+      try {
+        final client = SupabaseConfig.client!;
+        final dynamic rows = await client
+            .from('tickers')
+            .select('symbol, name, exchange')
+            .or('symbol.ilike.%$clean%,name.ilike.%$clean%')
+            .limit(limit);
+        if (rows is List) {
+          for (final item in rows.whereType<Map>()) {
+            final symbol = item['symbol']?.toString().trim().toUpperCase() ?? '';
+            if (symbol.isEmpty) continue;
+            results[symbol] = (
+              ticker: symbol,
+              name: item['name']?.toString().trim() ?? symbol,
+              exchange: item['exchange']?.toString().trim() ?? 'MKT',
+            );
+          }
+        }
+      } catch (e) {
+        debugPrint('[CommunityRepository] searchMarketTickersRemote fallback: $e');
+      }
+    }
+
+    for (final item in _curatedCommunityTickers) {
+      if (results.containsKey(item.ticker)) continue;
+      if (clean.isEmpty ||
+          item.ticker.contains(clean) ||
+          item.name.toUpperCase().contains(clean)) {
+        results[item.ticker] = item;
+      }
+    }
+    for (final post in _forYouPosts) {
+      for (final t in post.tickers) {
+        final sym = t.trim().replaceFirst(RegExp(r'^\$+'), '').toUpperCase();
+        if (sym.isEmpty || results.containsKey(sym)) continue;
+        if (clean.isEmpty || sym.contains(clean)) {
+          results[sym] = (ticker: sym, name: 'Community ticker', exchange: 'FEED');
+        }
+      }
+    }
+
+    final list = results.values.toList();
+    list.sort((a, b) {
+      if (clean.isNotEmpty) {
+        final aRank = a.ticker == clean ? 0 : (a.ticker.startsWith(clean) ? 1 : 2);
+        final bRank = b.ticker == clean ? 0 : (b.ticker.startsWith(clean) ? 1 : 2);
+        if (aRank != bRank) return aRank.compareTo(bRank);
+      }
+      return a.ticker.compareTo(b.ticker);
+    });
+    return list.take(limit).toList(growable: false);
+  }
+
+  /// Searches posts server-side across full history using `search_community_posts`
+  /// RPC, hydrating matching post IDs and falling back to local filtering.
+  Future<List<CommunityPost>> searchPostsRemote({
+    String? query,
+    String? tag,
+    String? topic,
+    String? ticker,
+    int limit = 30,
+    int offset = 0,
+  }) async {
+    final String? cleanQuery =
+        query?.trim().isNotEmpty == true ? query!.trim() : null;
+    final String? cleanTag = tag?.trim().isNotEmpty == true
+        ? CommunityTag.normalizeSlug(tag!)
+        : null;
+    final String? cleanTopic =
+        topic?.trim().isNotEmpty == true ? topic!.trim() : null;
+    final String? cleanTicker = ticker?.trim().isNotEmpty == true
+        ? ticker!.trim().replaceFirst(RegExp(r'^\$+'), '').toUpperCase()
+        : null;
+
+    if (SupabaseConfig.isConfigured) {
+      try {
+        final client = SupabaseConfig.client!;
+        final dynamic rows = await client.rpc(
+          'search_community_posts',
+          params: <String, dynamic>{
+            'p_query': cleanQuery,
+            'p_tag': cleanTag,
+            'p_topic': cleanTopic,
+            'p_ticker': cleanTicker,
+            'p_limit': limit,
+            'p_offset': offset,
+          },
+        );
+        if (rows is List) {
+          final List<String> matchedIds = rows
+              .whereType<Map>()
+              .map((m) => m['id']?.toString() ?? '')
+              .where((id) => id.isNotEmpty)
+              .toList(growable: false);
+          if (matchedIds.isEmpty) return const <CommunityPost>[];
+
+          final Map<String, CommunityPost> hydrated = <String, CommunityPost>{};
+          final List<String> missingIds = <String>[];
+          for (final id in matchedIds) {
+            final cached = findPost(id);
+            if (cached != null) {
+              hydrated[id] = cached;
+            } else {
+              missingIds.add(id);
+            }
+          }
+          if (missingIds.isNotEmpty) {
+            final page = await _fetchPostsPage(
+              client: client,
+              targetUserId: _resolveUserId(),
+              offset: 0,
+              limit: missingIds.length,
+              postIds: missingIds,
+            );
+            for (final post in page.posts) {
+              hydrated[post.id] = post;
+            }
+          }
+          return matchedIds
+              .map((id) => hydrated[id])
+              .whereType<CommunityPost>()
+              .toList(growable: false);
+        }
+      } catch (e) {
+        debugPrint('[CommunityRepository] searchPostsRemote fallback: $e');
+      }
+    }
+
+    // Local fallback across loaded posts
+    final qLower = cleanQuery?.toLowerCase();
+    return _forYouPosts
+        .where((p) {
+          if (_blockedUsers.contains(p.author.id)) return false;
+          if (cleanTag != null) {
+            final matchesTag =
+                p.tags.any((t) => CommunityTag.normalizeSlug(t) == cleanTag) ||
+                p.body.toLowerCase().contains('#$cleanTag');
+            if (!matchesTag) return false;
+          }
+          if (cleanTopic != null) {
+            final matchesTopic =
+                (p.topic != null &&
+                    CommunityTopic.normalizeSlug(p.topic!) ==
+                        CommunityTopic.normalizeSlug(cleanTopic)) ||
+                p.tags.any(
+                  (t) =>
+                      CommunityTopic.normalizeSlug(t) ==
+                      CommunityTopic.normalizeSlug(cleanTopic),
+                );
+            if (!matchesTopic) return false;
+          }
+          if (cleanTicker != null) {
+            final matchesTicker =
+                p.tickers.any(
+                  (t) =>
+                      t.replaceFirst(RegExp(r'^\$+'), '').toUpperCase() ==
+                      cleanTicker,
+                ) ||
+                p.body.toUpperCase().contains('\$$cleanTicker');
+            if (!matchesTicker) return false;
+          }
+          if (qLower != null) {
+            final hay =
+                '${p.body} ${p.author.displayName} ${p.author.handle} ${p.tags.join(' ')} ${p.tickers.join(' ')}'
+                    .toLowerCase();
+            if (!hay.contains(qLower)) return false;
+          }
+          return true;
+        })
+        .skip(offset)
+        .take(limit)
+        .toList(growable: false);
+  }
+
+  /// Fetches cached OpenGraph metadata for an external HTTPS URL via the
+  /// `fetch-link-preview` Supabase Edge Function (deduplicated in memory).
+  Future<CommunityLinkPreview?> fetchLinkPreview(String rawUrl) async {
+    final String trimmed = rawUrl.trim();
+    final Uri? uri = Uri.tryParse(trimmed);
+    if (uri == null ||
+        uri.scheme.toLowerCase() != 'https' ||
+        uri.host.trim().isEmpty) {
+      return null;
+    }
+    final String normalized = uri.toString();
+    if (_linkPreviewCache.containsKey(normalized)) {
+      return _linkPreviewCache[normalized];
+    }
+    final Future<CommunityLinkPreview?>? existing =
+        _inFlightLinkPreviews[normalized];
+    if (existing != null) return existing;
+
+    final Future<CommunityLinkPreview?> task = () async {
+      if (!SupabaseConfig.isConfigured) {
+        final fallback = CommunityLinkPreview(
+          title: uri.host,
+          domain: uri.host,
+          url: normalized,
+        );
+        _linkPreviewCache[normalized] = fallback;
+        return fallback;
+      }
+      try {
+        final client = SupabaseConfig.client!;
+        final FunctionResponse res = await client.functions.invoke(
+          'fetch-link-preview',
+          body: <String, dynamic>{'url': normalized},
+        );
+        final dynamic data = res.data;
+        if (data is Map) {
+          final map = Map<String, dynamic>.from(data);
+          final preview = CommunityLinkPreview.fromJson(<String, dynamic>{
+            ...map,
+            'url': map['url'] ?? normalized,
+          });
+          _linkPreviewCache[normalized] = preview;
+          return preview;
+        }
+      } catch (e) {
+        debugPrint('[CommunityRepository] fetchLinkPreview skipped: $e');
+      }
+      _linkPreviewCache[normalized] = null;
+      return null;
+    }();
+
+    _inFlightLinkPreviews[normalized] = task;
+    try {
+      return await task;
+    } finally {
+      _inFlightLinkPreviews.remove(normalized);
     }
   }
 
@@ -590,6 +1323,7 @@ class CommunityRepository extends ChangeNotifier {
       _initRealtime();
       subscribeToRealtimeNotifications();
       unawaited(fetchTopicsFromSupabase());
+      unawaited(fetchTagsFromSupabase());
       if (hydrated && _forYouPosts.isNotEmpty) {
         // Stale-while-revalidate: keep showing the cached feed immediately,
         // surface any newly published posts via the "X new posts" pill instead
@@ -626,6 +1360,8 @@ class CommunityRepository extends ChangeNotifier {
     if (!isVisible) {
       _newPostsPollTimer?.cancel();
       _newPostsPollTimer = null;
+      _countersPollTimer?.cancel();
+      _countersPollTimer = null;
       return;
     }
     if (_newPostsWatchers > 0 && _newPostsPollTimer == null) {
@@ -698,6 +1434,8 @@ class CommunityRepository extends ChangeNotifier {
     if (_newPostsWatchers == 0) {
       _newPostsPollTimer?.cancel();
       _newPostsPollTimer = null;
+      _countersPollTimer?.cancel();
+      _countersPollTimer = null;
     }
   }
 
@@ -717,6 +1455,18 @@ class CommunityRepository extends ChangeNotifier {
         return;
       }
       unawaited(checkForNewPosts());
+      unawaited(syncVisiblePostCounters());
+    });
+    // Safety net so counters never stay stale for minutes while Realtime is
+    // connected: a compact counters-only RPC every 45s while the feed is visible.
+    _countersPollTimer?.cancel();
+    _countersPollTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+      if (_disposed || _newPostsWatchers <= 0) {
+        _countersPollTimer?.cancel();
+        _countersPollTimer = null;
+        return;
+      }
+      if (!AppVisibility.instance.isVisible || _isLoading) return;
       unawaited(syncVisiblePostCounters());
     });
   }
@@ -839,6 +1589,39 @@ class CommunityRepository extends ChangeNotifier {
   static const String feedBroadcastPostDeletedEvent = 'post_deleted';
   static const String feedBroadcastPostUpdatedEvent = 'post_updated';
 
+  /// Lightweight ping sent whenever someone likes, comments on, or reposts a
+  /// post so every other viewer refreshes that single post's counters live.
+  static const String feedBroadcastPostEngagementEvent = 'post_engagement';
+
+  final Set<String> _pendingCounterSyncIds = <String>{};
+  Timer? _counterSyncTimer;
+  Timer? _countersPollTimer;
+
+  /// Coalesces engagement signals (broadcast pings, live notifications) into a
+  /// single bounded counters RPC for just the affected posts.
+  @visibleForTesting
+  void scheduleTargetedCounterSync(String postId) {
+    final String id = postId.trim();
+    if (_disposed || id.isEmpty || !SupabaseConfig.isConfigured) return;
+    _pendingCounterSyncIds.add(id);
+    _counterSyncTimer?.cancel();
+    _counterSyncTimer = Timer(const Duration(milliseconds: 600), () {
+      _counterSyncTimer = null;
+      if (_disposed || _pendingCounterSyncIds.isEmpty) return;
+      final Set<String> ids = Set<String>.of(_pendingCounterSyncIds);
+      _pendingCounterSyncIds.clear();
+      unawaited(syncVisiblePostCounters(onlyIds: ids));
+    });
+  }
+
+  void _broadcastEngagement(String postId) {
+    if (postId.isEmpty) return;
+    _broadcastFeedEvent(
+      event: feedBroadcastPostEngagementEvent,
+      payload: <String, dynamic>{'id': postId},
+    );
+  }
+
   /// Processes a lightweight Realtime Broadcast ping on `community:feed_updates`
   /// (replacing unfiltered `postgres_changes` WAL fanout on `community_posts`).
   @visibleForTesting
@@ -853,6 +1636,10 @@ class CommunityRepository extends ChangeNotifier {
         : Map<String, dynamic>.from(payload);
     if (event == feedBroadcastPostUpdatedEvent) {
       _schedulePostContentSync();
+      return;
+    }
+    if (event == feedBroadcastPostEngagementEvent) {
+      scheduleTargetedCounterSync(record['id']?.toString() ?? '');
       return;
     }
     final String rawEventType =
@@ -1226,7 +2013,7 @@ class CommunityRepository extends ChangeNotifier {
   /// Refreshes live engagement counters (`likes`, `comments`, `reposts`,
   /// `views`, `is_pinned`, visibility) for cached feed posts in bounded
   /// batches using the compact `community_posts_counters_sync` RPC.
-  Future<bool> syncVisiblePostCounters() async {
+  Future<bool> syncVisiblePostCounters({Set<String>? onlyIds}) async {
     if (_disposed ||
         !SupabaseConfig.isConfigured ||
         (_forYouPosts.isEmpty && _bookmarkedPosts.isEmpty)) {
@@ -1235,7 +2022,7 @@ class CommunityRepository extends ChangeNotifier {
     final List<CommunityPost> cachedPosts = <CommunityPost>[
       ..._forYouPosts,
       ..._bookmarkedPosts,
-    ];
+    ].where((p) => onlyIds == null || onlyIds.contains(p.id)).toList();
     final Set<String> requestedIds = cachedPosts
         .map((p) => p.id)
         .where(_isUuid)
@@ -1691,20 +2478,41 @@ class CommunityRepository extends ChangeNotifier {
     if (client == null) return const <CommunityComment>[];
     final targetUserId = _resolveUserId();
     try {
-      dynamic query = client
-          .from('community_comments')
-          .select(
-            'id, post_id, author_id, parent_id, body, created_at, likes_count, '
-            'profiles!community_comments_author_id_fkey(id, handle, display_name, avatar_url, bio, role, verified, subscription_tier)',
-          )
-          .eq('post_id', postId);
-      if (commentIds != null && commentIds.isNotEmpty) {
-        query = query.inFilter('id', commentIds);
-      } else if (afterCreatedAt != null) {
-        query = query.gt('created_at', afterCreatedAt.toUtc().toIso8601String());
+      dynamic res;
+      try {
+        dynamic query = client
+            .from('community_comments')
+            .select(
+              'id, post_id, author_id, parent_id, body, created_at, edited_at, is_pinned, deleted_at, likes_count, '
+              'profiles!community_comments_author_id_fkey(id, handle, display_name, avatar_url, bio, role, verified, subscription_tier)',
+            )
+            .eq('post_id', postId);
+        if (commentIds != null && commentIds.isNotEmpty) {
+          query = query.inFilter('id', commentIds);
+        } else if (afterCreatedAt != null) {
+          query = query.gt('created_at', afterCreatedAt.toUtc().toIso8601String());
+        }
+        res = await query.order('created_at', ascending: true).limit(120);
+      } on PostgrestException catch (error) {
+        if (error.code != '42703' && error.code != 'PGRST204') rethrow;
+        dynamic query = client
+            .from('community_comments')
+            .select(
+              'id, post_id, author_id, parent_id, body, created_at, likes_count, '
+              'profiles!community_comments_author_id_fkey(id, handle, display_name, avatar_url, bio, role, verified, subscription_tier)',
+            )
+            .eq('post_id', postId);
+        if (commentIds != null && commentIds.isNotEmpty) {
+          query = query.inFilter('id', commentIds);
+        } else if (afterCreatedAt != null) {
+          query = query.gt('created_at', afterCreatedAt.toUtc().toIso8601String());
+        }
+        res = await query.order('created_at', ascending: true).limit(120);
       }
-      final res = await query.order('created_at', ascending: true).limit(120);
-      final rows = (res as List).whereType<Map<String, dynamic>>().toList();
+      final rows = (res as List)
+          .whereType<Map<String, dynamic>>()
+          .where((r) => r['deleted_at'] == null)
+          .toList();
       if (rows.isEmpty) return const <CommunityComment>[];
 
       final fetchedIds = rows
@@ -1789,6 +2597,8 @@ class CommunityRepository extends ChangeNotifier {
             createdAt:
                 DateTime.tryParse(row['created_at']?.toString() ?? '') ??
                 DateTime.now(),
+            editedAt: DateTime.tryParse(row['edited_at']?.toString() ?? ''),
+            isPinned: row['is_pinned'] == true,
             likes: isLiked && serverLikes == 0 ? 1 : serverLikes,
             liked: isLiked,
             userReaction: userRx,
@@ -2120,6 +2930,15 @@ class CommunityRepository extends ChangeNotifier {
               );
             },
           )
+          .onBroadcast(
+            event: feedBroadcastPostEngagementEvent,
+            callback: (Map<String, dynamic> payload) {
+              handleBroadcastPostEvent(
+                event: feedBroadcastPostEngagementEvent,
+                payload: payload,
+              );
+            },
+          )
         ..subscribe((status, [error]) {
           if (_disposed) return;
           final bool nowConnected =
@@ -2169,6 +2988,109 @@ class CommunityRepository extends ChangeNotifier {
       'community_post_attachments(kind, url, title, ref_id), '
       'community_polls(id, question, expires_at, community_poll_options(id, option_text, votes_count))';
 
+  static const String _postSelectColumnsRich =
+      'id, author_id, body, created_at, is_pinned, is_public, tickers, tags, topic, '
+      'updated_at, sentiment, video_url, quoted_post_id, link_preview, reply_audience, '
+      'scheduled_for, publish_status, content_warning, is_nfa_disclosed, '
+      'thread_root_id, thread_position, '
+      'quoted_discussion_id, quoted_discussion_reply_id, promoted_discussion_id, '
+      'likes_count, comments_count, reposts_count, views_count, moderation_status, '
+      'profiles!community_posts_author_id_fkey(id, handle, display_name, avatar_url, bio, role, experience_level, trading_style, location, website, avg_hold_duration, primary_market, top_strategy, risk_mantra, verified, win_rate, followers_count, following_count, posts_count, subscription_tier), '
+      'community_post_trade_setups(ticker, side, entry, exit_price, stop_loss, target1, instrument_type, catalyst, timeframe, r_multiple), '
+      'community_post_attachments(kind, url, title, ref_id, alt_text, sort_order), '
+      'community_polls(id, question, expires_at, allow_multiple, community_poll_options(id, option_text, votes_count))';
+
+  bool _preferRichPostSelect = true;
+
+  static CommunitySentiment? _parseSentimentField(dynamic raw) {
+    final String? val = raw?.toString().trim().toLowerCase();
+    if (val == null || val.isEmpty) return null;
+    for (final s in CommunitySentiment.values) {
+      if (s.name == val) return s;
+    }
+    return null;
+  }
+
+  static CommunityReplyAudience _parseReplyAudienceField(dynamic raw) {
+    final String? val = raw?.toString().trim().toLowerCase();
+    if (val == null || val.isEmpty) return CommunityReplyAudience.everyone;
+    for (final a in CommunityReplyAudience.values) {
+      if (a.name == val) return a;
+    }
+    return CommunityReplyAudience.everyone;
+  }
+
+  static CommunityTradeSetup? _parseTradeSetupField(dynamic rawSetups) {
+    Map<String, dynamic>? s;
+    if (rawSetups is Map<String, dynamic>) {
+      s = rawSetups;
+    } else if (rawSetups is List && rawSetups.isNotEmpty) {
+      s = rawSetups.first as Map<String, dynamic>;
+    }
+    if (s == null) return null;
+    return CommunityTradeSetup(
+      ticker: s['ticker'] as String? ?? '',
+      side: (s['side']?.toString().toUpperCase() == 'SHORT') ? 'SHORT' : 'LONG',
+      entry: s['entry']?.toString() ?? '0.0',
+      exit: s['exit_price']?.toString(),
+      stopLoss: s['stop_loss']?.toString(),
+      target: s['target1']?.toString(),
+      rMultiple: s['r_multiple']?.toString(),
+      instrumentType: s['instrument_type']?.toString(),
+      catalyst: s['catalyst']?.toString(),
+      timeframe: s['timeframe']?.toString(),
+    );
+  }
+
+  static CommunityPoll? _parsePollField(
+    dynamic rawPoll, {
+    Set<String> userVotedOptionIds = const <String>{},
+  }) {
+    if (rawPoll == null) return null;
+    final pMap = (rawPoll is List && rawPoll.isNotEmpty)
+        ? rawPoll.first as Map<String, dynamic>
+        : (rawPoll is Map<String, dynamic> ? rawPoll : null);
+    if (pMap == null) return null;
+    final pollId = pMap['id']?.toString() ?? '';
+    final rawOptions = pMap['community_poll_options'] as List? ?? const [];
+    final options = <CommunityPollOption>[];
+    final votedIndices = <int>[];
+    for (int i = 0; i < rawOptions.length; i++) {
+      final opt = rawOptions[i] as Map<String, dynamic>;
+      final optId = opt['id']?.toString() ?? '';
+      final text = opt['option_text']?.toString() ?? '';
+      final votes = (opt['votes_count'] as num?)?.toInt() ?? 0;
+      if (userVotedOptionIds.contains(optId)) {
+        votedIndices.add(i);
+      }
+      options.add(CommunityPollOption(id: optId, text: text, votes: votes));
+    }
+    return CommunityPoll(
+      id: pollId,
+      question: pMap['question'] as String? ?? '',
+      options: options,
+      expiresAt: DateTime.tryParse(pMap['expires_at']?.toString() ?? ''),
+      votedOptionIndex: votedIndices.isNotEmpty ? votedIndices.first : null,
+      votedOptionIndices: votedIndices,
+      allowMultiple: pMap['allow_multiple'] == true,
+    );
+  }
+
+  Future<dynamic> _runPostsSelect(
+    SupabaseClient client,
+    Future<dynamic> Function(String columns) execute,
+  ) async {
+    if (_preferRichPostSelect) {
+      try {
+        return await execute(_postSelectColumnsRich);
+      } on PostgrestException catch (error) {
+        if (error.code != '42703' && error.code != 'PGRST204') rethrow;
+        _preferRichPostSelect = false;
+      }
+    }
+    return execute(_postSelectColumns);
+  }
+
   Future<
     ({
       List<CommunityPost> posts,
@@ -2187,43 +3109,44 @@ class CommunityRepository extends ChangeNotifier {
   }) async {
     final scopedAuthorId = authorId?.trim() ?? '';
     final bool hasValidUserId = _isUuid(targetUserId);
-    final dynamic res;
-    if (postIds != null && postIds.isNotEmpty) {
-      final base = client
-          .from('community_posts')
-          .select(_postSelectColumns)
-          .inFilter('id', postIds);
-      final filtered = hasValidUserId
-          ? base.or('is_public.eq.true,author_id.eq.$targetUserId')
-          : base.eq('is_public', true);
-      res = await filtered
-          .order('created_at', ascending: false)
-          .range(offset, offset + limit - 1);
-    } else if (scopedAuthorId.isEmpty) {
-      final base = client.from('community_posts').select(_postSelectColumns);
-      final filtered = hasValidUserId
-          ? base.or('is_public.eq.true,author_id.eq.$targetUserId')
-          : base.eq('is_public', true);
-      res = await filtered
-          .order('created_at', ascending: false)
-          .range(offset, offset + limit - 1);
-    } else if (scopedAuthorId == targetUserId) {
-      res = await client
-          .from('community_posts')
-          .select(_postSelectColumns)
-          .eq('author_id', scopedAuthorId)
-          .order('created_at', ascending: false)
-          .range(offset, offset + limit - 1);
-    } else {
-      res = await client
-          .from('community_posts')
-          .select(_postSelectColumns)
-          .eq('author_id', scopedAuthorId)
-          .eq('is_public', true)
-          .eq('moderation_status', 'approved')
-          .order('created_at', ascending: false)
-          .range(offset, offset + limit - 1);
-    }
+    final dynamic res = await _runPostsSelect(client, (String selectCols) {
+      if (postIds != null && postIds.isNotEmpty) {
+        final base = client
+            .from('community_posts')
+            .select(selectCols)
+            .inFilter('id', postIds);
+        final filtered = hasValidUserId
+            ? base.or('is_public.eq.true,author_id.eq.$targetUserId')
+            : base.eq('is_public', true);
+        return filtered
+            .order('created_at', ascending: false)
+            .range(offset, offset + limit - 1);
+      } else if (scopedAuthorId.isEmpty) {
+        final base = client.from('community_posts').select(selectCols);
+        final filtered = hasValidUserId
+            ? base.or('is_public.eq.true,author_id.eq.$targetUserId')
+            : base.eq('is_public', true);
+        return filtered
+            .order('created_at', ascending: false)
+            .range(offset, offset + limit - 1);
+      } else if (scopedAuthorId == targetUserId) {
+        return client
+            .from('community_posts')
+            .select(selectCols)
+            .eq('author_id', scopedAuthorId)
+            .order('created_at', ascending: false)
+            .range(offset, offset + limit - 1);
+      } else {
+        return client
+            .from('community_posts')
+            .select(selectCols)
+            .eq('author_id', scopedAuthorId)
+            .eq('is_public', true)
+            .eq('moderation_status', 'approved')
+            .order('created_at', ascending: false)
+            .range(offset, offset + limit - 1);
+      }
+    });
 
     final rawRows = (res as List)
         .whereType<Map<String, dynamic>>()
@@ -2259,7 +3182,7 @@ class CommunityRepository extends ChangeNotifier {
     final Map<String, Set<String>> allPostReactions = <String, Set<String>>{};
     final Set<String> bookmarkedPostIds = <String>{};
     final Set<String> repostedPostIds = <String>{};
-    final Map<String, String> userPollVotes = <String, String>{};
+    final Map<String, Set<String>> userPollVotes = <String, Set<String>>{};
 
     if (pagePostIds.isNotEmpty) {
       try {
@@ -2375,7 +3298,9 @@ class CommunityRepository extends ChangeNotifier {
         for (final item in votesRes as List) {
           final pId = item['poll_id']?.toString();
           final oId = item['option_id']?.toString();
-          if (pId != null && oId != null) userPollVotes[pId] = oId;
+          if (pId != null && oId != null) {
+            (userPollVotes[pId] ??= <String>{}).add(oId);
+          }
         }
       } catch (e) {
         debugPrint('[CommunityRepository] Error fetching poll votes: $e');
@@ -2404,25 +3329,9 @@ class CommunityRepository extends ChangeNotifier {
         isFollowing: _followedAuthorIds.contains(authorId),
       );
 
-      CommunityTradeSetup? setup;
-      final rawSetups = row['community_post_trade_setups'];
-      Map<String, dynamic>? s;
-      if (rawSetups is Map<String, dynamic>) {
-        s = rawSetups;
-      } else if (rawSetups is List && rawSetups.isNotEmpty) {
-        s = rawSetups.first as Map<String, dynamic>;
-      }
-      if (s != null) {
-        setup = CommunityTradeSetup(
-          ticker: s['ticker'] as String? ?? '',
-          side: (s['side']?.toString().toUpperCase() == 'SHORT')
-              ? 'SHORT'
-              : 'LONG',
-          entry: s['entry']?.toString() ?? '0.0',
-          stopLoss: s['stop_loss']?.toString(),
-          target: s['target1']?.toString(),
-        );
-      }
+      CommunityTradeSetup? setup = _parseTradeSetupField(
+        row['community_post_trade_setups'],
+      );
 
       final List<String> imageUrls = <String>[];
       AppWritingPostAttachment? attachment;
@@ -2509,59 +3418,48 @@ class CommunityRepository extends ChangeNotifier {
         }
       }
 
-      CommunityPoll? poll;
-      final rawPoll = row['community_polls'];
-      if (rawPoll != null) {
-        final pMap = (rawPoll is List && rawPoll.isNotEmpty)
-            ? rawPoll.first as Map<String, dynamic>
-            : (rawPoll is Map<String, dynamic> ? rawPoll : null);
-        if (pMap != null) {
-          final pollId = pMap['id']?.toString() ?? '';
-          final rawOptions =
-              pMap['community_poll_options'] as List? ?? const [];
-          final options = <CommunityPollOption>[];
-          int? userVotedIndex;
-          final userVotedOptionId = userPollVotes[pollId];
-          for (int i = 0; i < rawOptions.length; i++) {
-            final opt = rawOptions[i] as Map<String, dynamic>;
-            final optId = opt['id']?.toString() ?? '';
-            final text = opt['option_text']?.toString() ?? '';
-            final votes = (opt['votes_count'] as num?)?.toInt() ?? 0;
-            if (userVotedOptionId == optId) {
-              userVotedIndex = i;
-            }
-            options.add(
-              CommunityPollOption(id: optId, text: text, votes: votes),
-            );
-          }
-          poll = CommunityPoll(
-            id: pollId,
-            question: pMap['question'] as String? ?? '',
-            options: options,
-            expiresAt: DateTime.tryParse(pMap['expires_at']?.toString() ?? ''),
-            votedOptionIndex: userVotedIndex,
-            votedOptionIndices: userVotedIndex != null
-                ? [userVotedIndex]
-                : const [],
-          );
-        }
-      }
+      final CommunityPoll? poll = _parsePollField(
+        row['community_polls'],
+        userVotedOptionIds:
+            userPollVotes[((row['community_polls'] is List &&
+                        (row['community_polls'] as List).isNotEmpty)
+                    ? ((row['community_polls'] as List).first as Map)['id']
+                    : (row['community_polls'] is Map
+                          ? (row['community_polls'] as Map)['id']
+                          : null))
+                ?.toString()] ??
+            const <String>{},
+      );
 
       final ({String body, String? quotedId, String? videoUrl}) parsedBody =
           _extractQuotedPostRef(row['body'] as String? ?? '');
-      if (parsedBody.quotedId != null && parsedBody.quotedId!.isNotEmpty) {
-        quotedPostIdsByPostId[postId] = parsedBody.quotedId!;
+      final String? structuredQuotedId =
+          row['quoted_post_id']?.toString().trim().isNotEmpty == true
+          ? row['quoted_post_id'].toString().trim()
+          : parsedBody.quotedId;
+      if (structuredQuotedId != null && structuredQuotedId.isNotEmpty) {
+        quotedPostIdsByPostId[postId] = structuredQuotedId;
       }
+      final String? structuredVideoUrl =
+          row['video_url']?.toString().trim().isNotEmpty == true
+          ? row['video_url'].toString().trim()
+          : parsedBody.videoUrl;
+      final CommunityLinkPreview? parsedLinkPreview =
+          CommunityLinkPreview.fromJson(row['link_preview']);
+      final DateTime? updatedAt = DateTime.tryParse(
+        row['updated_at']?.toString() ?? '',
+      );
+      final DateTime createdAt =
+          DateTime.tryParse(row['created_at']?.toString() ?? '') ??
+          DateTime.now();
 
       posts.add(
         CommunityPost(
           id: postId,
           author: author,
           body: parsedBody.body,
-          createdAt:
-              DateTime.tryParse(row['created_at']?.toString() ?? '') ??
-              DateTime.now(),
-          updatedAt: DateTime.tryParse(row['updated_at']?.toString() ?? ''),
+          createdAt: createdAt,
+          updatedAt: updatedAt,
           isPinned: row['is_pinned'] as bool? ?? false,
           isPublic: row['is_public'] as bool? ?? false,
           tickers:
@@ -2574,10 +3472,49 @@ class CommunityRepository extends ChangeNotifier {
               ? row['topic'].toString().trim()
               : null,
           tradeSetup: setup,
+          linkPreview: parsedLinkPreview,
           imageUrl: imageUrls.isNotEmpty ? imageUrls.first : null,
           imageUrls: imageUrls,
           audioAttachment: audioAttachment,
-          videoUrl: parsedBody.videoUrl,
+          videoUrl: structuredVideoUrl,
+          quotedDiscussionId:
+              row['quoted_discussion_id']?.toString().trim().isNotEmpty == true
+              ? row['quoted_discussion_id'].toString().trim()
+              : null,
+          quotedDiscussionReplyId:
+              row['quoted_discussion_reply_id']?.toString().trim().isNotEmpty ==
+                  true
+              ? row['quoted_discussion_reply_id'].toString().trim()
+              : null,
+          promotedDiscussionId:
+              row['promoted_discussion_id']?.toString().trim().isNotEmpty ==
+                  true
+              ? row['promoted_discussion_id'].toString().trim()
+              : null,
+          sentiment: _parseSentimentField(row['sentiment']),
+          replyAudience: _parseReplyAudienceField(row['reply_audience']),
+          scheduledFor: DateTime.tryParse(
+            row['scheduled_for']?.toString() ?? '',
+          ),
+          publishStatus:
+              row['publish_status']?.toString().trim().isNotEmpty == true
+              ? row['publish_status'].toString().trim()
+              : 'published',
+          contentWarning:
+              row['content_warning']?.toString().trim().isNotEmpty == true
+              ? row['content_warning'].toString().trim()
+              : null,
+          isNfaDisclosed: row['is_nfa_disclosed'] == true,
+          threadRootId: row['thread_root_id']?.toString(),
+          threadPosition: (row['thread_position'] as num?)?.toInt() ?? 0,
+          isEdited:
+              updatedAt != null &&
+              updatedAt.difference(createdAt).inSeconds > 15,
+          editedAt:
+              updatedAt != null &&
+                  updatedAt.difference(createdAt).inSeconds > 15
+              ? updatedAt
+              : null,
           attachment: attachment,
           poll: poll,
           likes: (row['likes_count'] as num?)?.toInt() ?? 0,
@@ -2626,18 +3563,33 @@ class CommunityRepository extends ChangeNotifier {
     final Map<String, List<CommunityComment>> pageComments = {};
     if (includeComments && pagePostIds.isNotEmpty) {
       try {
-        final commentsRes = await client
-            .from('community_comments')
-            .select(
-              'id, post_id, author_id, parent_id, body, created_at, likes_count, '
-              'profiles!community_comments_author_id_fkey(id, handle, display_name, avatar_url, bio, role, verified, subscription_tier)',
-            )
-            .inFilter('post_id', pagePostIds)
-            .order('created_at', ascending: true)
-            .limit(300);
+        dynamic commentsRes;
+        try {
+          commentsRes = await client
+              .from('community_comments')
+              .select(
+                'id, post_id, author_id, parent_id, body, created_at, edited_at, is_pinned, deleted_at, likes_count, '
+                'profiles!community_comments_author_id_fkey(id, handle, display_name, avatar_url, bio, role, verified, subscription_tier)',
+              )
+              .inFilter('post_id', pagePostIds)
+              .order('created_at', ascending: true)
+              .limit(300);
+        } on PostgrestException catch (error) {
+          if (error.code != '42703' && error.code != 'PGRST204') rethrow;
+          commentsRes = await client
+              .from('community_comments')
+              .select(
+                'id, post_id, author_id, parent_id, body, created_at, likes_count, '
+                'profiles!community_comments_author_id_fkey(id, handle, display_name, avatar_url, bio, role, verified, subscription_tier)',
+              )
+              .inFilter('post_id', pagePostIds)
+              .order('created_at', ascending: true)
+              .limit(300);
+        }
 
         final commentRows = (commentsRes as List)
             .whereType<Map<String, dynamic>>()
+            .where((r) => r['deleted_at'] == null)
             .toList();
         final commentIds = commentRows
             .map((r) => r['id']?.toString() ?? '')
@@ -2792,6 +3744,8 @@ class CommunityRepository extends ChangeNotifier {
               createdAt:
                   DateTime.tryParse(row['created_at']?.toString() ?? '') ??
                   DateTime.now(),
+              editedAt: DateTime.tryParse(row['edited_at']?.toString() ?? ''),
+              isPinned: row['is_pinned'] == true,
               likes: effectiveLikes,
               liked: isLiked,
               userReaction: userRx,
@@ -4366,6 +5320,11 @@ class CommunityRepository extends ChangeNotifier {
     _newPostsWatchers = 0;
     _newPostsPollTimer?.cancel();
     _newPostsPollTimer = null;
+    _countersPollTimer?.cancel();
+    _countersPollTimer = null;
+    _counterSyncTimer?.cancel();
+    _counterSyncTimer = null;
+    _pendingCounterSyncIds.clear();
     _realtimeDebounceTimer?.cancel();
     _postContentSyncTimer?.cancel();
     _postContentSyncTimer = null;
@@ -5514,6 +6473,7 @@ class CommunityRepository extends ChangeNotifier {
             .eq('post_id', postId)
             .eq('user_id', actor);
       }
+      _broadcastEngagement(postId);
       return true;
     } catch (error) {
       if (existingPost != null) {
@@ -5621,6 +6581,7 @@ class CommunityRepository extends ChangeNotifier {
                 'user_id': targetUserId,
                 'created_at': DateTime.now().toIso8601String(),
               });
+              _broadcastEngagement(postId);
             } catch (e) {
               debugPrint('[CommunityRepository] repost insert error: $e');
             }
@@ -5633,6 +6594,7 @@ class CommunityRepository extends ChangeNotifier {
                   .delete()
                   .eq('post_id', postId)
                   .eq('user_id', targetUserId);
+              _broadcastEngagement(postId);
             } catch (e) {
               debugPrint('[CommunityRepository] repost delete error: $e');
             }
@@ -5888,6 +6850,7 @@ class CommunityRepository extends ChangeNotifier {
               if (parentId != null && _isUuid(parentId)) 'parent_id': parentId,
             });
           }
+          _broadcastEngagement(postId);
         }
       } catch (e) {
         _commentsByPost[postId] = _removeCommentRecursive(
@@ -6250,6 +7213,7 @@ class CommunityRepository extends ChangeNotifier {
     List<String> tags = const <String>[],
     String? topic,
     CommunityTradeSetup? tradeSetup,
+    CommunityLinkPreview? linkPreview,
     String? imageUrl,
     List<String> imageUrls = const <String>[],
     String? videoUrl,
@@ -6257,10 +7221,15 @@ class CommunityRepository extends ChangeNotifier {
     AppWritingPostAttachment? attachment,
     CommunityPoll? poll,
     CommunityPost? quoted,
+    CommunityDiscussionSummary? quotedDiscussion,
     CommunitySentiment? sentiment,
     CommunityReplyAudience replyAudience = CommunityReplyAudience.everyone,
     bool isDeskAlert = false,
     DateTime? scheduledFor,
+    String? contentWarning,
+    bool isNfaDisclosed = false,
+    String? threadRootId,
+    int threadPosition = 0,
     required CommunityAuthor author,
   }) async {
     RecordAccess.requireService();
@@ -6279,15 +7248,23 @@ class CommunityRepository extends ChangeNotifier {
         : 'post_${DateTime.now().millisecondsSinceEpoch}';
     final normalizedTopic =
         topic != null && topic.trim().isNotEmpty ? topic.trim() : null;
+    final bool isScheduled =
+        scheduledFor != null && scheduledFor.isAfter(DateTime.now());
+    final String? normalizedWarning =
+        contentWarning != null && contentWarning.trim().isNotEmpty
+        ? contentWarning.trim()
+        : null;
     final post = CommunityPost(
       id: newId,
       author: author,
       body: body,
       createdAt: DateTime.now(),
+      isPublic: !isScheduled,
       tickers: tickers,
       tags: tags,
       topic: normalizedTopic,
       tradeSetup: tradeSetup,
+      linkPreview: linkPreview,
       imageUrl: imageUrl,
       imageUrls: imageUrls.isNotEmpty
           ? imageUrls
@@ -6297,13 +7274,37 @@ class CommunityRepository extends ChangeNotifier {
       attachment: attachment,
       poll: poll,
       quoted: quoted,
+      quotedDiscussionId: quotedDiscussion?.id,
+      quotedDiscussionReplyId: quotedDiscussion?.quotedReplyId,
+      quotedDiscussion: quotedDiscussion,
       sentiment: sentiment,
       replyAudience: replyAudience,
       isDeskAlert: isDeskAlert,
       scheduledFor: scheduledFor,
+      publishStatus: isScheduled ? 'scheduled' : 'published',
+      contentWarning: normalizedWarning,
+      isNfaDisclosed: isNfaDisclosed,
+      threadRootId: threadRootId,
+      threadPosition: threadPosition,
       moderationStatus: 'approved',
       views: 1,
     );
+    for (final rawTag in tags) {
+      final display = CommunityTag.sanitizeDisplayName(rawTag);
+      final slug = display.toLowerCase();
+      if (slug.length >= 2) {
+        final existing = _tagsBySlug[slug];
+        _tagsBySlug[slug] = existing == null
+            ? CommunityTag(slug: slug, displayName: display, usageCount: 1)
+            : CommunityTag(
+                slug: existing.slug,
+                displayName: existing.displayName,
+                category: existing.category,
+                usageCount: existing.usageCount + 1,
+                isFeatured: existing.isFeatured,
+              );
+      }
+    }
     _locallyCreatedPostIds.add(newId);
     _forYouPosts = <CommunityPost>[post, ..._forYouPosts];
     _followingPosts = <CommunityPost>[post, ..._followingPosts];
@@ -6664,22 +7665,35 @@ class CommunityRepository extends ChangeNotifier {
     final actor =
         SupabaseConfig.client?.auth.currentUser?.id ?? currentAuthor.id;
     final existing = _commentsByPost[postId];
+    final post = loadPostById(postId);
 
     // Recursively locate the comment anywhere in the tree (top-level or reply)
     final comment = existing != null
         ? _findCommentRecursive(existing, commentId)
         : null;
 
-    if (comment != null && comment.author.id != actor) {
-      throw StateError('Only the author can delete this comment.');
+    final bool isCommentAuthor = comment != null && comment.author.id == actor;
+    final bool isPostAuthor = post != null && post.author.id == actor;
+    if (comment != null && !isCommentAuthor && !isPostAuthor) {
+      throw StateError(
+        'Only the author can delete this comment (comment or post owner required).',
+      );
     }
 
     if (SupabaseConfig.isConfigured) {
-      await OwnedRecordWriter().delete(
-        'community_comments',
-        commentId,
-        ownerColumn: 'author_id',
-      );
+      if (isCommentAuthor) {
+        await OwnedRecordWriter().delete(
+          'community_comments',
+          commentId,
+          ownerColumn: 'author_id',
+        );
+      } else {
+        await SupabaseConfig.client!
+            .from('community_comments')
+            .delete()
+            .eq('id', commentId)
+            .eq('post_id', postId);
+      }
     } else if (comment == null) {
       throw StateError('This comment is no longer available.');
     }
@@ -6714,6 +7728,134 @@ class CommunityRepository extends ChangeNotifier {
         _schedulePersistCache();
         if (!_disposed) notifyListeners();
       }
+    }
+  }
+
+  /// Edits a comment's body (comment author only).
+  Future<void> editComment(
+    String postId,
+    String commentId,
+    String newBody,
+  ) async {
+    RecordAccess.requireService();
+    final String clean = newBody.trim();
+    if (clean.isEmpty) throw ArgumentError('Comment cannot be empty.');
+    final actor =
+        SupabaseConfig.client?.auth.currentUser?.id ?? currentAuthor.id;
+    final existing = _commentsByPost[postId];
+    final comment = existing != null
+        ? _findCommentRecursive(existing, commentId)
+        : null;
+    if (comment != null && comment.author.id != actor) {
+      throw StateError('Only the author can edit this comment.');
+    }
+    final DateTime now = DateTime.now();
+
+    if (SupabaseConfig.isConfigured && _isUuid(commentId)) {
+      final client = SupabaseConfig.client!;
+      try {
+        await client
+            .from('community_comments')
+            .update(<String, dynamic>{
+              'body': clean,
+              'edited_at': now.toUtc().toIso8601String(),
+            })
+            .eq('id', commentId)
+            .eq('author_id', actor);
+      } on PostgrestException catch (error) {
+        if (error.code != '42703' && error.code != 'PGRST204') rethrow;
+        await client
+            .from('community_comments')
+            .update(<String, dynamic>{'body': clean})
+            .eq('id', commentId)
+            .eq('author_id', actor);
+      }
+    }
+
+    if (existing != null) {
+      CommunityComment updateNode(CommunityComment c) {
+        if (c.id == commentId) {
+          return c.copyWith(body: clean, editedAt: now);
+        }
+        if (c.replies.isEmpty) return c;
+        return c.copyWith(
+          replies: c.replies.map(updateNode).toList(growable: false),
+        );
+      }
+
+      final updated = existing.map(updateNode).toList(growable: false);
+      _commentsByPost = Map<String, List<CommunityComment>>.from(
+        _commentsByPost,
+      )..[postId] = updated;
+      unawaited(
+        StaleCacheStore.write(
+          '$_commentsCacheNamespacePrefix$postId',
+          actor: actor,
+          data: CommunityCacheCodec.encodeCommentsBounded(updated),
+        ),
+      );
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  /// Toggles pinning a top-level comment on a post (post author only).
+  Future<void> togglePinComment(String postId, String commentId) async {
+    RecordAccess.requireService();
+    final actor =
+        SupabaseConfig.client?.auth.currentUser?.id ?? currentAuthor.id;
+    final post = loadPostById(postId);
+    if (post != null && post.author.id != actor) {
+      throw StateError('Only the post author can pin a comment.');
+    }
+    final existing = _commentsByPost[postId];
+    final target = existing != null
+        ? _findCommentRecursive(existing, commentId)
+        : null;
+    if (target == null) return;
+    final bool nextPinned = !target.isPinned;
+
+    if (SupabaseConfig.isConfigured && _isUuid(commentId)) {
+      final client = SupabaseConfig.client!;
+      if (nextPinned) {
+        for (final c in existing ?? const <CommunityComment>[]) {
+          if (c.isPinned && c.id != commentId && _isUuid(c.id)) {
+            try {
+              await client
+                  .from('community_comments')
+                  .update(<String, dynamic>{'is_pinned': false})
+                  .eq('id', c.id);
+            } catch (_) {}
+          }
+        }
+      }
+      await client
+          .from('community_comments')
+          .update(<String, dynamic>{'is_pinned': nextPinned})
+          .eq('id', commentId);
+    }
+
+    if (existing != null) {
+      final updated = existing
+          .map(
+            (c) => c.id == commentId
+                ? c.copyWith(isPinned: nextPinned)
+                : (nextPinned && c.isPinned
+                      ? c.copyWith(isPinned: false)
+                      : c),
+          )
+          .toList(growable: false);
+      final resorted = buildCommunityCommentTree(updated);
+      _commentsByPost = Map<String, List<CommunityComment>>.from(
+        _commentsByPost,
+      )..[postId] = resorted;
+      unawaited(
+        StaleCacheStore.write(
+          '$_commentsCacheNamespacePrefix$postId',
+          actor: actor,
+          data: CommunityCacheCodec.encodeCommentsBounded(resorted),
+        ),
+      );
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -6784,6 +7926,8 @@ class CommunityRepository extends ChangeNotifier {
     bool clearTopic = false,
     CommunityTradeSetup? tradeSetup,
     bool clearTradeSetup = false,
+    CommunityLinkPreview? linkPreview,
+    bool clearLinkPreview = false,
     AppWritingPostAttachment? attachment,
     bool clearAttachment = false,
     CommunityPoll? poll,
@@ -6797,6 +7941,11 @@ class CommunityRepository extends ChangeNotifier {
     CommunityAudioAttachment? audioAttachment,
     bool clearAudioAttachment = false,
     CommunityReplyAudience? replyAudience,
+    DateTime? scheduledFor,
+    bool clearScheduledFor = false,
+    String? contentWarning,
+    bool clearContentWarning = false,
+    bool? isNfaDisclosed,
     List<String>? imageUrls,
   }) async {
     RecordAccess.requireService();
@@ -6813,16 +7962,22 @@ class CommunityRepository extends ChangeNotifier {
     final String? effectiveVideoUrl = clearVideoUrl
         ? null
         : (videoUrl ?? existing.videoUrl);
-    final StringBuffer bodyBuf = StringBuffer(newBody);
-    if (effectiveVideoUrl != null && effectiveVideoUrl.trim().isNotEmpty) {
-      bodyBuf.write('\n\nVideo: ${effectiveVideoUrl.trim()}');
-    }
-    if (effectiveQuoted != null) {
-      bodyBuf.write(
-        '\n\nQuoted post: /community?post=${Uri.encodeQueryComponent(effectiveQuoted.id)}',
-      );
-    }
-    final String persistedBody = bodyBuf.toString();
+    final CommunitySentiment? effectiveSentiment = clearSentiment
+        ? null
+        : (sentiment ?? existing.sentiment);
+    final CommunityLinkPreview? effectiveLinkPreview = clearLinkPreview
+        ? null
+        : (linkPreview ?? existing.linkPreview);
+    final String? effectiveWarning = clearContentWarning
+        ? null
+        : (contentWarning ?? existing.contentWarning);
+    final DateTime? effectiveScheduledFor = clearScheduledFor
+        ? null
+        : (scheduledFor ?? existing.scheduledFor);
+    final bool effectiveNfa = isNfaDisclosed ?? existing.isNfaDisclosed;
+    final CommunityReplyAudience effectiveReplyAudience =
+        replyAudience ?? existing.replyAudience;
+
     final removedAttachmentUrls = <String>{
       if (imageUrls != null)
         ...existing.effectiveImageUrls.toSet().difference(imageUrls.toSet()),
@@ -6831,34 +7986,94 @@ class CommunityRepository extends ChangeNotifier {
       await (() async {
         try {
           final client = SupabaseConfig.client!;
-          final updatePayload = <String, dynamic>{
-            'body': persistedBody,
+          final String? quotedId =
+              effectiveQuoted != null && _isUuid(effectiveQuoted.id)
+              ? effectiveQuoted.id
+              : null;
+          final String? cleanVideo =
+              effectiveVideoUrl != null && effectiveVideoUrl.trim().isNotEmpty
+              ? effectiveVideoUrl.trim()
+              : null;
+          final String? cleanWarning =
+              effectiveWarning != null && effectiveWarning.trim().isNotEmpty
+              ? effectiveWarning.trim()
+              : null;
+          final bool isFutureSchedule =
+              effectiveScheduledFor != null &&
+              effectiveScheduledFor.isAfter(DateTime.now());
+
+          final richPayload = <String, dynamic>{
+            'body': newBody,
             'tickers': ?tickers,
             'tags': ?tags,
             if (clearTopic)
               'topic': null
             else if (topic != null)
               'topic': topic.trim().isEmpty ? null : topic.trim(),
-            'updated_at': DateTime.now().toIso8601String(),
+            'sentiment': effectiveSentiment?.name,
+            'video_url': cleanVideo,
+            'quoted_post_id': quotedId,
+            'link_preview': effectiveLinkPreview?.toJson(),
+            'reply_audience': effectiveReplyAudience.name,
+            'content_warning': cleanWarning,
+            'is_nfa_disclosed': effectiveNfa,
+            if (scheduledFor != null || clearScheduledFor) ...<String, dynamic>{
+              'scheduled_for': isFutureSchedule
+                  ? effectiveScheduledFor.toUtc().toIso8601String()
+                  : null,
+              'publish_status': isFutureSchedule ? 'scheduled' : 'published',
+              'is_public': !isFutureSchedule,
+              'visibility': isFutureSchedule ? 'private' : 'public',
+            },
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
           };
           try {
             await client
                 .from('community_posts')
-                .update(updatePayload)
+                .update(richPayload)
                 .eq('id', postId)
                 .eq('author_id', actor)
                 .select('id')
                 .single();
           } catch (_) {
-            final fallback = Map<String, dynamic>.of(updatePayload)
-              ..remove('topic');
-            await client
-                .from('community_posts')
-                .update(fallback)
-                .eq('id', postId)
-                .eq('author_id', actor)
-                .select('id')
-                .single();
+            final StringBuffer bodyBuf = StringBuffer(newBody);
+            if (cleanVideo != null) {
+              bodyBuf.write('\n\nVideo: $cleanVideo');
+            }
+            if (effectiveQuoted != null) {
+              bodyBuf.write(
+                '\n\nQuoted post: /community?post=${Uri.encodeQueryComponent(effectiveQuoted.id)}',
+              );
+            }
+            final legacyPayload = <String, dynamic>{
+              'body': bodyBuf.toString(),
+              'tickers': ?tickers,
+              'tags': ?tags,
+              if (clearTopic)
+                'topic': null
+              else if (topic != null)
+                'topic': topic.trim().isEmpty ? null : topic.trim(),
+              'updated_at': DateTime.now().toUtc().toIso8601String(),
+            };
+            try {
+              await client
+                  .from('community_posts')
+                  .update(legacyPayload)
+                  .eq('id', postId)
+                  .eq('author_id', actor)
+                  .select('id')
+                  .single();
+            } catch (_) {
+              final fallback = Map<String, dynamic>.of(legacyPayload)
+                ..remove('topic');
+              await client
+                  .from('community_posts')
+                  .update(fallback)
+                  .eq('id', postId)
+                  .eq('author_id', actor)
+                  .select('id')
+                  .single();
+            }
           }
 
           if (tradeSetup != null) {
@@ -6866,19 +8081,152 @@ class CommunityRepository extends ChangeNotifier {
             if (entry == null || !entry.isFinite || entry <= 0) {
               throw StateError('Enter a valid entry price.');
             }
-            await client.from('community_post_trade_setups').upsert({
+            final Map<String, dynamic> richSetup = <String, dynamic>{
               'post_id': postId,
               'ticker': tradeSetup.ticker,
               'side': tradeSetup.side.toLowerCase(),
               'entry': entry,
               'stop_loss': double.tryParse(tradeSetup.stopLoss ?? ''),
               'target1': double.tryParse(tradeSetup.target ?? ''),
-            }, onConflict: 'post_id');
+              'exit_price': double.tryParse(tradeSetup.exit ?? ''),
+              'instrument_type': tradeSetup.instrumentType?.trim(),
+              'catalyst': tradeSetup.catalyst?.trim(),
+              'timeframe': tradeSetup.timeframe?.trim(),
+              'r_multiple': tradeSetup.rMultiple?.trim(),
+            };
+            try {
+              await client
+                  .from('community_post_trade_setups')
+                  .upsert(richSetup, onConflict: 'post_id');
+            } catch (_) {
+              await client.from('community_post_trade_setups').upsert({
+                'post_id': postId,
+                'ticker': tradeSetup.ticker,
+                'side': tradeSetup.side.toLowerCase(),
+                'entry': entry,
+                'stop_loss': double.tryParse(tradeSetup.stopLoss ?? ''),
+                'target1': double.tryParse(tradeSetup.target ?? ''),
+              }, onConflict: 'post_id');
+            }
           } else if (clearTradeSetup) {
             await client
                 .from('community_post_trade_setups')
                 .delete()
                 .eq('post_id', postId);
+          }
+
+          // Persist poll edits in-place, preserving existing poll & option
+          // UUIDs so existing community_poll_votes are never wiped.
+          if (clearPoll) {
+            await client
+                .from('community_polls')
+                .delete()
+                .eq('post_id', postId);
+          } else if (poll != null) {
+            final existingPollRows = await client
+                .from('community_polls')
+                .select('id')
+                .eq('post_id', postId);
+            final String? existingPollId =
+                (existingPollRows as List).isNotEmpty
+                ? (existingPollRows.first as Map)['id']?.toString()
+                : null;
+            final String pollId =
+                existingPollId ??
+                (_isUuid(poll.id) ? poll.id : const Uuid().v4());
+            final Map<String, dynamic> pollPayload = <String, dynamic>{
+              'question': poll.question,
+              'allow_multiple': poll.allowMultiple,
+              'expires_at': (poll.expiresAt ??
+                      DateTime.now().add(const Duration(hours: 24)))
+                  .toUtc()
+                  .toIso8601String(),
+            };
+            if (existingPollId != null) {
+              try {
+                await client
+                    .from('community_polls')
+                    .update(pollPayload)
+                    .eq('id', pollId);
+              } catch (_) {
+                final fallback = Map<String, dynamic>.of(pollPayload)
+                  ..remove('allow_multiple');
+                await client
+                    .from('community_polls')
+                    .update(fallback)
+                    .eq('id', pollId);
+              }
+              final existingOptRows = await client
+                  .from('community_poll_options')
+                  .select('id, option_text')
+                  .eq('poll_id', pollId);
+              final Set<String> existingOptIds = (existingOptRows as List)
+                  .whereType<Map>()
+                  .map((r) => r['id']?.toString() ?? '')
+                  .where((id) => id.isNotEmpty)
+                  .toSet();
+              final Set<String> keptOptIds = <String>{};
+              for (int i = 0; i < poll.options.length; i++) {
+                final opt = poll.options[i];
+                if (existingOptIds.contains(opt.id)) {
+                  keptOptIds.add(opt.id);
+                  await client
+                      .from('community_poll_options')
+                      .update(<String, dynamic>{
+                        'option_text': opt.text,
+                        'position': i,
+                      })
+                      .eq('id', opt.id);
+                } else {
+                  final newOptId =
+                      _isUuid(opt.id) ? opt.id : const Uuid().v4();
+                  keptOptIds.add(newOptId);
+                  await client.from('community_poll_options').insert({
+                    'id': newOptId,
+                    'poll_id': pollId,
+                    'option_text': opt.text,
+                    'position': i,
+                    'votes_count': 0,
+                  });
+                }
+              }
+              final removedOptIds = existingOptIds.difference(keptOptIds);
+              if (removedOptIds.isNotEmpty) {
+                await client
+                    .from('community_poll_options')
+                    .delete()
+                    .eq('poll_id', pollId)
+                    .inFilter('id', removedOptIds.toList());
+              }
+            } else {
+              try {
+                await client.from('community_polls').insert({
+                  'id': pollId,
+                  'post_id': postId,
+                  ...pollPayload,
+                });
+              } catch (_) {
+                final fallback = Map<String, dynamic>.of(pollPayload)
+                  ..remove('allow_multiple');
+                await client.from('community_polls').insert({
+                  'id': pollId,
+                  'post_id': postId,
+                  ...fallback,
+                });
+              }
+              await client.from('community_poll_options').insert([
+                for (int i = 0; i < poll.options.length; i++)
+                  {
+                    'id': _isUuid(poll.options[i].id)
+                        ? poll.options[i].id
+                        : const Uuid().v4(),
+                    'poll_id': pollId,
+                    'option_text': poll.options[i].text,
+                    'position': i,
+                    'votes_count': 0,
+                  },
+              ]);
+            }
           }
           if (imageUrls != null) {
             final rows = await client
@@ -7022,6 +8370,8 @@ class CommunityRepository extends ChangeNotifier {
       clearTopic: clearTopic,
       tradeSetup: tradeSetup,
       clearTradeSetup: clearTradeSetup,
+      linkPreview: linkPreview,
+      clearLinkPreview: clearLinkPreview,
       attachment: attachment,
       clearAttachment: clearAttachment,
       poll: poll,
@@ -7035,6 +8385,11 @@ class CommunityRepository extends ChangeNotifier {
       audioAttachment: audioAttachment,
       clearAudioAttachment: clearAudioAttachment,
       replyAudience: replyAudience,
+      scheduledFor: scheduledFor,
+      clearScheduledFor: clearScheduledFor,
+      contentWarning: contentWarning,
+      clearContentWarning: clearContentWarning,
+      isNfaDisclosed: isNfaDisclosed,
       imageUrls: imageUrls,
     );
     _followingPosts = _editPostInList(
@@ -7047,6 +8402,8 @@ class CommunityRepository extends ChangeNotifier {
       clearTopic: clearTopic,
       tradeSetup: tradeSetup,
       clearTradeSetup: clearTradeSetup,
+      linkPreview: linkPreview,
+      clearLinkPreview: clearLinkPreview,
       attachment: attachment,
       clearAttachment: clearAttachment,
       poll: poll,
@@ -7060,6 +8417,11 @@ class CommunityRepository extends ChangeNotifier {
       audioAttachment: audioAttachment,
       clearAudioAttachment: clearAudioAttachment,
       replyAudience: replyAudience,
+      scheduledFor: scheduledFor,
+      clearScheduledFor: clearScheduledFor,
+      contentWarning: contentWarning,
+      clearContentWarning: clearContentWarning,
+      isNfaDisclosed: isNfaDisclosed,
       imageUrls: imageUrls,
     );
     _signalPosts = _editPostInList(
@@ -7072,6 +8434,8 @@ class CommunityRepository extends ChangeNotifier {
       clearTopic: clearTopic,
       tradeSetup: tradeSetup,
       clearTradeSetup: clearTradeSetup,
+      linkPreview: linkPreview,
+      clearLinkPreview: clearLinkPreview,
       attachment: attachment,
       clearAttachment: clearAttachment,
       poll: poll,
@@ -7085,6 +8449,11 @@ class CommunityRepository extends ChangeNotifier {
       audioAttachment: audioAttachment,
       clearAudioAttachment: clearAudioAttachment,
       replyAudience: replyAudience,
+      scheduledFor: scheduledFor,
+      clearScheduledFor: clearScheduledFor,
+      contentWarning: contentWarning,
+      clearContentWarning: clearContentWarning,
+      isNfaDisclosed: isNfaDisclosed,
       imageUrls: imageUrls,
     );
     _bookmarkedPosts = _editPostInList(
@@ -7097,6 +8466,8 @@ class CommunityRepository extends ChangeNotifier {
       clearTopic: clearTopic,
       tradeSetup: tradeSetup,
       clearTradeSetup: clearTradeSetup,
+      linkPreview: linkPreview,
+      clearLinkPreview: clearLinkPreview,
       attachment: attachment,
       clearAttachment: clearAttachment,
       poll: poll,
@@ -7110,6 +8481,11 @@ class CommunityRepository extends ChangeNotifier {
       audioAttachment: audioAttachment,
       clearAudioAttachment: clearAudioAttachment,
       replyAudience: replyAudience,
+      scheduledFor: scheduledFor,
+      clearScheduledFor: clearScheduledFor,
+      contentWarning: contentWarning,
+      clearContentWarning: clearContentWarning,
+      isNfaDisclosed: isNfaDisclosed,
       imageUrls: imageUrls,
     );
     final CommunityPost? editedPost = _forYouPosts
@@ -7216,6 +8592,8 @@ class CommunityRepository extends ChangeNotifier {
     bool clearTopic = false,
     CommunityTradeSetup? tradeSetup,
     bool clearTradeSetup = false,
+    CommunityLinkPreview? linkPreview,
+    bool clearLinkPreview = false,
     AppWritingPostAttachment? attachment,
     bool clearAttachment = false,
     CommunityPoll? poll,
@@ -7229,10 +8607,18 @@ class CommunityRepository extends ChangeNotifier {
     CommunityAudioAttachment? audioAttachment,
     bool clearAudioAttachment = false,
     CommunityReplyAudience? replyAudience,
+    DateTime? scheduledFor,
+    bool clearScheduledFor = false,
+    String? contentWarning,
+    bool clearContentWarning = false,
+    bool? isNfaDisclosed,
     List<String>? imageUrls,
   }) {
     return list.map((p) {
       if (p.id != id) return p;
+      final bool isFutureSchedule =
+          !clearScheduledFor &&
+          (scheduledFor ?? p.scheduledFor)?.isAfter(DateTime.now()) == true;
       return p.copyWith(
         body: newBody,
         tickers: tickers,
@@ -7241,6 +8627,8 @@ class CommunityRepository extends ChangeNotifier {
         clearTopic: clearTopic,
         tradeSetup: tradeSetup,
         clearTradeSetup: clearTradeSetup,
+        linkPreview: linkPreview,
+        clearLinkPreview: clearLinkPreview,
         attachment: attachment,
         clearAttachment: clearAttachment,
         poll: poll,
@@ -7254,6 +8642,14 @@ class CommunityRepository extends ChangeNotifier {
         audioAttachment: audioAttachment,
         clearAudioAttachment: clearAudioAttachment,
         replyAudience: replyAudience,
+        scheduledFor: scheduledFor,
+        clearScheduledFor: clearScheduledFor,
+        publishStatus: (scheduledFor != null || clearScheduledFor)
+            ? (isFutureSchedule ? 'scheduled' : 'published')
+            : null,
+        contentWarning: contentWarning,
+        clearContentWarning: clearContentWarning,
+        isNfaDisclosed: isNfaDisclosed,
         imageUrls: imageUrls,
         isEdited: true,
         editedAt: DateTime.now(),
@@ -7373,6 +8769,92 @@ class CommunityRepository extends ChangeNotifier {
         }
       } catch (e) {
         debugPrint('[CommunityRepository] votePoll error: $e');
+      }
+    }
+  }
+
+  /// Submits a batch of selected option indices for a multi-select poll.
+  void votePollMultiple(String postId, List<int> optionIndices) {
+    final Set<int> uniqueSorted = optionIndices.toSet();
+    if (uniqueSorted.isEmpty) return;
+
+    CommunityPoll? targetPoll;
+    List<CommunityPollOption> chosenOptions = const <CommunityPollOption>[];
+    Set<int> previousIndices = const <int>{};
+
+    _forYouPosts = _forYouPosts.map((p) {
+      if (p.id != postId || p.poll == null) return p;
+      final poll = p.poll!;
+      if (!poll.allowMultiple) return p;
+      previousIndices = poll.votedOptionIndices.toSet();
+      final validNext = uniqueSorted
+          .where((idx) => idx >= 0 && idx < poll.options.length)
+          .toList()
+        ..sort();
+      if (validNext.isEmpty) return p;
+      final updatedOptions = List<CommunityPollOption>.from(poll.options);
+      for (final oldIdx in previousIndices) {
+        if (!validNext.contains(oldIdx) &&
+            oldIdx >= 0 &&
+            oldIdx < updatedOptions.length) {
+          final opt = updatedOptions[oldIdx];
+          updatedOptions[oldIdx] = opt.copyWith(
+            votes: (opt.votes - 1).clamp(0, 999999),
+          );
+        }
+      }
+      for (final newIdx in validNext) {
+        if (!previousIndices.contains(newIdx)) {
+          final opt = updatedOptions[newIdx];
+          updatedOptions[newIdx] = opt.copyWith(votes: opt.votes + 1);
+        }
+      }
+      final updatedPoll = poll.copyWith(
+        options: updatedOptions,
+        votedOptionIndices: validNext,
+        votedOptionIndex: validNext.first,
+      );
+      targetPoll = updatedPoll;
+      chosenOptions = [for (final idx in validNext) updatedOptions[idx]];
+      return p.copyWith(poll: updatedPoll);
+    }).toList();
+
+    if (targetPoll == null) return;
+    _followingPosts = _followingPosts
+        .map((p) => p.id == postId ? p.copyWith(poll: targetPoll) : p)
+        .toList();
+    _signalPosts = _signalPosts
+        .map((p) => p.id == postId ? p.copyWith(poll: targetPoll) : p)
+        .toList();
+    _bookmarkedPosts = _bookmarkedPosts
+        .map((p) => p.id == postId ? p.copyWith(poll: targetPoll) : p)
+        .toList();
+    _schedulePersistCache();
+    notifyListeners();
+
+    if (SupabaseConfig.isConfigured && _isUuid(targetPoll!.id)) {
+      final client = SupabaseConfig.client!;
+      final currentUserId = _resolveUserId();
+      if (_isUuid(currentUserId)) {
+        final rows = <Map<String, dynamic>>[
+          for (final opt in chosenOptions)
+            if (_isUuid(opt.id))
+              <String, dynamic>{
+                'poll_id': targetPoll!.id,
+                'option_id': opt.id,
+                'user_id': currentUserId,
+              },
+        ];
+        if (rows.isNotEmpty) {
+          unawaited(
+            client
+                .from('community_poll_votes')
+                .upsert(rows, onConflict: 'poll_id,option_id,user_id')
+                .catchError((e) {
+                  debugPrint('[CommunityRepository] votePollMultiple error: $e');
+                }),
+          );
+        }
       }
     }
   }
@@ -7541,12 +9023,15 @@ class CommunityRepository extends ChangeNotifier {
     if (!SupabaseConfig.isConfigured) return cached;
     try {
       final client = SupabaseConfig.client!;
-      final res = await client
-          .from('community_posts')
-          .select(_postSelectColumns)
-          .eq('id', postId)
-          .maybeSingle();
-      if (res != null) {
+      final dynamic res = await _runPostsSelect(
+        client,
+        (String cols) => client
+            .from('community_posts')
+            .select(cols)
+            .eq('id', postId)
+            .maybeSingle(),
+      );
+      if (res is Map<String, dynamic>) {
         final row = res;
         final authorProfile = row['profiles'] as Map<String, dynamic>?;
         final authorId = row['author_id']?.toString() ?? '';
@@ -7567,25 +9052,9 @@ class CommunityRepository extends ChangeNotifier {
           authorProfile: authorProfile,
           isFollowing: _followedAuthorIds.contains(authorId),
         );
-        CommunityTradeSetup? setup;
-        final rawSetups = row['community_post_trade_setups'];
-        Map<String, dynamic>? s;
-        if (rawSetups is Map<String, dynamic>) {
-          s = rawSetups;
-        } else if (rawSetups is List && rawSetups.isNotEmpty) {
-          s = rawSetups.first as Map<String, dynamic>;
-        }
-        if (s != null) {
-          setup = CommunityTradeSetup(
-            ticker: s['ticker'] as String? ?? '',
-            side: (s['side']?.toString().toUpperCase() == 'SHORT')
-                ? 'SHORT'
-                : 'LONG',
-            entry: s['entry']?.toString() ?? '0.0',
-            stopLoss: s['stop_loss']?.toString(),
-            target: s['target1']?.toString(),
-          );
-        }
+        CommunityTradeSetup? setup = _parseTradeSetupField(
+          row['community_post_trade_setups'],
+        );
         final List<String> imageUrls = <String>[];
         AppWritingPostAttachment? attachment;
         CommunityAudioAttachment? audioAttachment;
@@ -7670,56 +9139,64 @@ class CommunityRepository extends ChangeNotifier {
             }
           }
         }
-        CommunityPoll? poll;
+        final Set<String> userVotedOptionIds = <String>{};
         final rawPoll = row['community_polls'];
-        if (rawPoll != null) {
-          final pMap = (rawPoll is List && rawPoll.isNotEmpty)
-              ? rawPoll.first as Map<String, dynamic>
-              : (rawPoll is Map<String, dynamic> ? rawPoll : null);
-          if (pMap != null) {
-            final pollId = pMap['id']?.toString() ?? '';
-            final rawOptions =
-                pMap['community_poll_options'] as List? ?? const [];
-            final options = <CommunityPollOption>[];
-            for (final opt in rawOptions) {
-              final oMap = opt as Map<String, dynamic>;
-              options.add(
-                CommunityPollOption(
-                  id: oMap['id']?.toString() ?? '',
-                  text: oMap['option_text']?.toString() ?? '',
-                  votes: (oMap['votes_count'] as num?)?.toInt() ?? 0,
-                ),
-              );
+        final String? fetchedPollId =
+            (rawPoll is List && rawPoll.isNotEmpty && rawPoll.first is Map)
+            ? (rawPoll.first as Map)['id']?.toString()
+            : (rawPoll is Map ? rawPoll['id']?.toString() : null);
+        if (fetchedPollId != null &&
+            fetchedPollId.isNotEmpty &&
+            currentAuthId != null &&
+            currentAuthId.isNotEmpty) {
+          try {
+            final votesRes = await client
+                .from('community_poll_votes')
+                .select('option_id')
+                .eq('poll_id', fetchedPollId)
+                .eq('user_id', currentAuthId);
+            for (final v in (votesRes as List).whereType<Map>()) {
+              final oid = v['option_id']?.toString();
+              if (oid != null && oid.isNotEmpty) userVotedOptionIds.add(oid);
             }
-            poll = CommunityPoll(
-              id: pollId,
-              question: pMap['question'] as String? ?? '',
-              options: options,
-              expiresAt: DateTime.tryParse(
-                pMap['expires_at']?.toString() ?? '',
-              ),
-            );
-          }
+          } catch (_) {}
         }
+        final CommunityPoll? poll = _parsePollField(
+          rawPoll,
+          userVotedOptionIds: userVotedOptionIds,
+        );
         final ({String body, String? quotedId, String? videoUrl}) parsedBody =
             _extractQuotedPostRef(row['body'] as String? ?? '');
+        final String? structuredQuotedId =
+            row['quoted_post_id']?.toString().trim().isNotEmpty == true
+            ? row['quoted_post_id'].toString().trim()
+            : parsedBody.quotedId;
         CommunityPost? quotedPost;
-        if (parsedBody.quotedId != null && parsedBody.quotedId!.isNotEmpty) {
-          quotedPost = findPost(parsedBody.quotedId!);
-          if (quotedPost == null && _isUuid(parsedBody.quotedId!)) {
+        if (structuredQuotedId != null && structuredQuotedId.isNotEmpty) {
+          quotedPost = findPost(structuredQuotedId);
+          if (quotedPost == null && _isUuid(structuredQuotedId)) {
             final fetched = await _fetchMinimalQuotedPosts(client, <String>{
-              parsedBody.quotedId!,
+              structuredQuotedId,
             });
-            quotedPost = fetched[parsedBody.quotedId!];
+            quotedPost = fetched[structuredQuotedId];
           }
         }
+        final String? structuredVideoUrl =
+            row['video_url']?.toString().trim().isNotEmpty == true
+            ? row['video_url'].toString().trim()
+            : parsedBody.videoUrl;
+        final DateTime createdAt =
+            DateTime.tryParse(row['created_at']?.toString() ?? '') ??
+            DateTime.now();
+        final DateTime? updatedAt = DateTime.tryParse(
+          row['updated_at']?.toString() ?? '',
+        );
         final post = CommunityPost(
           id: postId,
           author: author,
           body: parsedBody.body,
-          createdAt:
-              DateTime.tryParse(row['created_at']?.toString() ?? '') ??
-              DateTime.now(),
+          createdAt: createdAt,
+          updatedAt: updatedAt,
           isPinned: row['is_pinned'] as bool? ?? false,
           isPublic: row['is_public'] as bool? ?? false,
           tickers:
@@ -7732,10 +9209,49 @@ class CommunityRepository extends ChangeNotifier {
               ? row['topic'].toString().trim()
               : null,
           tradeSetup: setup,
+          linkPreview: CommunityLinkPreview.fromJson(row['link_preview']),
           imageUrl: imageUrls.isNotEmpty ? imageUrls.first : null,
           imageUrls: imageUrls,
           audioAttachment: audioAttachment,
-          videoUrl: parsedBody.videoUrl,
+          videoUrl: structuredVideoUrl,
+          quotedDiscussionId:
+              row['quoted_discussion_id']?.toString().trim().isNotEmpty == true
+              ? row['quoted_discussion_id'].toString().trim()
+              : null,
+          quotedDiscussionReplyId:
+              row['quoted_discussion_reply_id']?.toString().trim().isNotEmpty ==
+                  true
+              ? row['quoted_discussion_reply_id'].toString().trim()
+              : null,
+          promotedDiscussionId:
+              row['promoted_discussion_id']?.toString().trim().isNotEmpty ==
+                  true
+              ? row['promoted_discussion_id'].toString().trim()
+              : null,
+          sentiment: _parseSentimentField(row['sentiment']),
+          replyAudience: _parseReplyAudienceField(row['reply_audience']),
+          scheduledFor: DateTime.tryParse(
+            row['scheduled_for']?.toString() ?? '',
+          ),
+          publishStatus:
+              row['publish_status']?.toString().trim().isNotEmpty == true
+              ? row['publish_status'].toString().trim()
+              : 'published',
+          contentWarning:
+              row['content_warning']?.toString().trim().isNotEmpty == true
+              ? row['content_warning'].toString().trim()
+              : null,
+          isNfaDisclosed: row['is_nfa_disclosed'] == true,
+          threadRootId: row['thread_root_id']?.toString(),
+          threadPosition: (row['thread_position'] as num?)?.toInt() ?? 0,
+          isEdited:
+              updatedAt != null &&
+              updatedAt.difference(createdAt).inSeconds > 15,
+          editedAt:
+              updatedAt != null &&
+                  updatedAt.difference(createdAt).inSeconds > 15
+              ? updatedAt
+              : null,
           attachment: attachment,
           poll: poll,
           quoted: quotedPost,
@@ -8500,6 +10016,28 @@ class CommunityRepository extends ChangeNotifier {
               _notifications.insert(0, item);
               _schedulePersistCache();
               notifyListeners();
+
+              // A like/comment/reply/repost/quote notification means this post's
+              // counters just changed: refresh them now instead of waiting for
+              // the next poll so the feed matches the notification.
+              final String? engagedPostId = item.postId?.trim().isNotEmpty == true
+                  ? item.postId
+                  : (item.targetKind == 'post' ? item.targetId : null);
+              if (engagedPostId != null && engagedPostId.isNotEmpty) {
+                scheduleTargetedCounterSync(engagedPostId);
+              }
+
+              // A discussion reply / accepted-answer / mention / share event
+              // means the discussion's live counters and reply list changed:
+              // refresh the active discussions cache immediately.
+              final String? discId = item.discussionId;
+              if (discId != null && discId.isNotEmpty) {
+                final discRepo = CommunityDiscussionsRepositoryScope.active;
+                if (discRepo != null) {
+                  unawaited(discRepo.fetchDiscussionById(discId, force: true));
+                  unawaited(discRepo.loadReplies(discId, force: true));
+                }
+              }
 
               onLiveNotificationReceived?.call(item);
             },
@@ -10389,6 +11927,17 @@ class CommunityRepository extends ChangeNotifier {
     } else {
       _liveRooms = <LiveAudioRoom>[];
     }
+  }
+
+  /// Marks an in-memory feed post as promoted to a Topic Discussion.
+  void linkPostToPromotedDiscussion(String postId, String discussionId) {
+    CommunityPost patch(CommunityPost p) =>
+        p.id == postId ? p.copyWith(promotedDiscussionId: discussionId) : p;
+    _forYouPosts = _forYouPosts.map(patch).toList();
+    _followingPosts = _followingPosts.map(patch).toList();
+    _signalPosts = _signalPosts.map(patch).toList();
+    _schedulePersistCache();
+    notifyListeners();
   }
 
   // -------------------------------------------------------------------------

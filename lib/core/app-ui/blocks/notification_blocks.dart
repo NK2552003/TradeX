@@ -19,6 +19,7 @@ enum NotificationInboxFilter {
   all('All'),
   following('Following'),
   replies('Replies & @'),
+  discussions('Discussions'),
   follows('Follows'),
   live('Live'),
   messages('Messages'),
@@ -34,6 +35,7 @@ enum NotificationInboxFilter {
       all => true,
       following => t.isFollowingAlert,
       replies => t.isReplyOrMention,
+      discussions => t.isDiscussionAlert,
       follows => t.isFollowAlert,
       live => t.isLiveAlert,
       messages => t.isMessageAlert,
@@ -65,6 +67,7 @@ Color _accentForType(CommunityNotificationType type, UiColors colors) {
     CommunityNotificationType.recordLike => colors.bearish,
     CommunityNotificationType.followerSetup ||
     CommunityNotificationType.followerStrategy ||
+    CommunityNotificationType.discussionAcceptedAnswer ||
     CommunityNotificationType.priceAlert ||
     CommunityNotificationType.watchlistMover ||
     CommunityNotificationType.tradeExecution ||
@@ -166,105 +169,197 @@ class _AppLiveNotificationBannerState extends State<AppLiveNotificationBanner>
         : item.label;
     final thumb = item.thumbnailUrl;
 
-    final Widget card = Container(
-      decoration: BoxDecoration(
-        color: colors.surface.withValues(alpha: isDark ? 0.90 : 0.95),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: accent.withValues(alpha: isDark ? 0.36 : 0.28),
+    final bool wide = !context.uiRes.isMobile;
+    final bool hasAction =
+        widget.actionLabel != null && widget.onAction != null;
+    final double bannerRadius = context.sz(theme.radii.xl);
+    final Widget card = Material(
+      type: MaterialType.transparency,
+      child: DefaultTextStyle(
+        style: context.uiText.body.copyWith(
+          color: colors.foreground,
+          decoration: TextDecoration.none,
         ),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.14),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
+        child: Container(
+          decoration: BoxDecoration(
+            color: colors.surface.withValues(alpha: isDark ? 0.92 : 0.96),
+            borderRadius: BorderRadius.circular(bannerRadius),
+            border: Border.all(
+              color: accent.withValues(alpha: isDark ? 0.36 : 0.28),
+            ),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.44 : 0.14),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
+              ),
+            ],
           ),
-        ],
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-            child: Row(
-              children: [
-                _NotificationAvatarBadge(item: item, size: 38),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        headline,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.uiText.bodyStrong.copyWith(
-                          fontSize: 13.5,
-                          color: colors.foreground,
+          child: Stack(
+            children: <Widget>[
+              Positioned.directional(
+                textDirection: Directionality.of(context),
+                start: 0,
+                top: 0,
+                bottom: 0,
+                width: 3.5,
+                child: ColoredBox(color: accent),
+              ),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      context.sp(theme.spacing.md) + 4,
+                      context.sp(theme.spacing.sm) + 2,
+                      context.sp(theme.spacing.sm) + 2,
+                      context.sp(theme.spacing.sm) + 2,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            _NotificationAvatarBadge(
+                              item: item,
+                              size: context.sz(38),
+                            ),
+                            SizedBox(width: context.sp(theme.spacing.sm)),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    headline,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: context.uiText.bodyStrong.copyWith(
+                                      fontSize: context.fs(13.5),
+                                      color: colors.foreground,
+                                    ),
+                                  ),
+                                  SizedBox(height: context.sp(2)),
+                                  Text(
+                                    body,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: context.uiText.caption.copyWith(
+                                      color: colors.foregroundMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (hasAction && wide) ...[
+                              SizedBox(width: context.sp(theme.spacing.sm)),
+                              UiButton(
+                                label: widget.actionLabel!,
+                                size: UiSize.sm,
+                                variant: UiVariant.soft,
+                                rounded: true,
+                                onPressed: () {
+                                  _dismiss();
+                                  widget.onAction!();
+                                },
+                              ),
+                            ] else if (thumb != null && thumb.isNotEmpty) ...[
+                              SizedBox(width: context.sp(theme.spacing.xs)),
+                              ClipRRect(
+                                borderRadius: context.radius(theme.radii.sm),
+                                child: UiRemoteImage(
+                                  url: thumb,
+                                  width: context.sz(38),
+                                  height: context.sz(38),
+                                  fit: BoxFit.cover,
+                                ),
+                              ),
+                            ],
+                            SizedBox(width: context.sp(4)),
+                            UiIconButton(
+                              icon: Icons.close_rounded,
+                              tooltip: 'Dismiss notification',
+                              size: UiSize.xs,
+                              variant: UiVariant.ghost,
+                              onPressed: _dismiss,
+                            ),
+                          ],
                         ),
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        body,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: context.uiText.caption.copyWith(
-                          color: colors.foregroundMuted,
-                        ),
-                      ),
-                    ],
+                        if (hasAction && !wide) ...[
+                          SizedBox(height: context.sp(theme.spacing.sm)),
+                          UiButton(
+                            label: widget.actionLabel!,
+                            size: UiSize.md,
+                            variant: UiVariant.soft,
+                            rounded: true,
+                            expand: true,
+                            expandOnMobile: true,
+                            alignment: Alignment.center,
+                            style: UiButtonStyle(
+                              height: theme.sizes.minTapTarget,
+                            ),
+                            onPressed: () {
+                              _dismiss();
+                              widget.onAction!();
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
-                ),
-                if (widget.actionLabel != null && widget.onAction != null) ...[
-                  const SizedBox(width: 8),
-                  UiButton(
-                    label: widget.actionLabel!,
-                    size: UiSize.xs,
-                    variant: UiVariant.soft,
-                    onPressed: () {
-                      _dismiss();
-                      widget.onAction!();
-                    },
-                  ),
-                ] else if (thumb != null && thumb.isNotEmpty) ...[
-                  const SizedBox(width: 8),
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: UiRemoteImage(
-                      url: thumb,
-                      width: 38,
-                      height: 38,
-                      fit: BoxFit.cover,
+                    borderRadius: BorderRadius.vertical(
+                      bottom: Radius.circular(bannerRadius),
+                    ),
+                    child: AnimatedBuilder(
+                      animation: _progress,
+                      builder: (_, _) => LinearProgressIndicator(
+                        value: (1.0 - _progress.value).clamp(0.0, 1.0),
+                        minHeight: 2.2,
+                        backgroundColor: colors.border.withValues(alpha: 0.25),
+                        valueColor: AlwaysStoppedAnimation<Color>(accent),
+                      ),
                     ),
                   ),
                 ],
-                const SizedBox(width: 2),
-                UiIconButton(
-                  icon: Icons.close_rounded,
-                  tooltip: 'Dismiss notification',
-                  size: UiSize.xs,
-                  variant: UiVariant.ghost,
-                  onPressed: _dismiss,
-                ),
-              ],
-            ),
-          ),
-          ClipRRect(
-            borderRadius: const BorderRadius.vertical(
-              bottom: Radius.circular(20),
-            ),
-            child: AnimatedBuilder(
-              animation: _progress,
-              builder: (_, _) => LinearProgressIndicator(
-                value: (1.0 - _progress.value).clamp(0.0, 1.0),
-                minHeight: 2.2,
-                backgroundColor: colors.border.withValues(alpha: 0.25),
-                valueColor: AlwaysStoppedAnimation<Color>(accent),
               ),
-            ),
+            ],
           ),
-        ],
+        ),
+      ),
+    );
+
+    // Desktop & tablet: float the banner in the top-right corner (clear of the
+    // sidebar) with a gentle slide/fade; phones keep the centered top banner.
+    final Widget banner = ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: wide ? context.sz(400) : 460),
+      child: GestureDetector(
+        onTap: () {
+          _dismiss();
+          widget.onTap();
+        },
+        onPanDown: (_) => _progress.stop(),
+        onPanCancel: () {
+          if (!_dismissed && mounted) _progress.forward();
+        },
+        onVerticalDragEnd: (details) {
+          if ((details.primaryVelocity ?? 0) < -180) {
+            _dismiss();
+          } else if (!_dismissed && mounted) {
+            _progress.forward();
+          }
+        },
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(bannerRadius),
+          child: reducedMotion
+              ? card
+              : BackdropFilter(
+                  filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                  child: card,
+                ),
+        ),
       ),
     );
 
@@ -275,37 +370,32 @@ class _AppLiveNotificationBannerState extends State<AppLiveNotificationBanner>
       child: SafeArea(
         bottom: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: GestureDetector(
-                onTap: () {
-                  _dismiss();
-                  widget.onTap();
-                },
-                onPanDown: (_) => _progress.stop(),
-                onPanCancel: () {
-                  if (!_dismissed && mounted) _progress.forward();
-                },
-                onVerticalDragEnd: (details) {
-                  if ((details.primaryVelocity ?? 0) < -180) {
-                    _dismiss();
-                  } else if (!_dismissed && mounted) {
-                    _progress.forward();
-                  }
-                },
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: reducedMotion
-                      ? card
-                      : BackdropFilter(
-                          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-                          child: card,
-                        ),
-                ),
-              ),
-            ),
+          padding: EdgeInsets.fromLTRB(
+            12,
+            wide ? context.sp(theme.spacing.md) : 8,
+            wide ? context.sp(theme.spacing.md) : 12,
+            0,
+          ),
+          child: Align(
+            alignment: wide ? Alignment.topRight : Alignment.topCenter,
+            child: reducedMotion
+                ? banner
+                : TweenAnimationBuilder<double>(
+                    key: ValueKey<String>(item.id),
+                    tween: Tween<double>(begin: 0, end: 1),
+                    duration: theme.motion.slow,
+                    curve: Curves.easeOutCubic,
+                    builder: (_, t, child) => Opacity(
+                      opacity: t,
+                      child: Transform.translate(
+                        offset: wide
+                            ? Offset(24 * (1 - t), 0)
+                            : Offset(0, -16 * (1 - t)),
+                        child: child,
+                      ),
+                    ),
+                    child: banner,
+                  ),
           ),
         ),
       ),
@@ -599,11 +689,11 @@ class AppNotificationTile extends StatelessWidget {
       );
     } else if (thumb != null && thumb.isNotEmpty) {
       trailing = ClipRRect(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: context.radius(theme.radii.md),
         child: UiRemoteImage(
           url: thumb,
-          width: 44,
-          height: 44,
+          width: context.sz(44),
+          height: context.sz(44),
           fit: BoxFit.cover,
         ),
       );
@@ -617,14 +707,17 @@ class AppNotificationTile extends StatelessWidget {
         onTap: onTap,
         onLongPress: () => _openPeekSheet(context),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 64),
+          constraints: BoxConstraints(minHeight: context.sz(64)),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            padding: EdgeInsets.symmetric(
+              horizontal: context.sp(theme.spacing.md),
+              vertical: context.sp(theme.spacing.sm),
+            ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _NotificationAvatarBadge(item: item, size: 42),
-                const SizedBox(width: 12),
+                _NotificationAvatarBadge(item: item, size: context.sz(42)),
+                SizedBox(width: context.sp(theme.spacing.sm)),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -633,7 +726,7 @@ class AppNotificationTile extends StatelessWidget {
                       Text.rich(
                         TextSpan(
                           style: context.uiText.body.copyWith(
-                            fontSize: 13.5,
+                            fontSize: context.fs(13.5),
                             height: 1.32,
                             color: colors.foreground,
                           ),
@@ -662,7 +755,7 @@ class AppNotificationTile extends StatelessWidget {
                           !bodyText.toLowerCase().contains(
                             item.postSnippet!.trim().toLowerCase(),
                           )) ...[
-                        const SizedBox(height: 3),
+                        SizedBox(height: context.sp(3)),
                         Text(
                           item.postSnippet!.trim(),
                           maxLines: 2,
@@ -672,52 +765,51 @@ class AppNotificationTile extends StatelessWidget {
                           ),
                         ),
                       ],
-                      const SizedBox(height: 4),
-                      Row(
+                      SizedBox(height: context.sp(theme.spacing.xxs)),
+                      Wrap(
+                        spacing: context.sp(theme.spacing.xs),
+                        runSpacing: context.sp(theme.spacing.xxs),
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Text(
                             AppTokens.relativeTime(item.createdAt),
                             style: context.uiText.caption.copyWith(
-                              fontSize: 11.5,
+                              fontSize: context.fs(11.5),
                               color: colors.foregroundSubtle,
                             ),
                           ),
                           if (item.type ==
-                              CommunityNotificationType.liveRoomStarted) ...[
-                            const SizedBox(width: 6),
+                              CommunityNotificationType.liveRoomStarted)
                             const UiBadge(
                               label: 'LIVE',
                               intent: UiIntent.bearish,
                               variant: UiBadgeVariant.solid,
                               size: UiSize.xs,
                             ),
-                          ],
                           if (item.type ==
-                              CommunityNotificationType.security) ...[
-                            const SizedBox(width: 6),
+                              CommunityNotificationType.security)
                             const UiBadge(
                               label: 'SECURITY',
                               intent: UiIntent.bearish,
                               variant: UiBadgeVariant.soft,
                               size: UiSize.xs,
                             ),
-                          ],
                         ],
                       ),
                     ],
                   ),
                 ),
                 if (trailing != null) ...[
-                  const SizedBox(width: 8),
+                  SizedBox(width: context.sp(theme.spacing.xs)),
                   trailing,
                 ],
                 if (isUnread) ...[
-                  const SizedBox(width: 8),
+                  SizedBox(width: context.sp(theme.spacing.xs)),
                   Padding(
-                    padding: const EdgeInsets.only(top: 6),
+                    padding: EdgeInsets.only(top: context.sp(6)),
                     child: Container(
-                      width: 8,
-                      height: 8,
+                      width: context.sz(8),
+                      height: context.sz(8),
                       decoration: BoxDecoration(
                         color: accent,
                         shape: BoxShape.circle,
@@ -1003,10 +1095,10 @@ class _AppNotificationsCenterBodyState
         // Top header toolbar
         Padding(
           padding: EdgeInsets.fromLTRB(
-            14,
-            widget.compactHeader ? 10 : 14,
-            8,
-            6,
+            context.sp(theme.spacing.md),
+            context.sp(widget.compactHeader ? theme.spacing.sm : theme.spacing.md),
+            context.sp(theme.spacing.xs),
+            context.sp(theme.spacing.xs),
           ),
           child: Row(
             children: [
@@ -1018,14 +1110,15 @@ class _AppNotificationsCenterBodyState
                       child: Text(
                         'Notifications',
                         style: context.uiText.bodyStrong.copyWith(
-                          fontSize: widget.compactHeader ? 17 : 20,
+                          fontSize: context.fs(widget.compactHeader ? 17 : 20),
+                          color: colors.foreground,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     if (widget.repository.unreadNotifications > 0) ...[
-                      const SizedBox(width: 8),
+                      SizedBox(width: context.sp(theme.spacing.xs)),
                       UiBadge.count(widget.repository.unreadNotifications),
                     ],
                   ],
@@ -1180,46 +1273,32 @@ class _AppNotificationsCenterBodyState
                         ? 'Allow AlphaJournal in device settings for lock-screen alerts.'
                         : 'Allow notifications in your browser site settings.')
                   : 'Get instant alerts from followed traders, live rooms, and price targets.',
-              action: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  UiButton(
-                    label: _push.status == 'denied'
-                        ? (_push.isNativePlatform ? 'Open settings' : 'Retry')
-                        : 'Enable',
-                    size: UiSize.xs,
-                    variant: UiVariant.primary,
-                    loading: _push.busy,
-                    onPressed: () async {
-                      if (_push.status == 'denied' && _push.isNativePlatform) {
-                        await _push.openSystemNotificationSettings();
-                        return;
-                      }
-                      try {
-                        await _push.enable();
-                      } catch (err) {
-                        if (!context.mounted) return;
-                        UiToast.show(
-                          context,
-                          title: 'Notifications unavailable',
-                          message: err
-                              .toString()
-                              .replaceFirst('Bad state: ', ''),
-                          intent: UiIntent.warning,
-                        );
-                      }
-                    },
-                  ),
-                  const SizedBox(width: 4),
-                  UiIconButton(
-                    icon: Icons.close_rounded,
-                    tooltip: 'Dismiss',
-                    size: UiSize.xs,
-                    variant: UiVariant.ghost,
-                    onPressed: () =>
-                        setState(() => _dismissedPushStrip = true),
-                  ),
-                ],
+              onClose: () => setState(() => _dismissedPushStrip = true),
+              action: UiButton(
+                label: _push.status == 'denied'
+                    ? (_push.isNativePlatform ? 'Open settings' : 'Retry')
+                    : 'Enable',
+                size: UiSize.sm,
+                variant: UiVariant.primary,
+                rounded: true,
+                loading: _push.busy,
+                onPressed: () async {
+                  if (_push.status == 'denied' && _push.isNativePlatform) {
+                    await _push.openSystemNotificationSettings();
+                    return;
+                  }
+                  try {
+                    await _push.enable();
+                  } catch (err) {
+                    if (!context.mounted) return;
+                    UiToast.show(
+                      context,
+                      title: 'Notifications unavailable',
+                      message: err.toString().replaceFirst('Bad state: ', ''),
+                      intent: UiIntent.warning,
+                    );
+                  }
+                },
               ),
             ),
           ),
@@ -1285,11 +1364,16 @@ class _AppNotificationsCenterBodyState
                     children: [
                       for (final (bucketTitle, bucketItems) in buckets) ...[
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
+                          padding: EdgeInsets.fromLTRB(
+                            context.sp(theme.spacing.md),
+                            context.sp(theme.spacing.md),
+                            context.sp(theme.spacing.md),
+                            context.sp(theme.spacing.xxs),
+                          ),
                           child: Text(
                             bucketTitle.toUpperCase(),
                             style: context.uiText.caption.copyWith(
-                              fontSize: 11,
+                              fontSize: context.fs(11),
                               letterSpacing: 0.6,
                               fontWeight: FontWeight.w700,
                               color: colors.foregroundSubtle,
@@ -1341,7 +1425,9 @@ class _AppNotificationsCenterBodyState
                           Divider(
                             height: 1,
                             thickness: 0.5,
-                            indent: 68,
+                            indent: context.sp(theme.spacing.md) +
+                                context.sz(42) +
+                                context.sp(theme.spacing.sm),
                             color: colors.border.withValues(alpha: 0.45),
                           ),
                         ],

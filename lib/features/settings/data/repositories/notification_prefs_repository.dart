@@ -115,8 +115,12 @@ class NotificationPrefsRepositoryImpl implements NotificationPrefsRepository {
     CommunityNotificationType.comment ||
     CommunityNotificationType.reply ||
     CommunityNotificationType.recordComment ||
-    CommunityNotificationType.recordReply => 'comments',
-    CommunityNotificationType.mention => 'mentions',
+    CommunityNotificationType.recordReply ||
+    CommunityNotificationType.discussionReply ||
+    CommunityNotificationType.discussionAcceptedAnswer ||
+    CommunityNotificationType.discussionShared => 'comments',
+    CommunityNotificationType.mention ||
+    CommunityNotificationType.discussionMention => 'mentions',
     CommunityNotificationType.like ||
     CommunityNotificationType.repost ||
     CommunityNotificationType.recordLike => 'likes',

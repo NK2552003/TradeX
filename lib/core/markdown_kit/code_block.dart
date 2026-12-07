@@ -19,6 +19,7 @@ import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/core/app-ui/motion/ai_typing_indicator.dart';
 import 'research/typing_cursor_syntax.dart';
 import 'package:alphajournal/core/markdown_kit/chart_block.dart';
+import 'package:alphajournal/core/markdown_kit/discussion_embed_block.dart';
 import 'package:alphajournal/core/markdown_kit/flowchart/flowchart_view.dart';
 import 'package:alphajournal/core/markdown_kit/perplexity_card_block.dart';
 import 'package:alphajournal/core/markdown_kit/perplexity_domain_cards.dart';
@@ -65,6 +66,14 @@ class RichCodeBlockBuilder extends MarkdownElementBuilder {
 
     if (langKey == 'mermaid' || langKey == 'flowchart') {
       return _MermaidBlock(source: source.trim(), dark: dark);
+    }
+    if (langKey == 'discussion' || langKey == 'community_discussion') {
+      return SelectionContainer.disabled(
+        child: DiscussionEmbedBlock.fromSpec(
+          spec: source.trim(),
+          onOpenRef: onOpenRef,
+        ),
+      );
     }
     if (PerplexityBlockTags.followUpTags.contains(langKey)) {
       final List<String> questions = PerplexityAnswerParser.parseFollowUps(

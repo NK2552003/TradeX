@@ -461,45 +461,88 @@ class ApplePreviewQuietDock extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: <Widget>[
-          _FrostedPreviewCircleFab(
-            icon: resolvedLeft,
-            size: dockHeight,
-            iconSize: iconSize,
-          ),
-          MediaQuery.removePadding(
-            context: context,
-            removeTop: true,
-            removeBottom: true,
-            removeLeft: true,
-            removeRight: true,
-            child: SizedBox(
-              width: dockHeight * (destinations.length + 1),
-              height: dockHeight,
-              child: QuietDock(
-                destinations: destinations,
-                selectedIndex: activeIndex.clamp(0, destinations.length - 1),
-                onDestinationSelected: onSelected ?? (int _) {},
-                centerAction: QuietDockCenterAction(
-                  semanticLabel: communityMode ? 'Switch to App' : 'More tools',
-                  icon: communityMode
-                      ? Icons.apps_rounded
-                      : Icons.grid_view_rounded,
-                  items: const <QuickGridItem>[],
+      child: BackdropGroup(
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: <Widget>[
+            _FrostedPreviewCircleFab(
+              icon: resolvedLeft,
+              size: dockHeight,
+              iconSize: iconSize,
+            ),
+            MediaQuery.removePadding(
+              context: context,
+              removeTop: true,
+              removeBottom: true,
+              removeLeft: true,
+              removeRight: true,
+              child: SizedBox(
+                width: dockHeight * (destinations.length + 1),
+                height: dockHeight,
+                child: Stack(
+                  children: <Widget>[
+                    QuietDock(
+                      destinations: destinations,
+                      selectedIndex: activeIndex.clamp(
+                        0,
+                        destinations.length - 1,
+                      ),
+                      onDestinationSelected: onSelected ?? (int _) {},
+                      centerAction: QuietDockCenterAction(
+                        semanticLabel: communityMode
+                            ? 'Switch to App'
+                            : 'More tools',
+                        icon: communityMode
+                            ? Icons.apps_rounded
+                            : Icons.grid_view_rounded,
+                        items: const <QuickGridItem>[],
+                      ),
+                      onCenterActionPressed: () {},
+                      theme: communityMode
+                          ? dockTheme
+                          : dockTheme.copyWith(
+                              selectedColor: Colors.transparent,
+                              unselectedColor: Colors.transparent,
+                            ),
+                    ),
+                    if (!communityMode)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: ExcludeSemantics(
+                            child: AppQuietDockIconOverlay(
+                              destinations: destinations,
+                              selectedIndex: activeIndex.clamp(
+                                0,
+                                destinations.length - 1,
+                              ),
+                              centerAction: const QuietDockCenterAction(
+                                semanticLabel: 'More tools',
+                                icon: Icons.grid_view_rounded,
+                                items: <QuickGridItem>[],
+                              ),
+                              centerActionActive: false,
+                              iconSize: iconSize,
+                              selectedColor: theme.colors.primary,
+                              unselectedColor: theme.colors.foregroundMuted,
+                              destinationIconBuilders:
+                                  const <int, AppNavIconBuilder>{
+                                    1: AppCommunityIcon.buildNavIcon,
+                                  },
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-                onCenterActionPressed: () {},
-                theme: dockTheme,
               ),
             ),
-          ),
-          _FrostedPreviewCircleFab(
-            icon: resolvedRight,
-            size: dockHeight,
-            iconSize: iconSize,
-          ),
-        ],
+            _FrostedPreviewCircleFab(
+              icon: resolvedRight,
+              size: dockHeight,
+              iconSize: iconSize,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -537,7 +580,7 @@ class _FrostedPreviewCircleFab extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: radius,
-        child: BackdropFilter(
+        child: BackdropFilter.grouped(
           filter: ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
           child: DecoratedBox(
             decoration: BoxDecoration(

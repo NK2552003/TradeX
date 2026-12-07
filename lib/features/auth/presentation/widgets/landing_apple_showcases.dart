@@ -3499,26 +3499,41 @@ class _BottomBlurFadeScrim extends StatelessWidget {
             ).createShader(bounds),
             blendMode: BlendMode.dstIn,
             child: ClipRect(
-              child: BackdropFilter(
-                filter: ui.ImageFilter.blur(
-                  sigmaX: blurSigma,
-                  sigmaY: blurSigma,
-                ),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: <Color>[
-                        color.withValues(alpha: 0.0),
-                        color.withValues(alpha: 0.72),
-                        color.withValues(alpha: 0.96),
-                      ],
-                      stops: const <double>[0.0, 0.55, 1.0],
+              child: blurSigma > 0
+                  ? BackdropFilter(
+                      filter: ui.ImageFilter.blur(
+                        sigmaX: blurSigma,
+                        sigmaY: blurSigma,
+                      ),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: <Color>[
+                              color.withValues(alpha: 0.0),
+                              color.withValues(alpha: 0.72),
+                              color.withValues(alpha: 0.96),
+                            ],
+                            stops: const <double>[0.0, 0.55, 1.0],
+                          ),
+                        ),
+                      ),
+                    )
+                  : DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: <Color>[
+                            color.withValues(alpha: 0.0),
+                            color.withValues(alpha: 0.72),
+                            color.withValues(alpha: 0.96),
+                          ],
+                          stops: const <double>[0.0, 0.55, 1.0],
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              ),
             ),
           ),
         ),

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_composer_pickers.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_design.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_highlighted_text.dart';
 
 /// Concise boxed nested-post preview widget representing an attached/quoted post.
 class CommunityQuoteCard extends StatelessWidget {
@@ -26,7 +28,7 @@ class CommunityQuoteCard extends StatelessWidget {
   /// excerpt suitable for a concise nested post preview.
   static String conciseExcerpt(String raw) {
     if (raw.trim().isEmpty) return '';
-    String text = raw;
+    String text = CommunityCommentLinkCodec.strip(raw);
     // Replace markdown links [label](url) with label
     text = text.replaceAllMapped(
       RegExp(r'\[([^\]]+)\]\([^\)]+\)'),
@@ -59,8 +61,10 @@ class CommunityQuoteCard extends StatelessWidget {
     final Color verifiedColor = author.verifiedColor(theme);
     final String timeAgo = AppTokens.relativeTime(post.createdAt);
     final String excerpt = conciseExcerpt(post.body);
-    final bool hasImage =
-        post.imageUrl != null && post.imageUrl!.trim().isNotEmpty;
+    final String? thumbUrl = post.effectiveImageUrls.isNotEmpty
+        ? post.effectiveImageUrls.first
+        : null;
+    final bool hasImage = thumbUrl != null && thumbUrl.trim().isNotEmpty;
     final CommunityTradeSetup? setup = post.tradeSetup;
     final AppWritingPostAttachment? attachment = post.attachment;
     final CommunityPoll? poll = post.poll;
@@ -148,10 +152,12 @@ class CommunityQuoteCard extends StatelessWidget {
               children: <Widget>[
                 if (excerpt.isNotEmpty)
                   Expanded(
-                    child: Text(
-                      excerpt,
+                    child: CommunityHighlightedText(
+                      text: excerpt,
                       maxLines: maxBodyLines,
                       overflow: TextOverflow.ellipsis,
+                      onTagTap: onTagTap,
+                      onOpenRef: onOpenRef,
                       style: context.uiText.body.copyWith(
                         fontSize: context.fs(12.5),
                         height: 1.35,
@@ -168,7 +174,7 @@ class CommunityQuoteCard extends StatelessWidget {
                       width: context.sz(48),
                       height: context.sz(48),
                       child: UiRemoteImage(
-                        url: post.imageUrl!,
+                        url: thumbUrl,
                         semanticLabel: 'Quoted image by @${author.handle}',
                       ),
                     ),

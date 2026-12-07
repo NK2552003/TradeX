@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-label="Community (active)">
+  <circle cx="12" cy="12" r="2.75"/>
+  <circle cx="12" cy="3.5" r="2.25"/>
+  <circle cx="4.5" cy="17.5" r="2.25"/>
+  <circle cx="19.5" cy="17.5" r="2.25"/>
+  <path fill="none" d="M12 5.75V9.25M9.78 13.63L6.31 16.17M14.22 13.63L17.69 16.17"/>
+</svg>

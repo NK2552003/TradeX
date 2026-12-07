@@ -42,6 +42,19 @@ class CommunityTradeSetupTile extends StatelessWidget {
                 intent: setup.isBullish ? UiIntent.success : UiIntent.danger,
                 size: UiSize.xs,
               ),
+              if (setup.instrumentType != null &&
+                  setup.instrumentType!.trim().isNotEmpty)
+                UiBadge(
+                  label: setup.instrumentType!.trim(),
+                  variant: UiBadgeVariant.outline,
+                  size: UiSize.xs,
+                ),
+              if (setup.timeframe != null && setup.timeframe!.trim().isNotEmpty)
+                UiBadge(
+                  label: setup.timeframe!.trim(),
+                  variant: UiBadgeVariant.soft,
+                  size: UiSize.xs,
+                ),
               if (setup.pnl != null)
                 Text(setup.pnl!, style: context.uiText.numeric),
               if (setup.rMultiple != null || _computeRiskReward() != null)
@@ -81,6 +94,18 @@ class CommunityTradeSetupTile extends StatelessWidget {
             },
           ),
 
+          if (setup.catalyst != null && setup.catalyst!.trim().isNotEmpty) ...[
+            SizedBox(height: context.sp(theme.spacing.xs)),
+            Text(
+              'Catalyst: ${setup.catalyst!.trim()}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: context.uiText.caption.copyWith(
+                color: theme.colors.foregroundMuted,
+              ),
+            ),
+          ],
+
           if (setup.candlesFromImage && setup.candles.isNotEmpty)
             const UiBadge(
               label: 'Image-derived · approximate',
@@ -103,51 +128,33 @@ class CommunityTradeSetupTile extends StatelessWidget {
             ),
           ],
 
-          SizedBox(height: context.sp(theme.spacing.xs)),
-
-          // Execution Bridge & Journal Action Row
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: context.sp(theme.spacing.xs),
-            runSpacing: context.sp(theme.spacing.xs),
-            children: [
-              UiButton(
-                label: 'Copy Setup to Journal',
-                leadingIcon: Icons.bookmark_add_outlined,
-                variant: UiVariant.ghost,
-                size: UiSize.xs,
-                onPressed:
-                    onLogToJournal ??
-                    () {
-                      UiToast.show(
-                        context,
-                        title: 'Copied to Journal',
-                        message:
-                            'Trade setup for ${setup.ticker} saved to your Trading Journal',
-                        intent: UiIntent.success,
-                      );
-                    },
-              ),
-              SizedBox(width: context.sp(theme.spacing.xs)),
-              UiButton(
-                label: 'Clone Setup',
-                leadingIcon: Icons.copy_rounded,
-                variant: UiVariant.outline,
-                size: UiSize.xs,
-                onPressed:
-                    onCloneSetup ??
-                    () {
-                      UiToast.show(
-                        context,
-                        title: 'Setup Cloned',
-                        message:
-                            'Loaded ${setup.ticker} setup into Order Ticket (Paper Desk)',
-                        intent: UiIntent.primary,
-                      );
-                    },
-              ),
-            ],
-          ),
+          // Execution Bridge & Journal Action Row (only render actions backed by real handlers)
+          if (onLogToJournal != null || onCloneSetup != null) ...[
+            SizedBox(height: context.sp(theme.spacing.xs)),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: context.sp(theme.spacing.xs),
+              runSpacing: context.sp(theme.spacing.xs),
+              children: [
+                if (onLogToJournal != null)
+                  UiButton(
+                    label: 'Copy Setup to Journal',
+                    leadingIcon: Icons.bookmark_add_outlined,
+                    variant: UiVariant.ghost,
+                    size: UiSize.xs,
+                    onPressed: onLogToJournal,
+                  ),
+                if (onCloneSetup != null)
+                  UiButton(
+                    label: 'Clone Setup',
+                    leadingIcon: Icons.copy_rounded,
+                    variant: UiVariant.outline,
+                    size: UiSize.xs,
+                    onPressed: onCloneSetup,
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
     );

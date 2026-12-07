@@ -83,13 +83,19 @@ class UiDrawer extends StatelessWidget {
                     bottom: mobile,
                     child: Material(
                       type: MaterialType.transparency,
-                      child: UiDrawer(
-                        title: title,
-                        footer: footer,
-                        scrollable: scrollable,
-                        showHeader: showHeader,
-                        contentPadding: contentPadding,
-                        child: child,
+                      child: DefaultTextStyle(
+                        style: ctx.uiText.body.copyWith(
+                          color: theme.colors.foreground,
+                          decoration: TextDecoration.none,
+                        ),
+                        child: UiDrawer(
+                          title: title,
+                          footer: footer,
+                          scrollable: scrollable,
+                          showHeader: showHeader,
+                          contentPadding: contentPadding,
+                          child: child,
+                        ),
                       ),
                     ),
                   ),

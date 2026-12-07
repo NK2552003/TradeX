@@ -13,6 +13,8 @@ class UiIconButton extends StatelessWidget {
     this.variant = UiVariant.ghost,
     this.intent,
     this.size = UiSize.md,
+    this.iconSize,
+    this.dimension,
     this.tooltip,
     this.badgeCount,
     this.rounded = false,
@@ -24,6 +26,8 @@ class UiIconButton extends StatelessWidget {
   final UiVariant variant;
   final UiIntent? intent;
   final UiSize size;
+  final double? iconSize;
+  final double? dimension;
   final String? tooltip;
   final int? badgeCount;
   final bool rounded;
@@ -34,7 +38,7 @@ class UiIconButton extends StatelessWidget {
     final BorderRadius radius = context.radius(
       rounded ? theme.radii.pill : theme.radii.lg,
     );
-    final double dim = size.height(context);
+    final double dim = dimension ?? size.height(context);
 
     Widget child = UiInteractive(
       pressScale: .92,
@@ -113,28 +117,35 @@ class UiIconButton extends StatelessWidget {
           foregroundDecoration: s.focused ? uiFocusRing(ctx, radius) : null,
           child: iconWidget != null
               ? IconTheme(
-                  data: IconThemeData(size: size.icon(ctx), color: fg),
+                  data: IconThemeData(
+                    size: iconSize ?? size.icon(ctx),
+                    color: fg,
+                  ),
                   child: iconWidget!,
                 )
-              : Icon(icon!, size: size.icon(ctx), color: fg),
+              : Icon(icon!, size: iconSize ?? size.icon(ctx), color: fg),
         );
       },
     );
 
     if (badgeCount != null && badgeCount! > 0) {
+      final bool roomy = dim >= 32;
       child = Stack(
         clipBehavior: Clip.none,
         children: <Widget>[
           child,
           Positioned(
-            right: -context.sp(theme.spacing.xxs),
-            top: -context.sp(theme.spacing.xxs),
+            right: roomy ? 1 : -context.sp(theme.spacing.xxs),
+            top: roomy ? 1 : -context.sp(theme.spacing.xxs),
             child: Container(
               padding: EdgeInsets.symmetric(
-                horizontal: context.sp(theme.spacing.xs),
+                horizontal: roomy ? 4 : context.sp(theme.spacing.xs),
                 vertical: context.sp(theme.spacing.none),
               ),
-              constraints: BoxConstraints(minWidth: context.sz(16)),
+              constraints: BoxConstraints(
+                minWidth: context.sz(15),
+                minHeight: context.sz(15),
+              ),
               decoration: BoxDecoration(
                 color: theme.colors.destructive,
                 borderRadius: context.radius(theme.radii.pill),
@@ -143,6 +154,9 @@ class UiIconButton extends StatelessWidget {
               child: Text(
                 badgeCount! > 99 ? '99+' : '$badgeCount',
                 style: context.uiText.caption.copyWith(
+                  fontSize: context.fs(10.0),
+                  fontWeight: FontWeight.w700,
+                  height: 1.0,
                   color: theme.colors.onDestructive,
                 ),
               ),

@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:quiet_dock/quiet_dock.dart';
+import 'package:alphajournal/core/app-ui/models/app_models.dart';
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 
 /// Shared responsive geometry for the mobile floating dock and all flanking
@@ -437,6 +438,9 @@ class AppQuietDockScaffold extends StatefulWidget {
     this.onLeftActionPressed,
     this.lockedDestinationIndices = const <int>{},
     this.lockedCenterIndices = const <int>{},
+    this.destinationIconBuilders = const <int, AppNavIconBuilder>{},
+    this.centerItemIconBuilders = const <int, AppNavIconBuilder>{},
+    this.centerActiveIconBuilder,
     this.swipeEnabled = false,
     this.lazy = true,
     this.keepAlive = false,
@@ -461,6 +465,9 @@ class AppQuietDockScaffold extends StatefulWidget {
   final VoidCallback? onLeftActionPressed;
   final Set<int> lockedDestinationIndices;
   final Set<int> lockedCenterIndices;
+  final Map<int, AppNavIconBuilder> destinationIconBuilders;
+  final Map<int, AppNavIconBuilder> centerItemIconBuilders;
+  final AppNavIconBuilder? centerActiveIconBuilder;
   final bool swipeEnabled;
   final bool lazy;
   final bool keepAlive;
@@ -812,6 +819,7 @@ class _AppQuietDockScaffoldState extends State<AppQuietDockScaffold>
                       action: action,
                       theme: t,
                       lockedIndices: widget.lockedCenterIndices,
+                      itemIconBuilders: widget.centerItemIconBuilders,
                       onClose: () => setState(() => _menuOpen = false),
                     ),
                   ),
@@ -862,11 +870,19 @@ class _AppQuietDockScaffoldState extends State<AppQuietDockScaffold>
     final double exactIndicatorRadius = h > 8
         ? (h - 8) / 2
         : theme.indicatorRadius;
+    final bool isCenterActive = _menuOpen || widget.centerActionActive;
+    final bool hasCustomDockIcons =
+        widget.destinationIconBuilders.isNotEmpty ||
+        (isCenterActive && widget.centerActiveIconBuilder != null);
     final QuietDockTheme normalizedTheme = widget.theme.copyWith(
       width: exactWidth,
       radius: exactRadius,
       indicatorRadius: exactIndicatorRadius,
+      selectedColor: hasCustomDockIcons ? Colors.transparent : null,
+      unselectedColor: hasCustomDockIcons ? Colors.transparent : null,
     );
+    final Color resolvedSelectedColor = theme.selectedColor!;
+    final Color resolvedUnselectedColor = theme.unselectedColor!;
     return SlideTransition(
       key: const ValueKey('app-dock-slide'),
       position: _dockSlide,
@@ -890,11 +906,41 @@ class _AppQuietDockScaffoldState extends State<AppQuietDockScaffold>
                       selectedIndex: _index,
                       onDestinationSelected: _handleDestinationTap,
                       centerAction: widget.centerAction,
-                      centerActionActive:
-                          _menuOpen || widget.centerActionActive,
+                      centerActionActive: isCenterActive,
                       onCenterActionPressed: _toggleMenu,
                       theme: normalizedTheme,
                     ),
+                    if (hasCustomDockIcons)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: ExcludeSemantics(
+                            child: SafeArea(
+                              top: false,
+                              child: Align(
+                                alignment: Alignment.bottomCenter,
+                                child: Container(
+                                  width: exactWidth,
+                                  height: theme.height,
+                                  margin: EdgeInsets.only(bottom: theme.margin),
+                                  child: AppQuietDockIconOverlay(
+                                    destinations: widget.destinations,
+                                    selectedIndex: _index,
+                                    centerAction: widget.centerAction,
+                                    centerActionActive: isCenterActive,
+                                    iconSize: theme.iconSize,
+                                    selectedColor: resolvedSelectedColor,
+                                    unselectedColor: resolvedUnselectedColor,
+                                    destinationIconBuilders:
+                                        widget.destinationIconBuilders,
+                                    centerActiveIconBuilder:
+                                        widget.centerActiveIconBuilder,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     if (widget.lockedDestinationIndices.isNotEmpty)
                       Positioned.fill(
                         child: IgnorePointer(
@@ -1035,6 +1081,162 @@ class _DockLeftGlassButton extends StatelessWidget {
   }
 }
 
+/// Shared overlay row that renders custom widget-based icons (such as
+/// [AppCommunityIcon]) alongside standard glyph slots over [QuietDock] without
+/// duplicating [Icon] widgets in the widget tree.
+class AppQuietDockIconOverlay extends StatelessWidget {
+  const AppQuietDockIconOverlay({
+    super.key,
+    required this.destinations,
+    required this.selectedIndex,
+    required this.centerAction,
+    required this.centerActionActive,
+    required this.iconSize,
+    required this.selectedColor,
+    required this.unselectedColor,
+    required this.destinationIconBuilders,
+    this.centerActiveIconBuilder,
+  });
+
+  final List<QuietDockDestination> destinations;
+  final int selectedIndex;
+  final QuietDockCenterAction? centerAction;
+  final bool centerActionActive;
+  final double iconSize;
+  final Color selectedColor;
+  final Color unselectedColor;
+  final Map<int, AppNavIconBuilder> destinationIconBuilders;
+  final AppNavIconBuilder? centerActiveIconBuilder;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool hasCenter = centerAction != null;
+    final int centerSlot = destinations.length ~/ 2;
+    final int slots = destinations.length + (hasCenter ? 1 : 0);
+    return Row(
+      children: <Widget>[
+        for (int slot = 0; slot < slots; slot++)
+          Expanded(
+            child: Center(
+              child: () {
+                if (hasCenter && slot == centerSlot) {
+                  final Color color = centerActionActive
+                      ? selectedColor
+                      : unselectedColor;
+                  final Widget centerChild =
+                      centerActionActive && centerActiveIconBuilder != null
+                      ? KeyedSubtree(
+                          key: const ValueKey<bool>(true),
+                          child: centerActiveIconBuilder!(
+                            context,
+                            selected: true,
+                            size: iconSize,
+                            color: color,
+                          ),
+                        )
+                      : _DockIconGlyph(
+                          key: ValueKey<bool>(centerActionActive),
+                          icon: centerActionActive
+                              ? (centerAction!.closeIcon ?? Icons.close_rounded)
+                              : (centerAction!.icon ??
+                                    Icons.grid_view_rounded),
+                          size: iconSize,
+                          color: color,
+                        );
+                  return AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 220),
+                    switchInCurve: Curves.easeOutBack,
+                    switchOutCurve: Curves.easeIn,
+                    transitionBuilder:
+                        (Widget child, Animation<double> animation) =>
+                            ScaleTransition(
+                              scale: animation,
+                              child: FadeTransition(
+                                opacity: animation,
+                                child: child,
+                              ),
+                            ),
+                    child: centerChild,
+                  );
+                }
+                final int index =
+                    hasCenter && slot > centerSlot ? slot - 1 : slot;
+                final bool selected =
+                    !centerActionActive && index == selectedIndex;
+                final Color color = selected ? selectedColor : unselectedColor;
+                final AppNavIconBuilder? customBuilder =
+                    destinationIconBuilders[index];
+                if (customBuilder != null) {
+                  return customBuilder(
+                    context,
+                    selected: selected,
+                    size: iconSize,
+                    color: color,
+                  );
+                }
+                final QuietDockDestination dest = destinations[index];
+                return _DockIconGlyph(
+                  icon: selected ? dest.selectedIcon : dest.icon,
+                  size: iconSize,
+                  color: color,
+                );
+              }(),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Paints an [IconData] glyph directly via [RichText] (mirroring [Icon.build])
+/// so overlaying custom SVG icons on top of [QuietDock] never creates duplicate
+/// [Icon] widgets in the tree.
+class _DockIconGlyph extends StatelessWidget {
+  const _DockIconGlyph({
+    super.key,
+    required this.icon,
+    required this.size,
+    required this.color,
+  });
+
+  final IconData icon;
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final TextDirection textDirection = Directionality.of(context);
+    Widget glyph = RichText(
+      overflow: TextOverflow.visible,
+      textDirection: textDirection,
+      textScaler: TextScaler.noScaling,
+      text: TextSpan(
+        text: String.fromCharCode(icon.codePoint),
+        style: TextStyle(
+          inherit: false,
+          color: color,
+          fontSize: size,
+          fontFamily: icon.fontFamily,
+          package: icon.fontPackage,
+          fontFamilyFallback: icon.fontFamilyFallback,
+          height: 1.0,
+        ),
+      ),
+    );
+    if (icon.matchTextDirection && textDirection == TextDirection.rtl) {
+      glyph = Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.diagonal3Values(-1.0, 1.0, 1.0),
+        child: glyph,
+      );
+    }
+    return SizedBox.square(
+      dimension: size,
+      child: Center(child: glyph),
+    );
+  }
+}
+
 class _DockLockBadge extends StatelessWidget {
   const _DockLockBadge();
 
@@ -1125,12 +1327,14 @@ class _FrostedQuickGrid extends StatelessWidget {
     required this.action,
     required this.theme,
     required this.lockedIndices,
+    required this.itemIconBuilders,
     required this.onClose,
   });
 
   final QuietDockCenterAction action;
   final QuietDockTheme theme;
   final Set<int> lockedIndices;
+  final Map<int, AppNavIconBuilder> itemIconBuilders;
   final VoidCallback onClose;
 
   @override
@@ -1150,30 +1354,38 @@ class _FrostedQuickGrid extends StatelessWidget {
           child: Opacity(opacity: value.clamp(0.0, 1.0), child: child),
         );
       },
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          for (int row = 0; row < rows; row++) ...<Widget>[
-            if (row != 0) const SizedBox(height: 8),
-            Row(
-              children: <Widget>[
-                for (int col = 0; col < columns; col++) ...<Widget>[
-                  if (col != 0) const SizedBox(width: 8),
-                  Expanded(
-                    child: (row * columns + col) < items.length
-                        ? _FrostedQuickGridTile(
-                            item: items[row * columns + col],
-                            locked: lockedIndices.contains(row * columns + col),
-                            theme: theme,
-                            onClose: onClose,
-                          )
-                        : const SizedBox(height: 68),
-                  ),
+      // Share a single backdrop snapshot across all quick-grid tiles to cut
+      // concurrent WebGL2/GLES3 blur framebuffers down to one pass.
+      child: BackdropGroup(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            for (int row = 0; row < rows; row++) ...<Widget>[
+              if (row != 0) const SizedBox(height: 8),
+              Row(
+                children: <Widget>[
+                  for (int col = 0; col < columns; col++) ...<Widget>[
+                    if (col != 0) const SizedBox(width: 8),
+                    Expanded(
+                      child: (row * columns + col) < items.length
+                          ? _FrostedQuickGridTile(
+                              item: items[row * columns + col],
+                              iconBuilder:
+                                  itemIconBuilders[row * columns + col],
+                              locked: lockedIndices.contains(
+                                row * columns + col,
+                              ),
+                              theme: theme,
+                              onClose: onClose,
+                            )
+                          : const SizedBox(height: 68),
+                    ),
+                  ],
                 ],
-              ],
-            ),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -1182,12 +1394,14 @@ class _FrostedQuickGrid extends StatelessWidget {
 class _FrostedQuickGridTile extends StatelessWidget {
   const _FrostedQuickGridTile({
     required this.item,
+    this.iconBuilder,
     required this.locked,
     required this.theme,
     required this.onClose,
   });
 
   final QuickGridItem item;
+  final AppNavIconBuilder? iconBuilder;
   final bool locked;
   final QuietDockTheme theme;
   final VoidCallback onClose;
@@ -1225,7 +1439,14 @@ class _FrostedQuickGridTile extends StatelessWidget {
                         color: colors.primary.withValues(alpha: 0.12),
                         shape: BoxShape.circle,
                       ),
-                      child: Icon(item.icon, size: 18, color: colors.primary),
+                      child:
+                          iconBuilder?.call(
+                            context,
+                            selected: true,
+                            size: 18,
+                            color: colors.primary,
+                          ) ??
+                          Icon(item.icon, size: 18, color: colors.primary),
                     ),
                     if (locked)
                       const Positioned(
@@ -1258,10 +1479,12 @@ class _FrostedQuickGridTile extends StatelessWidget {
 
     if (theme.frosted && theme.blur > 0) {
       final double sigma = theme.blur.clamp(0.0, 12.0);
-      content = BackdropFilter(
-        filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-        child: content,
-      );
+      if (sigma > 0) {
+        content = BackdropFilter.grouped(
+          filter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+          child: content,
+        );
+      }
     }
 
     return RepaintBoundary(
