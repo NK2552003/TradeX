@@ -116,13 +116,6 @@ Future<void> main() async {
 
       // 3. System UI styling (safe on all platforms)
       try {
-        SystemChrome.setSystemUIOverlayStyle(
-          const SystemUiOverlayStyle(
-            systemNavigationBarColor: Colors.transparent,
-            systemNavigationBarDividerColor: Colors.transparent,
-            statusBarColor: Colors.transparent,
-          ),
-        );
         SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
       } catch (e) {
         _debugLog('[main] SystemChrome configuration skipped', e);

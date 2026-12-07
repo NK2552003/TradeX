@@ -424,9 +424,6 @@ class _AlphaJournalAppState extends State<AlphaJournalApp>
 
   SystemUiOverlayStyle _systemUiOverlayStyle(bool isDark) =>
       SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        systemNavigationBarColor: Colors.transparent,
-        systemNavigationBarDividerColor: Colors.transparent,
         statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
         statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
         systemNavigationBarIconBrightness: isDark
