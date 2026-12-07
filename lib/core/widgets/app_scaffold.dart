@@ -184,6 +184,8 @@ class _AppScaffoldState extends State<AppScaffold> {
   bool _showAffiliateApplication = false;
   AffiliateApplicationStatus? _affiliateApplicationStatus;
   late final CommunityRepository _communityRepo = CommunityRepository();
+  late final CommunityDiscussionsRepository _discussionsRepo =
+      CommunityDiscussionsRepository(autoFetch: false);
   late final MessagesRepository _messagesRepo = MessagesRepository(
     autoConnect: false,
   );
@@ -386,6 +388,7 @@ class _AppScaffoldState extends State<AppScaffold> {
     // own detached repository and messages sent from other features never
     // appear in the Messages tab.
     CommunityRepositoryScope.register(_communityRepo);
+    CommunityDiscussionsRepositoryScope.register(_discussionsRepo);
     MessagesRepositoryScope.repository = _messagesRepo;
     CopilotScope.repository = _aiRepo;
 
@@ -991,6 +994,7 @@ class _AppScaffoldState extends State<AppScaffold> {
     _session.tier.removeListener(_onTierChanged);
     _communityRepo.removeListener(_onCommunityRepoChanged);
     _communityRepo.dispose();
+    _discussionsRepo.dispose();
     _messagesRepo.dispose();
     _aiRepo.removeListener(_onAiRepoChanged);
     _aiRepo.dispose();
@@ -1005,7 +1009,8 @@ class _AppScaffoldState extends State<AppScaffold> {
     final request = widget.initialOpenRequest;
     final isOpenPostEcho =
         _isCommunityFeature &&
-        widget.initialDestination == 'community_feed' &&
+        (widget.initialDestination == 'community_feed' ||
+            widget.initialDestination == 'community_discussions') &&
         (request?.kind == AppLinkKind.communityPost ||
             request?.kind == AppLinkKind.communityDiscussion) &&
         _linkRequest?.kind == request?.kind &&
@@ -1015,15 +1020,16 @@ class _AppScaffoldState extends State<AppScaffold> {
       if (_awaitsLiveAccess && _liveAccess == null) {
         _pendingInitialDestination = widget.initialDestination;
       } else if (_canReach(widget.initialDestination)) {
-        if (_selectedId != widget.initialDestination) {
+        final bool destinationChanged = _selectedId != widget.initialDestination;
+        if (destinationChanged) {
           _destinationHistory.clear();
           _linkedOrigins.clear();
+          _activeSubpageTitle = null;
+          _activeSubpageIcon = null;
+          _activeSubpageOnBack = null;
         }
         _selectedId = widget.initialDestination;
         _showAffiliateApplication = _selectedId == 'affiliate_application';
-        _activeSubpageTitle = null;
-        _activeSubpageIcon = null;
-        _activeSubpageOnBack = null;
         _linkRequest = widget.initialOpenRequest;
       } else {
         final blocked = _blockedEntitlement(widget.initialDestination);
@@ -1034,11 +1040,15 @@ class _AppScaffoldState extends State<AppScaffold> {
         }
       }
     }
-    if (request != null &&
-        (request.id != _linkRequest?.id ||
-            request.kind != _linkRequest?.kind ||
-            request.publicContext != _linkRequest?.publicContext)) {
-      _linkRequest = request;
+    if (request != oldWidget.initialOpenRequest) {
+      if (request != null &&
+          (request.id != _linkRequest?.id ||
+              request.kind != _linkRequest?.kind ||
+              request.publicContext != _linkRequest?.publicContext)) {
+        _linkRequest = request;
+      } else if (request == null && oldWidget.initialOpenRequest != null) {
+        _linkRequest = null;
+      }
     }
     if (oldWidget.userRole != widget.userRole) {
       _previewRoleOverride = widget.userRole;
@@ -1158,13 +1168,15 @@ class _AppScaffoldState extends State<AppScaffold> {
         widget.onOpenRecord?.call(ref);
       } else if (ref == null &&
           title == null &&
-          const {
-            'notes',
-            'journal',
-            'strategies',
-            'community',
-            'community_feed',
-          }.contains(destination) &&
+          (_isCommunityFeature ||
+              _isMarketFeature ||
+              (destination == 'messages' &&
+                  _messagesRepo.activeThreadId == null) ||
+              const {
+                'notes',
+                'journal',
+                'strategies',
+              }.contains(destination)) &&
           _linkRequest != null) {
         _linkRequest = null;
         widget.onDestinationChanged?.call(destination);
@@ -1738,9 +1750,31 @@ class _AppScaffoldState extends State<AppScaffold> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted &&
           _selectedId.startsWith('community') &&
+          _linkRequest?.kind == ref.kind &&
           _linkRequest?.id == ref.id) {
         widget.onOpenRecord?.call(ref);
       }
+    });
+  }
+
+  void _communityRecordClosed(AppLinkRef ref) {
+    if (!mounted || !_isCommunityFeature) return;
+    if (_linkRequest != null &&
+        (_linkRequest!.kind != ref.kind || _linkRequest!.id != ref.id)) {
+      return;
+    }
+    final bool hadRecordRoute =
+        _linkRequest != null ||
+        (widget.initialOpenRequest?.kind == ref.kind &&
+            widget.initialOpenRequest?.id == ref.id);
+    _linkRequest = null;
+    if (!hadRecordRoute) return;
+    final String destination = _selectedId;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _selectedId != destination || _linkRequest != null) {
+        return;
+      }
+      widget.onDestinationChanged?.call(destination);
     });
   }
 
@@ -1857,7 +1891,8 @@ class _AppScaffoldState extends State<AppScaffold> {
                         AppLinkKind.strategy => 'strategies',
                         AppLinkKind.aiCopilot => 'ai_copilot',
                         AppLinkKind.communityPost => 'community_feed',
-                        AppLinkKind.communityDiscussion => 'community_feed',
+                        AppLinkKind.communityDiscussion =>
+                          'community_discussions',
                         AppLinkKind.messageThread => 'messages',
                         AppLinkKind.ticker => 'market',
                         AppLinkKind.note => 'notes',
@@ -2342,7 +2377,9 @@ class _AppScaffoldState extends State<AppScaffold> {
         ][index],
       ),
       onOpenRecord: _communityRecordOpened,
+      onCloseRecord: _communityRecordClosed,
       repository: _communityRepo,
+      discussionsRepository: _discussionsRepo,
       searchQuery: _communityQuery,
       openRequest: _linkRequest,
     );

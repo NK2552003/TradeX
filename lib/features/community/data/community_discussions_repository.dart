@@ -15,7 +15,11 @@ class CommunityDiscussionsRepositoryScope {
   static final ValueNotifier<CommunityDiscussionsRepository?> _notifier =
       ValueNotifier<CommunityDiscussionsRepository?>(null);
 
-  static CommunityDiscussionsRepository? get active => _active;
+  static CommunityDiscussionsRepository? get active {
+    final current = _active;
+    if (current == null || current._disposed) return null;
+    return current;
+  }
 
   /// Fires whenever the active discussions repository instance changes.
   static ValueListenable<CommunityDiscussionsRepository?> get listenable =>
@@ -25,7 +29,7 @@ class CommunityDiscussionsRepositoryScope {
   /// registers a shared bounded instance so surfaces outside Community (Notes,
   /// Journal, Strategies, Copilot) can link and preview discussions on demand.
   static CommunityDiscussionsRepository ensureActive({bool autoFetch = false}) {
-    final existing = _active;
+    final existing = active;
     if (existing != null) return existing;
     final created = CommunityDiscussionsRepository(autoFetch: autoFetch);
     register(created);
@@ -33,7 +37,7 @@ class CommunityDiscussionsRepositoryScope {
   }
 
   static void register(CommunityDiscussionsRepository repo) {
-    if (identical(_active, repo)) return;
+    if (repo._disposed || identical(_active, repo)) return;
     _active = repo;
     _notifier.value = repo;
   }
@@ -73,14 +77,23 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
   }
 
   static const Duration _cacheTtl = Duration(seconds: 45);
-  static const int defaultPageSize = 20;
+  static const int defaultPageSize = 12;
+  static const int defaultReplyPageSize = 25;
 
   final Map<String, CommunityDiscussion> _byId =
       <String, CommunityDiscussion>{};
   final Map<String, List<CommunityDiscussionReply>> _repliesByDiscussion =
       <String, List<CommunityDiscussionReply>>{};
+  final Map<String, Map<String, CommunityDiscussionReply>>
+  _flatRepliesByDiscussion =
+      <String, Map<String, CommunityDiscussionReply>>{};
   final Map<String, DateTime> _repliesFetchedAt = <String, DateTime>{};
+  final Map<String, bool> _repliesHasMore = <String, bool>{};
+  final Map<String, Future<List<CommunityDiscussionReply>>> _inFlightReplies =
+      <String, Future<List<CommunityDiscussionReply>>>{};
   final Map<String, _CachedListEntry> _listCache =
+      <String, _CachedListEntry>{};
+  final Map<String, _CachedListEntry> _pageCache =
       <String, _CachedListEntry>{};
   final Map<String, Future<List<CommunityDiscussion>>> _inFlightLists =
       <String, Future<List<CommunityDiscussion>>>{};
@@ -98,6 +111,7 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
   bool _disposed;
 
   bool get isLoading => _loading;
+  bool get isDisposed => _disposed;
   String? get lastError => _lastError;
 
   List<CommunityDiscussionReport> get adminReports =>
@@ -132,6 +146,28 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
       List<CommunityDiscussionReply>.unmodifiable(
         _repliesByDiscussion[discussionId] ?? const <CommunityDiscussionReply>[],
       );
+
+  bool hasMoreRepliesFor(String discussionId) =>
+      _repliesHasMore[discussionId] ?? false;
+
+  bool hasLoadedReplies(String discussionId) =>
+      !SupabaseConfig.isConfigured ||
+      _repliesFetchedAt.containsKey(discussionId);
+
+  bool isLoadingRepliesFor(String discussionId) =>
+      _inFlightReplies.keys.any((k) => k.startsWith('$discussionId|'));
+
+  int loadedReplyCountFor(String discussionId) =>
+      _flatRepliesByDiscussion[discussionId]?.length ??
+      repliesFor(discussionId).fold<int>(
+        0,
+        (int sum, CommunityDiscussionReply r) => sum + 1 + r.replies.length,
+      );
+
+  void _invalidateListCaches() {
+    _listCache.clear();
+    _pageCache.clear();
+  }
 
   int countForTopic(String topicSlug) {
     final clean = _normalizeSlug(topicSlug);
@@ -172,6 +208,167 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
       sort: sort,
     );
     return _listCache[key]?.hasMore ?? false;
+  }
+
+  /// Whether at least one bounded server response is currently cached for this
+  /// query (used to display skeletons instead of a premature empty state).
+  bool hasCachedQuery({
+    String? topicSlug,
+    CommunityDiscussionCategory? category,
+    CommunityDiscussionFilterMode filter = CommunityDiscussionFilterMode.all,
+    String? tag,
+    String? ticker,
+    String? query,
+    CommunityDiscussionSort sort = CommunityDiscussionSort.hot,
+    int? offset,
+    int limit = defaultPageSize,
+  }) {
+    if (!SupabaseConfig.isConfigured) return true;
+    final key = _cacheKey(
+      topicSlug: topicSlug,
+      category: category,
+      filter: filter,
+      tag: tag,
+      ticker: ticker,
+      query: query,
+      sort: sort,
+    );
+    if (offset != null) {
+      return _pageCache.containsKey('$key|$offset|$limit');
+    }
+    return _listCache.containsKey(key);
+  }
+
+  /// Whether a specific zero-based page offset still has a fresh cached entry.
+  bool hasFreshPage({
+    String? topicSlug,
+    CommunityDiscussionCategory? category,
+    CommunityDiscussionFilterMode filter = CommunityDiscussionFilterMode.all,
+    String? tag,
+    String? ticker,
+    String? query,
+    CommunityDiscussionSort sort = CommunityDiscussionSort.hot,
+    required int offset,
+    int limit = defaultPageSize,
+  }) {
+    if (!SupabaseConfig.isConfigured) return true;
+    final key = _cacheKey(
+      topicSlug: topicSlug,
+      category: category,
+      filter: filter,
+      tag: tag,
+      ticker: ticker,
+      query: query,
+      sort: sort,
+    );
+    final entry = _pageCache['$key|$offset|$limit'];
+    return entry != null &&
+        DateTime.now().difference(entry.fetchedAt) < _cacheTtl;
+  }
+
+  /// Returns cached discussions for a single bounded page window (`offset` +
+  /// `limit`), falling back to slicing [cachedDiscussions] offline/unconfigured.
+  List<CommunityDiscussion> cachedPageDiscussions({
+    String? topicSlug,
+    CommunityDiscussionCategory? category,
+    CommunityDiscussionFilterMode filter = CommunityDiscussionFilterMode.all,
+    String? tag,
+    String? ticker,
+    String? query,
+    CommunityDiscussionSort sort = CommunityDiscussionSort.hot,
+    String? currentUserId,
+    required int page,
+    int pageSize = defaultPageSize,
+  }) {
+    final int safePage = page < 0 ? 0 : page;
+    final int safeLimit = pageSize.clamp(1, 50);
+    final int offset = safePage * safeLimit;
+    if (SupabaseConfig.isConfigured) {
+      final key = _cacheKey(
+        topicSlug: topicSlug,
+        category: category,
+        filter: filter,
+        tag: tag,
+        ticker: ticker,
+        query: query,
+        sort: sort,
+      );
+      final entry = _pageCache['$key|$offset|$safeLimit'];
+      if (entry != null) {
+        return entry.ids
+            .map((id) => _byId[id])
+            .whereType<CommunityDiscussion>()
+            .where(
+              (d) =>
+                  filter == CommunityDiscussionFilterMode.moderationQueue ||
+                  !d.isHiddenByModeration,
+            )
+            .toList(growable: false);
+      }
+    }
+    final all = cachedDiscussions(
+      topicSlug: topicSlug,
+      category: category,
+      filter: filter,
+      tag: tag,
+      ticker: ticker,
+      query: query,
+      sort: sort,
+      currentUserId: currentUserId,
+    );
+    if (offset >= all.length) return const <CommunityDiscussion>[];
+    final int end = (offset + safeLimit).clamp(0, all.length);
+    return all.sublist(offset, end);
+  }
+
+  bool hasMoreAfterPage({
+    String? topicSlug,
+    CommunityDiscussionCategory? category,
+    CommunityDiscussionFilterMode filter = CommunityDiscussionFilterMode.all,
+    String? tag,
+    String? ticker,
+    String? query,
+    CommunityDiscussionSort sort = CommunityDiscussionSort.hot,
+    String? currentUserId,
+    required int page,
+    int pageSize = defaultPageSize,
+  }) {
+    final int safePage = page < 0 ? 0 : page;
+    final int safeLimit = pageSize.clamp(1, 50);
+    final int offset = safePage * safeLimit;
+    if (SupabaseConfig.isConfigured) {
+      final key = _cacheKey(
+        topicSlug: topicSlug,
+        category: category,
+        filter: filter,
+        tag: tag,
+        ticker: ticker,
+        query: query,
+        sort: sort,
+      );
+      final entry = _pageCache['$key|$offset|$safeLimit'];
+      if (entry != null) return entry.hasMore;
+    }
+    final all = cachedDiscussions(
+      topicSlug: topicSlug,
+      category: category,
+      filter: filter,
+      tag: tag,
+      ticker: ticker,
+      query: query,
+      sort: sort,
+      currentUserId: currentUserId,
+    );
+    return offset + safeLimit < all.length ||
+        hasMoreFor(
+          topicSlug: topicSlug,
+          category: category,
+          filter: filter,
+          tag: tag,
+          ticker: ticker,
+          query: query,
+          sort: sort,
+        );
   }
 
   /// Synchronously filters cached discussions for instant UI responsiveness.
@@ -304,23 +501,38 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
       );
     }
 
-    if (!force && offset == 0) {
-      final cached = _listCache[key];
-      if (cached != null &&
-          DateTime.now().difference(cached.fetchedAt) < _cacheTtl) {
-        return cached.ids
+    final int safeLimit = limit.clamp(1, 49);
+    final int safeOffset = offset < 0 ? 0 : offset;
+    final String pageKey = '$key|$safeOffset|$safeLimit';
+    if (!force) {
+      final cachedPage = _pageCache[pageKey];
+      if (cachedPage != null &&
+          DateTime.now().difference(cachedPage.fetchedAt) < _cacheTtl) {
+        return cachedPage.ids
             .map((id) => _byId[id])
             .whereType<CommunityDiscussion>()
             .toList(growable: false);
       }
+      if (safeOffset == 0) {
+        final cached = _listCache[key];
+        if (cached != null &&
+            DateTime.now().difference(cached.fetchedAt) < _cacheTtl) {
+          return cached.ids
+              .take(safeLimit)
+              .map((id) => _byId[id])
+              .whereType<CommunityDiscussion>()
+              .toList(growable: false);
+        }
+      }
     }
 
-    final flightKey = '$key|$offset|$limit';
+    final flightKey = pageKey;
     final pending = _inFlightLists[flightKey];
     if (pending != null) return pending;
 
     final future = _fetchDiscussionsRemote(
       cacheKey: key,
+      pageKey: pageKey,
       topicSlug: topicSlug,
       category: category,
       filter: filter,
@@ -328,8 +540,8 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
       ticker: ticker,
       query: query,
       sort: sort,
-      limit: limit.clamp(1, 50),
-      offset: offset < 0 ? 0 : offset,
+      limit: safeLimit,
+      offset: safeOffset,
     );
     _inFlightLists[flightKey] = future;
     try {
@@ -341,6 +553,7 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
 
   Future<List<CommunityDiscussion>> _fetchDiscussionsRemote({
     required String cacheKey,
+    required String pageKey,
     String? topicSlug,
     CommunityDiscussionCategory? category,
     required CommunityDiscussionFilterMode filter,
@@ -356,6 +569,9 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
     _safeNotify();
     try {
       final client = SupabaseConfig.client!;
+      // Fetch limit + 1 to detect whether another page exists without issuing
+      // a wasted follow-up RPC on exact page boundaries.
+      final int requestLimit = (limit + 1).clamp(2, 50);
       final dynamic raw = await client.rpc(
         'search_community_discussions',
         params: <String, dynamic>{
@@ -366,26 +582,29 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
           'p_ticker': ticker?.trim().isEmpty == true ? null : ticker,
           'p_query': query?.trim().isEmpty == true ? null : query,
           'p_sort': sort.slug,
-          'p_limit': limit,
+          'p_limit': requestLimit,
           'p_offset': offset,
         },
       );
       final List<dynamic> rows = raw is List ? raw : const <dynamic>[];
+      final bool hasMore = rows.length > limit;
+      final List<dynamic> pageRows = hasMore ? rows.take(limit).toList() : rows;
       final List<CommunityDiscussion> parsed = <CommunityDiscussion>[];
-      for (final item in rows) {
+      for (final item in pageRows) {
         if (item is Map) {
           final disc = _parseRpcDiscussion(Map<String, dynamic>.from(item));
           _byId[disc.id] = disc;
           parsed.add(disc);
         }
       }
-      final prev = offset > 0 ? _listCache[cacheKey]?.ids ?? const <String>[] : const <String>[];
-      final mergedIds = <String>{...prev, ...parsed.map((e) => e.id)}.toList();
-      _listCache[cacheKey] = _CachedListEntry(
-        mergedIds,
-        DateTime.now(),
-        parsed.length >= limit,
-      );
+      final now = DateTime.now();
+      final pageIds = parsed.map((e) => e.id).toList(growable: false);
+      _pageCache[pageKey] = _CachedListEntry(pageIds, now, hasMore);
+      final prev = offset > 0
+          ? _listCache[cacheKey]?.ids ?? const <String>[]
+          : const <String>[];
+      final mergedIds = <String>{...prev, ...pageIds}.toList(growable: false);
+      _listCache[cacheKey] = _CachedListEntry(mergedIds, now, hasMore);
       _loading = false;
       _safeNotify();
       return parsed;
@@ -684,7 +903,7 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
     }
 
     _byId[created.id] = created;
-    _listCache.clear();
+    _invalidateListCaches();
     _safeNotify();
     return created;
   }
@@ -714,7 +933,7 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
       if (idStr.isNotEmpty) {
         final fetched = await fetchDiscussionById(idStr, force: true);
         if (fetched != null) {
-          _listCache.clear();
+          _invalidateListCaches();
           _safeNotify();
           return fetched;
         }
@@ -738,167 +957,214 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
     );
   }
 
-  /// Loads replies for a discussion (bounded & cached with freshness TTL).
+  /// Loads replies for a discussion (bounded, deduplicated, paginated, and
+  /// cached with freshness TTL to minimize backend egress).
   Future<List<CommunityDiscussionReply>> loadReplies(
     String discussionId, {
+    int limit = defaultReplyPageSize,
+    int offset = 0,
     bool force = false,
   }) async {
     if (!SupabaseConfig.isConfigured) {
       return repliesFor(discussionId);
     }
+    final int safeLimit = limit.clamp(1, 100);
+    final int safeOffset = offset < 0 ? 0 : offset;
     final last = _repliesFetchedAt[discussionId];
     if (!force &&
+        safeOffset == 0 &&
         last != null &&
         DateTime.now().difference(last) < _cacheTtl &&
         _repliesByDiscussion.containsKey(discussionId)) {
       return repliesFor(discussionId);
     }
-    try {
-      final client = SupabaseConfig.client!;
-      final rows = await client
-          .from('community_discussion_replies')
-          .select(
-            'id, discussion_id, parent_reply_id, author_id, body, stance, '
-            'is_accepted, is_pinned, upvotes_count, moderation_status, '
-            'edited_at, created_at',
-          )
-          .eq('discussion_id', discussionId)
-          .eq('moderation_status', 'approved')
-          .order('is_accepted', ascending: false)
-          .order('is_pinned', ascending: false)
-          .order('upvotes_count', ascending: false)
-          .order('created_at', ascending: true)
-          .limit(120);
+    final flightKey = '$discussionId|$safeOffset|$safeLimit';
+    final existingFlight = _inFlightReplies[flightKey];
+    if (existingFlight != null) return existingFlight;
 
-      final List<Map<String, dynamic>> rawList = (rows as List)
-          .whereType<Map>()
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
+    final future = () async {
+      try {
+        final client = SupabaseConfig.client!;
+        final int requestLimit = safeLimit + 1;
+        final rows = await client
+            .from('community_discussion_replies')
+            .select(
+              'id, discussion_id, parent_reply_id, author_id, body, stance, '
+              'is_accepted, is_pinned, upvotes_count, moderation_status, '
+              'edited_at, created_at',
+            )
+            .eq('discussion_id', discussionId)
+            .eq('moderation_status', 'approved')
+            .order('is_accepted', ascending: false)
+            .order('is_pinned', ascending: false)
+            .order('upvotes_count', ascending: false)
+            .order('created_at', ascending: true)
+            .range(safeOffset, safeOffset + requestLimit - 1);
 
-      // Hydrate viewer's voted replies in one bounded query
-      final Set<String> votedIds = <String>{};
-      final viewer = client.auth.currentUser?.id;
-      final replyIds = rawList
-          .map((r) => r['id']?.toString() ?? '')
-          .where((id) => id.isNotEmpty)
-          .toList();
-      if (viewer != null && replyIds.isNotEmpty) {
-        try {
-          final votes = await client
-              .from('community_discussion_votes')
-              .select('reply_id')
-              .eq('user_id', viewer)
-              .inFilter('reply_id', replyIds);
-          for (final v in (votes as List)) {
-            if (v is Map && v['reply_id'] != null) {
-              votedIds.add(v['reply_id'].toString());
-            }
-          }
-        } catch (_) {}
-      }
+        final List<Map<String, dynamic>> allFetched = (rows as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        final bool hasMore = allFetched.length > safeLimit;
+        final List<Map<String, dynamic>> rawList = hasMore
+            ? allFetched.take(safeLimit).toList()
+            : allFetched;
 
-      // Hydrate reply emoji reactions in one bounded query
-      final Map<String, Map<String, int>> replyRxCounts =
-          <String, Map<String, int>>{};
-      final Map<String, Set<String>> replyRxMine = <String, Set<String>>{};
-      if (replyIds.isNotEmpty) {
-        try {
-          final rxRows = await client
-              .from('community_discussion_reactions')
-              .select('reply_id, emoji, user_id')
-              .inFilter('reply_id', replyIds)
-              .limit(600);
-          for (final r in (rxRows as List).whereType<Map>()) {
-            final rid = r['reply_id']?.toString() ?? '';
-            final emoji = r['emoji']?.toString() ?? '';
-            if (rid.isEmpty || emoji.isEmpty) continue;
-            final counts = replyRxCounts.putIfAbsent(rid, () => <String, int>{});
-            counts[emoji] = (counts[emoji] ?? 0) + 1;
-            if (viewer != null && r['user_id']?.toString() == viewer) {
-              replyRxMine.putIfAbsent(rid, () => <String>{}).add(emoji);
-            }
-          }
-        } catch (_) {}
-      }
-
-      // Hydrate author public profiles in one bounded query
-      final Map<String, CommunityAuthor> authorsById = <String, CommunityAuthor>{};
-      final authorIds = rawList
-          .map((r) => r['author_id']?.toString() ?? '')
-          .where((id) => id.isNotEmpty)
-          .toSet()
-          .toList();
-      if (authorIds.isNotEmpty) {
-        try {
-          final profiles = await client
-              .from('profiles')
-              .select('id, handle, display_name, avatar_url, role, subscription_tier')
-              .inFilter('id', authorIds);
-          for (final p in (profiles as List)) {
-            if (p is Map) {
-              final pid = p['id']?.toString() ?? '';
-              if (pid.isNotEmpty) {
-                authorsById[pid] = _authorFromProfileMap(Map<String, dynamic>.from(p));
+        // Hydrate viewer's voted replies in one bounded query
+        final Set<String> votedIds = <String>{};
+        final viewer = client.auth.currentUser?.id;
+        final replyIds = rawList
+            .map((r) => r['id']?.toString() ?? '')
+            .where((id) => id.isNotEmpty)
+            .toList();
+        if (viewer != null && replyIds.isNotEmpty) {
+          try {
+            final votes = await client
+                .from('community_discussion_votes')
+                .select('reply_id')
+                .eq('user_id', viewer)
+                .inFilter('reply_id', replyIds);
+            for (final v in (votes as List)) {
+              if (v is Map && v['reply_id'] != null) {
+                votedIds.add(v['reply_id'].toString());
               }
             }
-          }
-        } catch (_) {}
-      }
-
-      final Map<String, List<CommunityDiscussionReply>> childrenByParent =
-          <String, List<CommunityDiscussionReply>>{};
-      final List<CommunityDiscussionReply> roots = <CommunityDiscussionReply>[];
-
-      for (final r in rawList) {
-        final rid = r['id']?.toString() ?? '';
-        final aid = r['author_id']?.toString() ?? '';
-        final parentId = r['parent_reply_id']?.toString();
-        final reply = CommunityDiscussionReply(
-          id: rid,
-          discussionId: discussionId,
-          parentReplyId: parentId,
-          author: authorsById[aid] ?? _fallbackAuthor(aid),
-          body: r['body']?.toString() ?? '',
-          createdAt:
-              DateTime.tryParse(r['created_at']?.toString() ?? '') ??
-              DateTime.now(),
-          stance: CommunityDiscussionStance.tryParse(r['stance']?.toString()),
-          isAccepted: r['is_accepted'] as bool? ?? false,
-          isPinned: r['is_pinned'] as bool? ?? false,
-          upvotesCount: (r['upvotes_count'] as num?)?.toInt() ?? 0,
-          hasUpvoted: votedIds.contains(rid),
-          reactions: replyRxCounts[rid] ?? const <String, int>{},
-          viewerReactions: replyRxMine[rid] ?? const <String>{},
-          moderationStatus: CommunityDiscussionModerationStatus.fromSlug(
-            r['moderation_status']?.toString(),
-          ),
-          isEdited: r['edited_at'] != null,
-          editedAt: DateTime.tryParse(r['edited_at']?.toString() ?? ''),
-        );
-        if (parentId == null || parentId.isEmpty) {
-          roots.add(reply);
-        } else {
-          childrenByParent
-              .putIfAbsent(parentId, () => <CommunityDiscussionReply>[])
-              .add(reply);
+          } catch (_) {}
         }
-      }
 
-      final nested = roots
-          .map(
-            (root) => root.copyWith(
-              replies: childrenByParent[root.id] ?? const <CommunityDiscussionReply>[],
+        // Hydrate reply emoji reactions in one bounded query
+        final Map<String, Map<String, int>> replyRxCounts =
+            <String, Map<String, int>>{};
+        final Map<String, Set<String>> replyRxMine = <String, Set<String>>{};
+        if (replyIds.isNotEmpty) {
+          try {
+            final rxRows = await client
+                .from('community_discussion_reactions')
+                .select('reply_id, emoji, user_id')
+                .inFilter('reply_id', replyIds)
+                .limit(400);
+            for (final r in (rxRows as List).whereType<Map>()) {
+              final rid = r['reply_id']?.toString() ?? '';
+              final emoji = r['emoji']?.toString() ?? '';
+              if (rid.isEmpty || emoji.isEmpty) continue;
+              final counts =
+                  replyRxCounts.putIfAbsent(rid, () => <String, int>{});
+              counts[emoji] = (counts[emoji] ?? 0) + 1;
+              if (viewer != null && r['user_id']?.toString() == viewer) {
+                replyRxMine.putIfAbsent(rid, () => <String>{}).add(emoji);
+              }
+            }
+          } catch (_) {}
+        }
+
+        // Hydrate author public profiles in one bounded query
+        final Map<String, CommunityAuthor> authorsById =
+            <String, CommunityAuthor>{};
+        final authorIds = rawList
+            .map((r) => r['author_id']?.toString() ?? '')
+            .where((id) => id.isNotEmpty)
+            .toSet()
+            .toList();
+        if (authorIds.isNotEmpty) {
+          try {
+            final profiles = await client
+                .from('profiles')
+                .select(
+                  'id, handle, display_name, avatar_url, role, subscription_tier',
+                )
+                .inFilter('id', authorIds);
+            for (final p in (profiles as List)) {
+              if (p is Map) {
+                final pid = p['id']?.toString() ?? '';
+                if (pid.isNotEmpty) {
+                  authorsById[pid] = _authorFromProfileMap(
+                    Map<String, dynamic>.from(p),
+                  );
+                }
+              }
+            }
+          } catch (_) {}
+        }
+
+        final Map<String, CommunityDiscussionReply> flatMap = safeOffset == 0
+            ? <String, CommunityDiscussionReply>{}
+            : Map<String, CommunityDiscussionReply>.of(
+                _flatRepliesByDiscussion[discussionId] ??
+                    const <String, CommunityDiscussionReply>{},
+              );
+
+        for (final r in rawList) {
+          final rid = r['id']?.toString() ?? '';
+          if (rid.isEmpty) continue;
+          final aid = r['author_id']?.toString() ?? '';
+          final parentId = r['parent_reply_id']?.toString();
+          flatMap[rid] = CommunityDiscussionReply(
+            id: rid,
+            discussionId: discussionId,
+            parentReplyId: parentId,
+            author: authorsById[aid] ?? _fallbackAuthor(aid),
+            body: r['body']?.toString() ?? '',
+            createdAt:
+                DateTime.tryParse(r['created_at']?.toString() ?? '') ??
+                DateTime.now(),
+            stance: CommunityDiscussionStance.tryParse(r['stance']?.toString()),
+            isAccepted: r['is_accepted'] as bool? ?? false,
+            isPinned: r['is_pinned'] as bool? ?? false,
+            upvotesCount: (r['upvotes_count'] as num?)?.toInt() ?? 0,
+            hasUpvoted: votedIds.contains(rid),
+            reactions: replyRxCounts[rid] ?? const <String, int>{},
+            viewerReactions: replyRxMine[rid] ?? const <String>{},
+            moderationStatus: CommunityDiscussionModerationStatus.fromSlug(
+              r['moderation_status']?.toString(),
             ),
-          )
-          .toList(growable: false);
+            isEdited: r['edited_at'] != null,
+            editedAt: DateTime.tryParse(r['edited_at']?.toString() ?? ''),
+          );
+        }
 
-      _repliesByDiscussion[discussionId] = nested;
-      _repliesFetchedAt[discussionId] = DateTime.now();
-      _safeNotify();
-      return nested;
-    } catch (e) {
-      debugPrint('[CommunityDiscussionsRepository] loadReplies error: $e');
-      return repliesFor(discussionId);
+        final Map<String, List<CommunityDiscussionReply>> childrenByParent =
+            <String, List<CommunityDiscussionReply>>{};
+        final List<CommunityDiscussionReply> roots =
+            <CommunityDiscussionReply>[];
+        for (final reply in flatMap.values) {
+          final parentId = reply.parentReplyId;
+          if (parentId == null ||
+              parentId.isEmpty ||
+              !flatMap.containsKey(parentId)) {
+            roots.add(reply);
+          } else {
+            childrenByParent
+                .putIfAbsent(parentId, () => <CommunityDiscussionReply>[])
+                .add(reply);
+          }
+        }
+
+        final nested = roots
+            .map(
+              (root) => root.copyWith(
+                replies:
+                    childrenByParent[root.id] ??
+                    const <CommunityDiscussionReply>[],
+              ),
+            )
+            .toList(growable: false);
+
+        _flatRepliesByDiscussion[discussionId] = flatMap;
+        _repliesByDiscussion[discussionId] = nested;
+        _repliesHasMore[discussionId] = hasMore;
+        _repliesFetchedAt[discussionId] = DateTime.now();
+        _safeNotify();
+        return nested;
+      } catch (e) {
+        debugPrint('[CommunityDiscussionsRepository] loadReplies error: $e');
+        return repliesFor(discussionId);
+      }
+    }();
+    _inFlightReplies[flightKey] = future;
+    try {
+      return await future;
+    } finally {
+      _inFlightReplies.remove(flightKey);
     }
   }
 
@@ -1305,7 +1571,7 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
     }
     _byId.remove(discussionId);
     final prevReplies = _repliesByDiscussion.remove(discussionId);
-    _listCache.clear();
+    _invalidateListCaches();
     _safeNotify();
 
     if (!SupabaseConfig.isConfigured) return;
@@ -1651,7 +1917,7 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
       summary:
           'Moved to $topicName${category != null ? ' · ${category.label}' : ''}',
     );
-    _listCache.clear();
+    _invalidateListCaches();
     _safeNotify();
 
     if (!SupabaseConfig.isConfigured) return;
@@ -1700,7 +1966,7 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
       summary:
           'Set status to ${moderationStatus.label}${cleanNote?.isNotEmpty == true ? ' · $cleanNote' : ''}',
     );
-    _listCache.clear();
+    _invalidateListCaches();
     _safeNotify();
 
     if (!SupabaseConfig.isConfigured) return;
@@ -2359,6 +2625,7 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_disposed) return;
     _disposed = true;
     CommunityDiscussionsRepositoryScope.unregister(this);
     super.dispose();

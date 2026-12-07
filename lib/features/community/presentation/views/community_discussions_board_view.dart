@@ -21,6 +21,7 @@ class CommunityDiscussionsBoardView extends StatefulWidget {
     this.topicSlug,
     this.topicName,
     this.embedInParentScroll = false,
+    this.pageSize = CommunityDiscussionsRepository.defaultPageSize,
     required this.onOpenDiscussion,
     this.onShareDiscussionToFeed,
     this.onTopicTap,
@@ -33,6 +34,7 @@ class CommunityDiscussionsBoardView extends StatefulWidget {
   final String? topicSlug;
   final String? topicName;
   final bool embedInParentScroll;
+  final int pageSize;
   final ValueChanged<CommunityDiscussion> onOpenDiscussion;
   final ValueChanged<CommunityDiscussionSummary>? onShareDiscussionToFeed;
   final ValueChanged<String>? onTopicTap;
@@ -45,14 +47,18 @@ class CommunityDiscussionsBoardView extends StatefulWidget {
 
 class _CommunityDiscussionsBoardViewState
     extends State<CommunityDiscussionsBoardView> {
+  final ScrollController _scrollController = ScrollController();
   Timer? _debounce;
   String? _selectedTopicSlug;
   CommunityDiscussionCategory? _selectedCategory;
   CommunityDiscussionFilterMode _filter = CommunityDiscussionFilterMode.all;
   CommunityDiscussionSort _sort = CommunityDiscussionSort.hot;
   String _searchQuery = '';
-  bool _loadingMore = false;
+  int _currentPage = 0;
+  bool _loadingPage = false;
+  int _fetchGeneration = 0;
 
+  int get _effectivePageSize => widget.pageSize.clamp(1, 49);
   bool get _isAdmin => widget.currentUser.userRole == UserRole.userAdmin;
   String? get _effectiveTopicSlug => widget.topicSlug ?? _selectedTopicSlug;
 
@@ -60,7 +66,7 @@ class _CommunityDiscussionsBoardViewState
   void initState() {
     super.initState();
     widget.discussionsRepo.addListener(_onRepoUpdate);
-    _fetch(force: false);
+    _fetch(force: false, allowSetState: false);
     if (_isAdmin) {
       unawaited(widget.discussionsRepo.loadAdminReports(isAdmin: true));
     }
@@ -70,18 +76,24 @@ class _CommunityDiscussionsBoardViewState
   void didUpdateWidget(covariant CommunityDiscussionsBoardView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.discussionsRepo != widget.discussionsRepo) {
-      oldWidget.discussionsRepo.removeListener(_onRepoUpdate);
+      if (!oldWidget.discussionsRepo.isDisposed) {
+        oldWidget.discussionsRepo.removeListener(_onRepoUpdate);
+      }
       widget.discussionsRepo.addListener(_onRepoUpdate);
     }
     if (oldWidget.topicSlug != widget.topicSlug) {
-      _fetch(force: false);
+      _currentPage = 0;
+      _fetch(force: false, page: 0);
     }
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
-    widget.discussionsRepo.removeListener(_onRepoUpdate);
+    _scrollController.dispose();
+    if (!widget.discussionsRepo.isDisposed) {
+      widget.discussionsRepo.removeListener(_onRepoUpdate);
+    }
     super.dispose();
   }
 
@@ -89,26 +101,79 @@ class _CommunityDiscussionsBoardViewState
     if (mounted) setState(() {});
   }
 
-  void _fetch({bool force = false, int offset = 0}) {
-    unawaited(
-      widget.discussionsRepo.loadDiscussions(
-        topicSlug: _effectiveTopicSlug,
-        category: _selectedCategory,
-        filter: _filter,
-        query: _searchQuery.isEmpty ? null : _searchQuery,
-        sort: _sort,
-        offset: offset,
-        force: force,
-      ),
-    );
+  void _fetch({bool force = false, int? page, bool allowSetState = true}) {
+    final int targetPage = (page ?? _currentPage).clamp(0, 999);
+    final int offset = targetPage * _effectivePageSize;
+    final String? q = _searchQuery.isEmpty ? null : _searchQuery;
+    final bool needsNetworkSkeleton =
+        force ||
+        !widget.discussionsRepo.hasFreshPage(
+          topicSlug: _effectiveTopicSlug,
+          category: _selectedCategory,
+          filter: _filter,
+          query: q,
+          sort: _sort,
+          offset: offset,
+          limit: _effectivePageSize,
+        );
+    final int gen = ++_fetchGeneration;
+    if (needsNetworkSkeleton) {
+      if (allowSetState && mounted) {
+        setState(() => _loadingPage = true);
+      } else {
+        _loadingPage = true;
+      }
+    }
+    unawaited(() async {
+      try {
+        await widget.discussionsRepo.loadDiscussions(
+          topicSlug: _effectiveTopicSlug,
+          category: _selectedCategory,
+          filter: _filter,
+          query: q,
+          sort: _sort,
+          limit: _effectivePageSize,
+          offset: offset,
+          force: force,
+        );
+      } finally {
+        if (mounted && gen == _fetchGeneration && _loadingPage) {
+          setState(() => _loadingPage = false);
+        }
+      }
+    }());
+  }
+
+  void _goToPage(int page) {
+    final int target = page < 0 ? 0 : page;
+    if (target == _currentPage && !_loadingPage) return;
+    setState(() => _currentPage = target);
+    _fetch(force: false, page: target);
+    if (!widget.embedInParentScroll && _scrollController.hasClients) {
+      final reduced = MediaQuery.disableAnimationsOf(context);
+      if (reduced) {
+        _scrollController.jumpTo(0);
+      } else {
+        unawaited(
+          _scrollController.animateTo(
+            0,
+            duration: context.ui.motion.normal,
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      }
+    }
   }
 
   void _onSearchChanged(String val) {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 240), () {
       if (!mounted) return;
-      setState(() => _searchQuery = val.trim());
-      _fetch(force: false);
+      setState(() {
+        _searchQuery = val.trim();
+        _currentPage = 0;
+      });
+      _fetch(force: false, page: 0);
     });
   }
 
@@ -148,24 +213,6 @@ class _CommunityDiscussionsBoardViewState
     );
   }
 
-  Future<void> _loadMore(int currentCount) async {
-    if (_loadingMore) return;
-    setState(() => _loadingMore = true);
-    try {
-      await widget.discussionsRepo.loadDiscussions(
-        topicSlug: _effectiveTopicSlug,
-        category: _selectedCategory,
-        filter: _filter,
-        query: _searchQuery.isEmpty ? null : _searchQuery,
-        sort: _sort,
-        offset: currentCount,
-        force: true,
-      );
-    } finally {
-      if (mounted) setState(() => _loadingMore = false);
-    }
-  }
-
   String _excerptOf(String body) {
     final compact = body.replaceAll(RegExp(r'\s+'), ' ').trim();
     return compact.length > 150 ? '${compact.substring(0, 147)}…' : compact;
@@ -184,8 +231,9 @@ class _CommunityDiscussionsBoardViewState
       _selectedCategory = null;
       _filter = CommunityDiscussionFilterMode.all;
       _searchQuery = '';
+      _currentPage = 0;
     });
-    _fetch(force: false);
+    _fetch(force: false, page: 0);
   }
 
   Widget _buildCategoryStrip(BuildContext context, UiTheme theme) {
@@ -206,8 +254,11 @@ class _CommunityDiscussionsBoardViewState
                 ? UiBadgeVariant.solid
                 : UiBadgeVariant.soft,
             onTap: () {
-              setState(() => _selectedCategory = null);
-              _fetch(force: false);
+              setState(() {
+                _selectedCategory = null;
+                _currentPage = 0;
+              });
+              _fetch(force: false, page: 0);
             },
           ),
           for (final cat in CommunityDiscussionCategory.values) ...<Widget>[
@@ -223,8 +274,11 @@ class _CommunityDiscussionsBoardViewState
                   ? UiBadgeVariant.solid
                   : UiBadgeVariant.soft,
               onTap: () {
-                setState(() => _selectedCategory = cat);
-                _fetch(force: false);
+                setState(() {
+                  _selectedCategory = cat;
+                  _currentPage = 0;
+                });
+                _fetch(force: false, page: 0);
               },
             ),
           ],
@@ -250,8 +304,11 @@ class _CommunityDiscussionsBoardViewState
         UiOption<String>(value: t.slug, label: '${t.emoji} ${t.name}'),
     ],
     onChanged: (slug) {
-      setState(() => _selectedTopicSlug = slug == '_all' ? null : slug);
-      _fetch(force: false);
+      setState(() {
+        _selectedTopicSlug = slug == '_all' ? null : slug;
+        _currentPage = 0;
+      });
+      _fetch(force: false, page: 0);
     },
   );
 
@@ -275,8 +332,11 @@ class _CommunityDiscussionsBoardViewState
         ),
     ],
     onChanged: (mode) {
-      setState(() => _filter = mode);
-      _fetch(force: false);
+      setState(() {
+        _filter = mode;
+        _currentPage = 0;
+      });
+      _fetch(force: false, page: 0);
     },
   );
 
@@ -292,8 +352,11 @@ class _CommunityDiscussionsBoardViewState
             UiOption<CommunityDiscussionSort>(value: s, label: s.label),
         ],
         onChanged: (s) {
-          setState(() => _sort = s);
-          _fetch(force: false);
+          setState(() {
+            _sort = s;
+            _currentPage = 0;
+          });
+          _fetch(force: false, page: 0);
         },
       );
 
@@ -716,6 +779,97 @@ class _CommunityDiscussionsBoardViewState
     );
   }
 
+  Widget _buildRowCard(CommunityDiscussion disc) {
+    final theme = context.ui;
+    return AppDiscussionRowCard(
+      key: ValueKey<String>('discussion-row-${disc.id}'),
+      discussionNumber: disc.discussionNumber,
+      title: disc.title,
+      excerpt: _excerptOf(disc.body),
+      topicLabel: '${disc.topicEmoji} ${disc.topicName}',
+      categoryLabel: disc.category.shortLabel,
+      categoryEmoji: disc.category.emoji,
+      categoryIntent: disc.category.intent,
+      statusLabel: disc.status.label,
+      statusIcon: disc.status.icon,
+      statusIntent: disc.status.intent,
+      authorName: disc.author.displayName,
+      authorHandle: disc.author.displayHandle,
+      authorAvatarUrl: disc.author.avatarUrl,
+      authorVerified: disc.author.verified,
+      authorVerifiedColor: disc.author.verifiedColor(theme),
+      relativeTime: AppTokens.relativeTime(disc.lastActivityAt),
+      upvotesCount: disc.upvotesCount,
+      hasUpvoted: disc.hasUpvoted,
+      repliesCount: disc.repliesCount,
+      sharesCount: disc.sharesCount,
+      viewsCount: disc.viewsCount,
+      bookmarksCount: disc.bookmarksCount,
+      isBookmarked: disc.isBookmarked,
+      isPinned: disc.isPinned,
+      isAnswered: disc.isAnswered,
+      hasPoll: disc.poll != null,
+      hasTradeSetup: disc.tradeSetup != null,
+      isHiddenByModeration: disc.isHiddenByModeration,
+      reactions: disc.reactions,
+      tickers: disc.tickers,
+      tags: disc.tags,
+      onTap: () => widget.onOpenDiscussion(disc),
+      onUpvote: () =>
+          unawaited(widget.discussionsRepo.toggleDiscussionUpvote(disc.id)),
+      onBookmark: () =>
+          unawaited(widget.discussionsRepo.toggleBookmark(disc.id)),
+      onShareToFeed: widget.onShareDiscussionToFeed == null
+          ? null
+          : () => widget.onShareDiscussionToFeed!(disc.toSummary()),
+      onTopicTap: widget.onTopicTap == null
+          ? null
+          : () => widget.onTopicTap!(disc.topicName),
+      onTagTap: widget.onTagTap,
+    );
+  }
+
+  Widget _buildPaginationFooter({
+    required UiTheme theme,
+    required UiColors colors,
+    required int page,
+    required int pageCount,
+    required int pageItemCount,
+    required int knownTotal,
+    required bool hasMore,
+  }) {
+    final int start = pageItemCount == 0 ? 0 : (page * _effectivePageSize) + 1;
+    final int end = pageItemCount == 0 ? 0 : start + pageItemCount - 1;
+    final String summary = pageItemCount == 0
+        ? 'Page ${page + 1}'
+        : (hasMore
+              ? 'Showing $start–$end · more available'
+              : 'Showing $start–$end of $knownTotal');
+
+    return Padding(
+      key: const ValueKey<String>('discussions-pagination-bar'),
+      padding: EdgeInsets.only(top: context.sp(theme.spacing.sm)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: <Widget>[
+          Text(
+            summary,
+            style: context.uiText.caption.copyWith(
+              color: colors.foregroundSubtle,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            ),
+          ),
+          UiGap.v(theme.spacing.xs),
+          UiPagination(
+            page: page,
+            pageCount: pageCount,
+            onPageChanged: _goToPage,
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.ui;
@@ -724,147 +878,167 @@ class _CommunityDiscussionsBoardViewState
     final filterModes = CommunityDiscussionFilterMode.values
         .where((m) => !m.adminOnly || _isAdmin)
         .toList(growable: false);
-    final items = widget.discussionsRepo.cachedDiscussions(
+    final String? q = _searchQuery.isEmpty ? null : _searchQuery;
+    final int pageSize = _effectivePageSize;
+    final allCached = widget.discussionsRepo.cachedDiscussions(
       topicSlug: _effectiveTopicSlug,
       category: _selectedCategory,
       filter: _filter,
-      query: _searchQuery.isEmpty ? null : _searchQuery,
+      query: q,
       sort: _sort,
       currentUserId: widget.currentUser.id,
     );
-    final isLoading = widget.discussionsRepo.isLoading && items.isEmpty;
-    final lastError = widget.discussionsRepo.lastError;
-    final hasMore = widget.discussionsRepo.hasMoreFor(
+    final int cachedPages =
+        allCached.isEmpty ? 1 : ((allCached.length - 1) ~/ pageSize) + 1;
+    final bool hasMoreRemote = widget.discussionsRepo.hasMoreFor(
       topicSlug: _effectiveTopicSlug,
       category: _selectedCategory,
       filter: _filter,
-      query: _searchQuery.isEmpty ? null : _searchQuery,
+      query: q,
       sort: _sort,
     );
+    final int maxSelectablePage =
+        hasMoreRemote ? cachedPages : (cachedPages - 1);
+    final int activePage = _currentPage.clamp(0, maxSelectablePage);
+    final pageItems = widget.discussionsRepo.cachedPageDiscussions(
+      topicSlug: _effectiveTopicSlug,
+      category: _selectedCategory,
+      filter: _filter,
+      query: q,
+      sort: _sort,
+      currentUserId: widget.currentUser.id,
+      page: activePage,
+      pageSize: pageSize,
+    );
+    final bool hasCachedPage = widget.discussionsRepo.hasCachedQuery(
+      topicSlug: _effectiveTopicSlug,
+      category: _selectedCategory,
+      filter: _filter,
+      query: q,
+      sort: _sort,
+      offset: activePage * pageSize,
+      limit: pageSize,
+    );
+    final bool hasMoreAfterActive = widget.discussionsRepo.hasMoreAfterPage(
+      topicSlug: _effectiveTopicSlug,
+      category: _selectedCategory,
+      filter: _filter,
+      query: q,
+      sort: _sort,
+      currentUserId: widget.currentUser.id,
+      page: activePage,
+      pageSize: pageSize,
+    );
+    final int pageCount = hasMoreAfterActive
+        ? (activePage + 2 > cachedPages ? activePage + 2 : cachedPages)
+        : (activePage + 1 > cachedPages ? activePage + 1 : cachedPages);
+    final bool showPagination =
+        pageCount > 1 || activePage > 0 || hasMoreAfterActive;
+    final lastError = widget.discussionsRepo.lastError;
+    final bool showSkeleton =
+        (_loadingPage ||
+            (widget.discussionsRepo.isLoading && pageItems.isEmpty) ||
+            (!hasCachedPage && pageItems.isEmpty && lastError == null));
     final openReports = widget.discussionsRepo.openReportsCount;
 
-    final children = <Widget>[
-      _buildResponsiveHeaderAndToolbar(
-        context: context,
-        theme: theme,
-        colors: colors,
-        topics: topics,
-        filterModes: filterModes,
-        count: items.length,
-        openReports: openReports,
-      ),
-      UiGap.v(theme.spacing.md),
-      if (lastError != null) ...<Widget>[
-        UiCallout(
-          title: 'Sync notice',
-          message: lastError,
-          intent: UiIntent.warning,
-          action: UiButton(
-            label: 'Retry',
-            size: UiSize.sm,
-            variant: UiVariant.outline,
-            rounded: true,
-            onPressed: () => _fetch(force: true),
-          ),
+    final Widget headerWidget = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _buildResponsiveHeaderAndToolbar(
+          context: context,
+          theme: theme,
+          colors: colors,
+          topics: topics,
+          filterModes: filterModes,
+          count: allCached.length,
+          openReports: openReports,
         ),
-        UiGap.v(theme.spacing.sm),
-      ],
-      if (isLoading)
-        Column(
-          children: <Widget>[
-            for (int i = 0; i < 3; i++) ...<Widget>[
-              const UiSkeleton(height: 112),
-              UiGap.v(theme.spacing.sm),
-            ],
-          ],
-        )
-      else if (items.isEmpty)
-        UiEmptyState(
-          icon: Icons.forum_outlined,
-          title: widget.topicName != null
-              ? 'No discussions in ${widget.topicName} yet'
-              : 'No matching discussions',
-          message:
-              'Start a Q&A, trade thesis, live poll, strategy peer review, or macro debate — and share it to the feed to bring traders in.',
-          action: UiButton(
-            label: 'Start a Discussion',
-            variant: UiVariant.primary,
-            size: context.uiRes.isMobile ? UiSize.md : UiSize.sm,
-            rounded: true,
-            leadingIcon: Icons.add_comment_outlined,
-            onPressed: _openNewDiscussion,
-          ),
-        )
-      else ...<Widget>[
-        for (final disc in items) ...<Widget>[
-          AppDiscussionRowCard(
-            key: ValueKey<String>('discussion-row-${disc.id}'),
-            discussionNumber: disc.discussionNumber,
-            title: disc.title,
-            excerpt: _excerptOf(disc.body),
-            topicLabel: '${disc.topicEmoji} ${disc.topicName}',
-            categoryLabel: disc.category.shortLabel,
-            categoryEmoji: disc.category.emoji,
-            categoryIntent: disc.category.intent,
-            statusLabel: disc.status.label,
-            statusIcon: disc.status.icon,
-            statusIntent: disc.status.intent,
-            authorName: disc.author.displayName,
-            authorHandle: disc.author.displayHandle,
-            authorAvatarUrl: disc.author.avatarUrl,
-            authorVerified: disc.author.verified,
-            authorVerifiedColor: disc.author.verifiedColor(theme),
-            relativeTime: AppTokens.relativeTime(disc.lastActivityAt),
-            upvotesCount: disc.upvotesCount,
-            hasUpvoted: disc.hasUpvoted,
-            repliesCount: disc.repliesCount,
-            sharesCount: disc.sharesCount,
-            viewsCount: disc.viewsCount,
-            bookmarksCount: disc.bookmarksCount,
-            isBookmarked: disc.isBookmarked,
-            isPinned: disc.isPinned,
-            isAnswered: disc.isAnswered,
-            hasPoll: disc.poll != null,
-            hasTradeSetup: disc.tradeSetup != null,
-            isHiddenByModeration: disc.isHiddenByModeration,
-            reactions: disc.reactions,
-            tickers: disc.tickers,
-            tags: disc.tags,
-            onTap: () => widget.onOpenDiscussion(disc),
-            onUpvote: () =>
-                unawaited(widget.discussionsRepo.toggleDiscussionUpvote(disc.id)),
-            onBookmark: () =>
-                unawaited(widget.discussionsRepo.toggleBookmark(disc.id)),
-            onShareToFeed: widget.onShareDiscussionToFeed == null
-                ? null
-                : () => widget.onShareDiscussionToFeed!(disc.toSummary()),
-            onTopicTap: widget.onTopicTap == null
-                ? null
-                : () => widget.onTopicTap!(disc.topicName),
-            onTagTap: widget.onTagTap,
+        UiGap.v(theme.spacing.md),
+        if (lastError != null) ...<Widget>[
+          UiCallout(
+            title: 'Sync notice',
+            message: lastError,
+            intent: UiIntent.warning,
+            action: UiButton(
+              label: 'Retry',
+              size: UiSize.sm,
+              variant: UiVariant.outline,
+              rounded: true,
+              onPressed: () => _fetch(force: true, page: activePage),
+            ),
           ),
           UiGap.v(theme.spacing.sm),
         ],
-        if (hasMore)
-          Center(
-            child: UiButton(
-              label: _loadingMore ? 'Loading…' : 'Load more discussions',
-              variant: UiVariant.outline,
-              size: UiSize.sm,
-              rounded: true,
-              loading: _loadingMore,
-              onPressed: _loadingMore ? null : () => _loadMore(items.length),
-            ),
-          ),
       ],
-    ];
+    );
+
+    final Widget skeletonList = Column(
+      key: const ValueKey<String>('discussions-board-skeleton'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        for (int i = 0; i < 4; i++) ...<Widget>[
+          AppDiscussionRowSkeleton(twoLineExcerpt: i.isEven),
+          UiGap.v(theme.spacing.sm),
+        ],
+      ],
+    );
+
+    final Widget emptyState = UiEmptyState(
+      icon: Icons.forum_outlined,
+      title: activePage > 0
+          ? 'No more discussions on page ${activePage + 1}'
+          : (widget.topicName != null
+                ? 'No discussions in ${widget.topicName} yet'
+                : 'No matching discussions'),
+      message: activePage > 0
+          ? 'You reached the end of this topic feed. Jump back to an earlier page.'
+          : 'Start a Q&A, trade thesis, live poll, strategy peer review, or macro debate — and share it to the feed to bring traders in.',
+      action: activePage > 0
+          ? UiButton(
+              label: 'Back to Page 1',
+              variant: UiVariant.outline,
+              size: context.uiRes.isMobile ? UiSize.md : UiSize.sm,
+              rounded: true,
+              onPressed: () => _goToPage(0),
+            )
+          : UiButton(
+              label: 'Start a Discussion',
+              variant: UiVariant.primary,
+              size: context.uiRes.isMobile ? UiSize.md : UiSize.sm,
+              rounded: true,
+              leadingIcon: Icons.add_comment_outlined,
+              onPressed: _openNewDiscussion,
+            ),
+    );
 
     if (widget.embedInParentScroll) {
       return Padding(
         padding: EdgeInsets.all(context.sp(theme.spacing.md)),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: children,
+          children: <Widget>[
+            headerWidget,
+            if (showSkeleton)
+              skeletonList
+            else if (pageItems.isEmpty)
+              emptyState
+            else ...<Widget>[
+              for (final disc in pageItems) ...<Widget>[
+                _buildRowCard(disc),
+                UiGap.v(theme.spacing.sm),
+              ],
+            ],
+            if (!showSkeleton && showPagination)
+              _buildPaginationFooter(
+                theme: theme,
+                colors: colors,
+                page: activePage,
+                pageCount: pageCount,
+                pageItemCount: pageItems.length,
+                knownTotal: allCached.length,
+                hasMore: hasMoreRemote,
+              ),
+          ],
         ),
       );
     }
@@ -878,14 +1052,53 @@ class _CommunityDiscussionsBoardViewState
     final double hPad = context.sp(
       context.uiRes.isMobile ? theme.spacing.sm + 4 : theme.spacing.md,
     );
-    return ListView(
+    final int bodySlotCount = showSkeleton || pageItems.isEmpty
+        ? 1
+        : pageItems.length;
+    final int footerSlotCount = (!showSkeleton && showPagination) ? 1 : 0;
+    final int totalSlots = 1 + bodySlotCount + footerSlotCount;
+
+    return ListView.builder(
+      controller: _scrollController,
       padding: EdgeInsets.fromLTRB(
         hPad,
         topInset,
         hPad,
         context.sp(theme.spacing.md) + dockInset,
       ),
-      children: children,
+      itemCount: totalSlots,
+      itemBuilder: (BuildContext ctx, int index) {
+        if (index == 0) return headerWidget;
+        final int bodyIdx = index - 1;
+        if (showSkeleton) return skeletonList;
+        if (pageItems.isEmpty) {
+          if (bodyIdx == 0) return emptyState;
+          return _buildPaginationFooter(
+            theme: theme,
+            colors: colors,
+            page: activePage,
+            pageCount: pageCount,
+            pageItemCount: 0,
+            knownTotal: allCached.length,
+            hasMore: hasMoreRemote,
+          );
+        }
+        if (bodyIdx < pageItems.length) {
+          return Padding(
+            padding: EdgeInsets.only(bottom: ctx.sp(theme.spacing.sm)),
+            child: _buildRowCard(pageItems[bodyIdx]),
+          );
+        }
+        return _buildPaginationFooter(
+          theme: theme,
+          colors: colors,
+          page: activePage,
+          pageCount: pageCount,
+          pageItemCount: pageItems.length,
+          knownTotal: allCached.length,
+          hasMore: hasMoreRemote,
+        );
+      },
     );
   }
 }

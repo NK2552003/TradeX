@@ -386,21 +386,10 @@ class _MenuSurface extends StatelessWidget {
                           children: [
                             for (final item in items)
                               Expanded(
-                                child: UiButton(
-                                  label: item.label,
-                                  semanticLabel: item.description ?? item.label,
-                                  leading: item.leading,
-                                  iconOnly: item.leading != null,
-                                  alignment: Alignment.center,
-                                  rounded: true,
-                                  variant: UiVariant.ghost,
+                                child: _HorizontalMenuOption(
+                                  item: item,
                                   size: size,
-                                  selected: item.selected,
-                                  style: UiButtonStyle(
-                                    padding: EdgeInsets.zero,
-                                    textStyle: context.uiText.heading,
-                                  ),
-                                  onPressed: item.enabled
+                                  onTap: item.enabled
                                       ? () => onSelected(item)
                                       : null,
                                 ),
@@ -598,6 +587,58 @@ class _MenuRow extends StatelessWidget {
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _HorizontalMenuOption extends StatefulWidget {
+  const _HorizontalMenuOption({
+    required this.item,
+    required this.size,
+    required this.onTap,
+  });
+
+  final UiMenuItem item;
+  final UiSize size;
+  final VoidCallback? onTap;
+
+  @override
+  State<_HorizontalMenuOption> createState() => _HorizontalMenuOptionState();
+}
+
+class _HorizontalMenuOptionState extends State<_HorizontalMenuOption> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.ui;
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    final label = widget.item.description ?? widget.item.label;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedScale(
+        scale: !reduced && _hovered ? 1.16 : 1.0,
+        duration: reduced ? Duration.zero : theme.motion.fast,
+        curve: theme.motion.curve,
+        child: UiButton(
+          label: widget.item.label,
+          tooltip: label,
+          semanticLabel: label,
+          leading: widget.item.leading,
+          iconOnly: widget.item.leading != null,
+          alignment: Alignment.center,
+          rounded: true,
+          variant: UiVariant.ghost,
+          size: widget.size,
+          selected: widget.item.selected,
+          style: UiButtonStyle(
+            padding: EdgeInsets.zero,
+            textStyle: context.uiText.heading,
+          ),
+          onPressed: widget.onTap,
         ),
       ),
     );

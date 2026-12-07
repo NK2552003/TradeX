@@ -67,8 +67,11 @@ class _CommunityHashtagPageState extends State<CommunityHashtagPage>
   CommunityDiscussionsRepository? _localDiscussionsRepo;
 
   CommunityDiscussionsRepository get _effectiveDiscussionsRepo {
+    final explicit = widget.discussionsRepo;
     final provided =
-        widget.discussionsRepo ?? CommunityDiscussionsRepositoryScope.active;
+        (explicit != null && !explicit.isDisposed)
+            ? explicit
+            : CommunityDiscussionsRepositoryScope.active;
     if (provided != null) return provided;
     return _localDiscussionsRepo ??= CommunityDiscussionsRepository(
       autoFetch: false,

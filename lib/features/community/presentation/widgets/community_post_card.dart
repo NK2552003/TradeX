@@ -439,9 +439,9 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
   Future<void> _handlePromoteToDiscussion(BuildContext context) async {
     final post = _currentPost;
     final repo = _resolvedRepository;
-    final discRepo =
-        CommunityDiscussionsRepositoryScope.active ??
-        CommunityDiscussionsRepository(autoFetch: false);
+    final discRepo = CommunityDiscussionsRepositoryScope.ensureActive(
+      autoFetch: false,
+    );
     final topic = repo.resolveTopic(
       post.topic?.trim().isNotEmpty == true ? post.topic! : 'price-action',
     );

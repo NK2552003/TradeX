@@ -1400,7 +1400,7 @@ enum AppLinkKind {
     AppLinkKind.ticker => 'market',
     AppLinkKind.aiCopilot => 'ai_copilot',
     AppLinkKind.communityPost => 'community_feed',
-    AppLinkKind.communityDiscussion => 'community_feed',
+    AppLinkKind.communityDiscussion => 'community_discussions',
     AppLinkKind.messageThread => 'messages',
   };
 

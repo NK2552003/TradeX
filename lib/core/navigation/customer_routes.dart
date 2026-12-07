@@ -463,7 +463,7 @@ class CustomerRoute {
       AppLinkKind.strategy => 'strategies',
       AppLinkKind.ticker => 'market',
       AppLinkKind.communityPost => 'community_feed',
-      AppLinkKind.communityDiscussion => 'community_feed',
+      AppLinkKind.communityDiscussion => 'community_discussions',
       AppLinkKind.messageThread => 'messages',
       AppLinkKind.aiCopilot => 'ai_copilot',
     },

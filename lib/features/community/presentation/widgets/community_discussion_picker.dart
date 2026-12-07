@@ -66,7 +66,9 @@ class _CommunityDiscussionPickerState extends State<CommunityDiscussionPicker> {
 
   @override
   void dispose() {
-    _repo.removeListener(_onRepoChanged);
+    if (!_repo.isDisposed) {
+      _repo.removeListener(_onRepoChanged);
+    }
     super.dispose();
   }
 

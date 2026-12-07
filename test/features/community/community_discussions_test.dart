@@ -4,12 +4,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:alphajournal/core/app-ui/app_ui.dart' hide CommunityPostCard;
 import 'package:alphajournal/core/linking/link_graph.dart';
+import 'package:alphajournal/core/navigation/customer_routes.dart';
 import 'package:alphajournal/core/navigation/share_links.dart';
 import 'package:alphajournal/core/notifications/notification_router.dart';
+import 'package:alphajournal/core/widgets/app_scaffold.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/community/data/community_discussions_repository.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
+import 'package:alphajournal/features/community/presentation/community_root_screen.dart';
 import 'package:alphajournal/features/community/presentation/views/community_discussion_detail_view.dart';
 import 'package:alphajournal/features/community/presentation/views/community_discussions_board_view.dart';
 import 'package:alphajournal/features/community/presentation/views/community_hashtag_page.dart';
@@ -943,6 +946,733 @@ void main() {
         await tester.ensureVisible(find.text('SHORT'));
         await tester.tap(find.text('SHORT'));
         await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Desktop Discussion Lifecycle & Single-Overlay Regression', () {
+    test(
+      'CommunityDiscussionsRepositoryScope ignores disposed repos and dispose is idempotent',
+      () {
+        final existing = CommunityDiscussionsRepositoryScope.active;
+        if (existing != null) {
+          CommunityDiscussionsRepositoryScope.unregister(existing);
+        }
+
+        final first = CommunityDiscussionsRepository(autoFetch: false);
+        CommunityDiscussionsRepositoryScope.register(first);
+        expect(identical(CommunityDiscussionsRepositoryScope.active, first), isTrue);
+        expect(first.isDisposed, isFalse);
+
+        first.dispose();
+        expect(first.isDisposed, isTrue);
+        expect(CommunityDiscussionsRepositoryScope.active, isNull);
+
+        // Double dispose and re-registering a disposed instance are safe no-ops.
+        expect(first.dispose, returnsNormally);
+        CommunityDiscussionsRepositoryScope.register(first);
+        expect(CommunityDiscussionsRepositoryScope.active, isNull);
+
+        final replacement = CommunityDiscussionsRepositoryScope.ensureActive(
+          autoFetch: false,
+        );
+        expect(identical(replacement, first), isFalse);
+        expect(replacement.isDisposed, isFalse);
+        replacement.dispose();
+      },
+    );
+
+    testWidgets(
+      'desktop Feed -> Discussions switch keeps repo alive, opens posted and clicked cards once even with route echo',
+      (WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final prior = CommunityDiscussionsRepositoryScope.active;
+        if (prior != null) {
+          CommunityDiscussionsRepositoryScope.unregister(prior);
+        }
+
+        String destination = 'community_feed';
+        String currentUrl = '/community_feed';
+        AppLinkOpenRequest? openRequest;
+        int tick = 0;
+        late StateSetter rebuildHost;
+
+        await tester.pumpWidget(
+          AppThemeScope(
+            controller: AppThemeController(),
+            child: UiApp(
+              theme: UiTheme.dark(),
+              builder: (_) => MaterialApp(
+                home: UiToastScope(
+                  child: StatefulBuilder(
+                    builder: (BuildContext context, StateSetter setHostState) {
+                      rebuildHost = setHostState;
+                      return KeyedSubtree(
+                        key: ValueKey<String>('host-shell-${tick >= 0}'),
+                        child: AppScaffold(
+                          initialDestination: destination,
+                          initialOpenRequest: openRequest,
+                          subscriptionTier: AppTier.premium,
+                          userId: 'u-nk',
+                          userDisplayName: 'nk2552003',
+                          onDestinationChanged: (String next) {
+                            setHostState(() {
+                              destination = next;
+                              currentUrl = '/$next';
+                              openRequest = null;
+                            });
+                          },
+                          onOpenRecord: (AppLinkRef ref) {
+                            final uri = CustomerRoute.forRecord(ref);
+                            final parsed = CustomerRoute.parse(uri);
+                            setHostState(() {
+                              destination = parsed.destination ?? destination;
+                              currentUrl = uri.toString();
+                              openRequest = parsed.request;
+                            });
+                          },
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 400));
+
+        // Switch from Feed -> Discussions via the desktop left sidebar.
+        // This changes CommunityRootScreen's ValueKey in the same frame.
+        await tester.tap(find.text('Discussions').first);
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.byType(CommunityDiscussionsBoardView), findsOneWidget);
+        expect(currentUrl, '/community_discussions');
+        expect(CommunityDiscussionsRepositoryScope.active, isNotNull);
+        expect(CommunityDiscussionsRepositoryScope.active!.isDisposed, isFalse);
+        expect(tester.takeException(), isNull);
+
+        // Start & submit a brand-new discussion.
+        final newDiscBtn = find.byKey(
+          const ValueKey<String>('start-discussion-cta'),
+        );
+        await tester.ensureVisible(newDiscBtn);
+        await tester.tap(newDiscBtn);
+        await tester.pumpAndSettle();
+
+        const createdTitle =
+            'How do you verify entries when volume data is missing?';
+        await tester.enterText(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('discussion-title-input')),
+            matching: find.byType(EditableText),
+          ),
+          createdTitle,
+        );
+        await tester.enterText(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('discussion-body-input')),
+            matching: find.byType(EditableText),
+          ),
+          'Checking live execution and tick verification rules with @himani34.',
+        );
+        await tester.pump();
+        final submitBtn = find.byKey(
+          const ValueKey<String>('discussion-submit-button'),
+        );
+        await tester.ensureVisible(submitBtn);
+        await tester.tap(submitBtn);
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 200));
+
+        // Composer closed, discussion stored, URL reflects the discussion, and
+        // exactly ONE side-sheet overlay opens with ZERO disposed-repo errors,
+        // even after the post-frame route echo arrives.
+        expect(tester.takeException(), isNull);
+        expect(find.byType(CommunityDiscussionComposer), findsNothing);
+        expect(find.textContaining('used after being disposed'), findsNothing);
+        expect(find.byType(CommunityDiscussionDetailView), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey<String>('settings-side-sheet-surface')),
+          findsOneWidget,
+        );
+        expect(find.byType(CommunityDiscussionsBoardView), findsOneWidget);
+        expect(currentUrl, startsWith('/community/discussion/'));
+        expect(currentUrl, endsWith('?public=true'));
+
+        // Close the side sheet and verify BOTH the URL resets back to
+        // /community_discussions AND an unrelated host rebuild does NOT
+        // zombie-reopen the closed discussion overlay.
+        await tester.tap(find.byTooltip('Close panel'));
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.byType(CommunityDiscussionDetailView), findsNothing);
+        expect(currentUrl, '/community_discussions');
+        expect(openRequest, isNull);
+
+        rebuildHost(() => tick++);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(find.byType(CommunityDiscussionDetailView), findsNothing);
+        expect(currentUrl, '/community_discussions');
+
+        // Click the newly posted discussion card directly on desktop (scroll
+        // down because the board defaults to Hot sort above a 1-upvote post).
+        final boardScrollable = find.descendant(
+          of: find.byType(CommunityDiscussionsBoardView),
+          matching: find.byType(Scrollable),
+        ).first;
+        await tester.scrollUntilVisible(
+          find.text(createdTitle),
+          300,
+          scrollable: boardScrollable,
+        );
+        final card = find.ancestor(
+          of: find.text(createdTitle),
+          matching: find.byType(AppDiscussionRowCard),
+        );
+        expect(card, findsOneWidget);
+        await tester.ensureVisible(card);
+        await tester.tap(card);
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(tester.takeException(), isNull);
+        expect(find.textContaining('used after being disposed'), findsNothing);
+        expect(find.byType(CommunityDiscussionDetailView), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey<String>('settings-side-sheet-surface')),
+          findsOneWidget,
+        );
+        expect(currentUrl, startsWith('/community/discussion/'));
+
+        // Opening a different discussion via deep link while one is open must
+        // replace the overlay rather than stacking a second one.
+        final activeRepo = CommunityDiscussionsRepositoryScope.active!;
+        final other = activeRepo.allDiscussions.firstWhere(
+          (d) => d.title != createdTitle,
+        );
+        rebuildHost(() {
+          currentUrl = '/community/discussion/${other.id}?public=true';
+          openRequest = AppLinkOpenRequest(
+            kind: AppLinkKind.communityDiscussion,
+            id: other.id,
+            seq: 9999,
+            publicContext: true,
+          );
+        });
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.byType(CommunityDiscussionDetailView), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey<String>('settings-side-sheet-surface')),
+          findsOneWidget,
+        );
+        final detail = tester.widget<CommunityDiscussionDetailView>(
+          find.byType(CommunityDiscussionDetailView),
+        );
+        expect(detail.discussionId, other.id);
+        expect(currentUrl, '/community/discussion/${other.id}?public=true');
+
+        await tester.tap(find.byTooltip('Close panel'));
+        await tester.pumpAndSettle();
+        expect(find.byType(CommunityDiscussionDetailView), findsNothing);
+        expect(currentUrl, '/community_discussions');
+        expect(openRequest, isNull);
+
+        // Verify browser Back (clearing initialOpenRequest) dismisses an open
+        // discussion overlay cleanly.
+        await tester.tap(card);
+        await tester.pumpAndSettle();
+        expect(find.byType(CommunityDiscussionDetailView), findsOneWidget);
+        rebuildHost(() {
+          destination = 'community_discussions';
+          currentUrl = '/community_discussions';
+          openRequest = null;
+        });
+        await tester.pumpAndSettle();
+        expect(find.byType(CommunityDiscussionDetailView), findsNothing);
+
+        // Switch to Feed and verify expanding + collapsing a Post overlay also
+        // restores the URL from /community/post/<id>?public=true to /community_feed.
+        await tester.tap(find.text('Feed').first);
+        await tester.pumpAndSettle();
+        expect(currentUrl, '/community_feed');
+
+        final activeCommunityRepo = CommunityRepositoryScope.active!;
+        final samplePost = activeCommunityRepo.feedPosts.first;
+        rebuildHost(() {
+          openRequest = AppLinkOpenRequest(
+            kind: AppLinkKind.communityPost,
+            id: samplePost.id,
+            seq: 10001,
+            publicContext: true,
+          );
+          currentUrl = '/community/post/${samplePost.id}?public=true';
+        });
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey<String>('settings-side-sheet-surface')),
+          findsOneWidget,
+        );
+        expect(currentUrl, '/community/post/${samplePost.id}?public=true');
+
+        await tester.tap(find.byTooltip('Close panel'));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey<String>('settings-side-sheet-surface')),
+          findsNothing,
+        );
+        expect(currentUrl, '/community_feed');
+        expect(openRequest, isNull);
+      },
+    );
+
+    testWidgets(
+      'standalone CommunityRootScreen same-frame ValueKey swap never borrows a dying discussions repo',
+      (WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final prior = CommunityDiscussionsRepositoryScope.active;
+        if (prior != null) {
+          CommunityDiscussionsRepositoryScope.unregister(prior);
+        }
+
+        final communityRepo = CommunityRepository(autoFetch: false);
+        addTearDown(communityRepo.dispose);
+
+        await tester.pumpWidget(
+          _wrapApp(
+            CommunityRootScreen(
+              key: const ValueKey<String>('standalone-community-feed'),
+              repository: communityRepo,
+              initialTabIndex: 0,
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+        final firstRepo = CommunityDiscussionsRepositoryScope.active;
+        expect(firstRepo, isNotNull);
+
+        // Replace with a brand-new keyed instance in the same frame.
+        await tester.pumpWidget(
+          _wrapApp(
+            CommunityRootScreen(
+              key: const ValueKey<String>('standalone-community-discussions'),
+              repository: communityRepo,
+              initialTabIndex: 5,
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(firstRepo!.isDisposed, isTrue);
+        final secondRepo = CommunityDiscussionsRepositoryScope.active;
+        expect(secondRepo, isNotNull);
+        expect(identical(secondRepo, firstRepo), isFalse);
+        expect(secondRepo!.isDisposed, isFalse);
+
+        // Tapping a discussion row card opens detail cleanly with no error.
+        final firstCard = find.byType(AppDiscussionRowCard).first;
+        await tester.ensureVisible(firstCard);
+        await tester.tap(firstCard);
+        await tester.pump(const Duration(milliseconds: 400));
+
+        expect(tester.takeException(), isNull);
+        expect(find.byType(CommunityDiscussionDetailView), findsOneWidget);
+      },
+    );
+  });
+
+  group('Discussion UX Polish: Reactions, Alignment, Skeletons & Pagination', () {
+    testWidgets(
+      'AppDiscussionReactionBar opens a horizontal post-style emoji capsule with human labels',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1024, 768);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final counts = <String, int>{};
+        final viewer = <String>{};
+
+        await tester.pumpWidget(
+          _wrapApp(
+            StatefulBuilder(
+              builder: (BuildContext ctx, StateSetter setLocal) => Center(
+                child: AppDiscussionReactionBar(
+                  counts: counts,
+                  viewerReactions: viewer,
+                  availableEmojis: kDiscussionReactionEmojis,
+                  onToggle: (emoji) {
+                    setLocal(() {
+                      if (viewer.remove(emoji)) {
+                        counts[emoji] = (counts[emoji] ?? 1) - 1;
+                      } else {
+                        viewer.add(emoji);
+                        counts[emoji] = (counts[emoji] ?? 0) + 1;
+                      }
+                    });
+                  },
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey<String>('discussion-react-trigger')),
+        );
+        await tester.pumpAndSettle();
+
+        // Must NOT display the old vertical "👍 React" repeated labels.
+        expect(find.textContaining('👍  React'), findsNothing);
+        expect(find.byTooltip('Like'), findsOneWidget);
+        expect(find.byTooltip('Bullish'), findsOneWidget);
+        expect(find.byTooltip('Fire'), findsOneWidget);
+        expect(find.byTooltip('On Target'), findsOneWidget);
+        expect(find.byTooltip('Insightful'), findsOneWidget);
+        expect(find.byTooltip('Watching'), findsOneWidget);
+
+        // Verify all emojis sit on a single horizontal row.
+        final double firstY = tester.getCenter(find.text('👍')).dy;
+        final double lastY = tester.getCenter(find.text('👀')).dy;
+        expect((firstY - lastY).abs(), lessThanOrEqualTo(2.0));
+        expect(
+          tester.getCenter(find.text('👀')).dx,
+          greaterThan(tester.getCenter(find.text('👍')).dx),
+        );
+
+        // Tapping Bullish toggles the count pill cleanly.
+        await tester.tap(find.text('🚀'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey<String>('reaction-pill-🚀')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'AppDiscussionRowCard anchors #N and Share to Post to the right on desktop and fits 320px mobile',
+      (WidgetTester tester) async {
+        Widget buildCard() => AppDiscussionRowCard(
+          discussionNumber: 1,
+          title: 'How do you verify entries when volume data is missing?',
+          excerpt: 'Demo of everything let us see how it will look like @himani34',
+          topicLabel: '📈 Price Action',
+          categoryLabel: 'Q&A',
+          categoryEmoji: '💡',
+          categoryIntent: UiIntent.success,
+          statusLabel: 'Open',
+          statusIcon: Icons.radio_button_checked_rounded,
+          statusIntent: UiIntent.neutral,
+          authorName: 'nk2552003',
+          authorHandle: '@nk2552003',
+          authorVerified: true,
+          relativeTime: '18m ago',
+          upvotesCount: 1,
+          hasUpvoted: true,
+          repliesCount: 0,
+          onTap: () {},
+          onUpvote: () {},
+          onBookmark: () {},
+          onShareToFeed: () {},
+        );
+
+        // Desktop alignment
+        tester.view.physicalSize = const Size(1024, 600);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(_wrapApp(Padding(
+          padding: const EdgeInsets.all(16),
+          child: buildCard(),
+        )));
+        await tester.pumpAndSettle();
+
+        final topicRect = tester.getRect(find.text('📈 Price Action'));
+        final numRect = tester.getRect(
+          find.byKey(const ValueKey<String>('discussion-row-number-1')),
+        );
+        expect(numRect.left, greaterThan(topicRect.right + 100));
+
+        final authorRect = tester.getRect(find.text('nk2552003'));
+        final shareRect = tester.getRect(
+          find.byKey(const ValueKey<String>('discussion-row-share-1')),
+        );
+        expect(shareRect.left, greaterThan(authorRect.right + 100));
+        expect(tester.takeException(), isNull);
+
+        // Narrow mobile with scaled text
+        tester.view.physicalSize = const Size(320, 640);
+        await tester.pumpWidget(
+          _wrapApp(
+            MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 640),
+                textScaler: TextScaler.linear(1.2),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: buildCard(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Discussion detail body card aligns button heights on desktop, uses proper singular stats, and keeps 44dp touch targets on mobile',
+      (WidgetTester tester) async {
+        final communityRepo = CommunityRepository(autoFetch: false);
+        final discRepo = CommunityDiscussionsRepository(
+          autoFetch: false,
+          seedWhenUnconfigured: false,
+        );
+        addTearDown(communityRepo.dispose);
+        addTearDown(discRepo.dispose);
+
+        final author = _author('u-nk', 'nk2552003', 'nk2552003');
+        final created = await discRepo.createDiscussion(
+          topicSlug: 'price-action',
+          topicName: 'Price Action',
+          topicEmoji: '📈',
+          category: CommunityDiscussionCategory.qa,
+          title: 'How do you verify entries when volume is missing?',
+          body: 'Demo of everything let us see how it will look like @himani34',
+          author: author,
+        );
+
+        // Wide desktop side-sheet width (760px)
+        tester.view.physicalSize = const Size(760, 820);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          _wrapApp(
+            CommunityDiscussionDetailView(
+              discussionId: created.id,
+              discussionsRepo: discRepo,
+              communityRepo: communityRepo,
+              currentUser: author,
+              onShareToFeed: (_) {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Singular grammar check (1 participant, NOT "1 participants")
+        expect(find.text('participant'), findsOneWidget);
+        expect(find.textContaining('participants'), findsNothing);
+        // Non-truncated Cite trigger
+        expect(find.text('Cite'), findsOneWidget);
+        expect(find.text('Cite / Add to…'), findsNothing);
+
+        // Unified control heights & left/right split alignment on desktop
+        final upvoteSize = tester.getSize(
+          find.byKey(const ValueKey<String>('detail-upvote-button')),
+        );
+        final saveSize = tester.getSize(
+          find.byKey(const ValueKey<String>('detail-bookmark-button')),
+        );
+        expect((upvoteSize.height - saveSize.height).abs(), lessThanOrEqualTo(2.0));
+
+        final watchRect = tester.getRect(
+          find.byKey(const ValueKey<String>('detail-watch-button')),
+        );
+        final aiRect = tester.getRect(
+          find.byKey(const ValueKey<String>('detail-ai-brief-button')),
+        );
+        expect(aiRect.left, greaterThan(watchRect.right));
+        expect(tester.takeException(), isNull);
+
+        // Narrow mobile viewport (320px) with text scaling
+        tester.view.physicalSize = const Size(320, 820);
+        await tester.pumpWidget(
+          _wrapApp(
+            MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 820),
+                textScaler: TextScaler.linear(1.2),
+              ),
+              child: CommunityDiscussionDetailView(
+                discussionId: created.id,
+                discussionsRepo: discRepo,
+                communityRepo: communityRepo,
+                currentUser: author,
+                onShareToFeed: (_) {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final mobileUpvoteHeight = tester
+            .getSize(find.byKey(const ValueKey<String>('detail-upvote-button')))
+            .height;
+        expect(mobileUpvoteHeight, greaterThanOrEqualTo(44.0));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Discussion board and detail skeletons render cleanly on desktop and 320px mobile',
+      (WidgetTester tester) async {
+        for (final size in const <Size>[Size(1280, 900), Size(320, 720)]) {
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1.0;
+          await tester.pumpWidget(
+            _wrapApp(
+              const Column(
+                children: <Widget>[
+                  AppDiscussionRowSkeleton(),
+                  Expanded(child: AppDiscussionDetailSkeleton()),
+                ],
+              ),
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(tester.takeException(), isNull);
+        }
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+      },
+    );
+
+    testWidgets(
+      'CommunityDiscussionsBoardView paginates lazily with UiPagination and resets on filter change',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final communityRepo = CommunityRepository(autoFetch: false);
+        final discRepo = CommunityDiscussionsRepository(autoFetch: false);
+        addTearDown(communityRepo.dispose);
+        addTearDown(discRepo.dispose);
+
+        await tester.pumpWidget(
+          _wrapApp(
+            CommunityDiscussionsBoardView(
+              discussionsRepo: discRepo,
+              communityRepo: communityRepo,
+              currentUser: _author('u-me', 'nitish', 'Nitish'),
+              pageSize: 2,
+              onOpenDiscussion: (_) {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byType(AppDiscussionRowCard), findsNWidgets(2));
+        expect(
+          find.byKey(const ValueKey<String>('discussions-pagination-bar')),
+          findsOneWidget,
+        );
+        expect(find.text('Showing 1–2 of 4'), findsOneWidget);
+
+        // Navigate to page 2
+        final page2Btn = find.descendant(
+          of: find.byType(UiPagination),
+          matching: find.text('2'),
+        );
+        await tester.ensureVisible(page2Btn);
+        await tester.tap(page2Btn);
+        await tester.pumpAndSettle();
+        expect(find.byType(AppDiscussionRowCard), findsNWidgets(2));
+        expect(find.text('Showing 3–4 of 4'), findsOneWidget);
+
+        // Navigate back to page 1 (served directly from cache)
+        final page1Btn = find.descendant(
+          of: find.byType(UiPagination),
+          matching: find.text('1'),
+        );
+        await tester.tap(page1Btn);
+        await tester.pumpAndSettle();
+        expect(find.text('Showing 1–2 of 4'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'CommunityDiscussionDetailView lazily windows long reply lists with Load more replies',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1024, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final communityRepo = CommunityRepository(autoFetch: false);
+        final discRepo = CommunityDiscussionsRepository(
+          autoFetch: false,
+          seedWhenUnconfigured: false,
+        );
+        addTearDown(communityRepo.dispose);
+        addTearDown(discRepo.dispose);
+
+        final author = _author('u-me', 'nitish', 'Nitish');
+        final disc = await discRepo.createDiscussion(
+          topicSlug: 'price-action',
+          topicName: 'Price Action',
+          category: CommunityDiscussionCategory.qa,
+          title: 'High volume reply thread pagination test',
+          body: 'Testing lazy reply windowing when a discussion grows large.',
+          author: author,
+        );
+        for (int i = 1; i <= 28; i++) {
+          await discRepo.addReply(
+            discussionId: disc.id,
+            body: 'Reply number $i covering risk management details.',
+            author: author,
+          );
+        }
+
+        await tester.pumpWidget(
+          _wrapApp(
+            CommunityDiscussionDetailView(
+              discussionId: disc.id,
+              discussionsRepo: discRepo,
+              communityRepo: communityRepo,
+              currentUser: author,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Off-screen replies beyond the initial 25-reply window are not built
+        // up front, then lazily load as the user scrolls near the bottom.
+        expect(
+          find.text('Reply number 28 covering risk management details.'),
+          findsNothing,
+        );
+        final scrollFinder = find.byType(Scrollable).first;
+        await tester.scrollUntilVisible(
+          find.text('Reply number 28 covering risk management details.'),
+          600,
+          scrollable: scrollFinder,
+          maxScrolls: 35,
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Reply number 28 covering risk management details.'),
+          findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
       },
     );

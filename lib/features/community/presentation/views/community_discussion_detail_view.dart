@@ -60,6 +60,7 @@ class CommunityDiscussionDetailView extends StatefulWidget {
 
 class _CommunityDiscussionDetailViewState
     extends State<CommunityDiscussionDetailView> {
+  final ScrollController _scrollController = ScrollController();
   final TextEditingController _replyCtrl = TextEditingController();
   CommunityDiscussionReply? _replyingTo;
   CommunityDiscussionStance? _replyStance;
@@ -68,6 +69,8 @@ class _CommunityDiscussionDetailViewState
   String? _autocompleteQuery;
   bool _submittingReply = false;
   bool _loadingDetail = false;
+  bool _loadingMoreReplies = false;
+  int _visibleReplyLimit = CommunityDiscussionsRepository.defaultReplyPageSize;
   bool _generatingAiBrief = false;
   String? _aiBriefText;
   int _aiRequestToken = 0;
@@ -75,6 +78,7 @@ class _CommunityDiscussionDetailViewState
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onDetailScroll);
     _replyCtrl.addListener(_onReplyTextChanged);
     widget.discussionsRepo.addListener(_onRepoChanged);
     _syncActiveNotificationContext(widget.discussionId);
@@ -85,13 +89,17 @@ class _CommunityDiscussionDetailViewState
   void didUpdateWidget(covariant CommunityDiscussionDetailView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.discussionsRepo != widget.discussionsRepo) {
-      oldWidget.discussionsRepo.removeListener(_onRepoChanged);
+      if (!oldWidget.discussionsRepo.isDisposed) {
+        oldWidget.discussionsRepo.removeListener(_onRepoChanged);
+      }
       widget.discussionsRepo.addListener(_onRepoChanged);
     }
     if (oldWidget.discussionId != widget.discussionId) {
       _replyingTo = null;
       _aiBriefText = null;
       _aiRequestToken++;
+      _visibleReplyLimit = CommunityDiscussionsRepository.defaultReplyPageSize;
+      _loadingMoreReplies = false;
       _syncActiveNotificationContext(widget.discussionId);
       _hydrate();
     }
@@ -101,11 +109,67 @@ class _CommunityDiscussionDetailViewState
   void dispose() {
     _aiRequestToken++;
     _clearActiveNotificationContext(widget.discussionId);
+    _scrollController
+      ..removeListener(_onDetailScroll)
+      ..dispose();
     _replyCtrl
       ..removeListener(_onReplyTextChanged)
       ..dispose();
-    widget.discussionsRepo.removeListener(_onRepoChanged);
+    if (!widget.discussionsRepo.isDisposed) {
+      widget.discussionsRepo.removeListener(_onRepoChanged);
+    }
     super.dispose();
+  }
+
+  void _onDetailScroll() {
+    if (!_scrollController.hasClients || _loadingMoreReplies || _loadingDetail) {
+      return;
+    }
+    final pos = _scrollController.position;
+    if (pos.maxScrollExtent <= 0) return;
+    if (pos.pixels >= pos.maxScrollExtent - 240) {
+      final hasMoreLocal =
+          widget.discussionsRepo.repliesFor(widget.discussionId).length >
+          _visibleReplyLimit;
+      final hasMoreRemote = widget.discussionsRepo.hasMoreRepliesFor(
+        widget.discussionId,
+      );
+      if (hasMoreLocal || hasMoreRemote) {
+        unawaited(_loadMoreReplies());
+      }
+    }
+  }
+
+  Future<void> _loadMoreReplies() async {
+    if (_loadingMoreReplies || widget.discussionsRepo.isDisposed) return;
+    final int currentTotal = widget.discussionsRepo
+        .repliesFor(widget.discussionId)
+        .length;
+    if (currentTotal > _visibleReplyLimit) {
+      setState(
+        () => _visibleReplyLimit +=
+            CommunityDiscussionsRepository.defaultReplyPageSize,
+      );
+      return;
+    }
+    if (!widget.discussionsRepo.hasMoreRepliesFor(widget.discussionId)) return;
+    setState(() => _loadingMoreReplies = true);
+    try {
+      final int offset = widget.discussionsRepo.loadedReplyCountFor(
+        widget.discussionId,
+      );
+      await widget.discussionsRepo.loadReplies(
+        widget.discussionId,
+        offset: offset,
+        limit: CommunityDiscussionsRepository.defaultReplyPageSize,
+      );
+      if (mounted) {
+        _visibleReplyLimit +=
+            CommunityDiscussionsRepository.defaultReplyPageSize;
+      }
+    } finally {
+      if (mounted) setState(() => _loadingMoreReplies = false);
+    }
   }
 
   void _syncActiveNotificationContext(String discussionId) {
@@ -935,15 +999,8 @@ class _CommunityDiscussionDetailViewState
 
     if (disc == null) {
       if (_loadingDetail) {
-        return Padding(
-          padding: EdgeInsets.all(context.sp(theme.spacing.lg)),
-          child: const Column(
-            children: <Widget>[
-              UiSkeleton(height: 140),
-              SizedBox(height: 12),
-              UiSkeleton(height: 96),
-            ],
-          ),
+        return const AppDiscussionDetailSkeleton(
+          key: ValueKey<String>('discussion-detail-skeleton'),
         );
       }
       return Center(
@@ -991,66 +1048,99 @@ class _CommunityDiscussionDetailViewState
           context.uiRes.usesDockShell ? theme.spacing.sm : theme.spacing.md,
         );
     final double dockInset = AppMobileDockMetrics.bottomClearance(context);
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        context.sp(theme.spacing.md),
-        topInset,
-        context.sp(theme.spacing.md),
-        context.sp(theme.spacing.md) + dockInset,
-      ),
+    final double hPad = context.sp(theme.spacing.md);
+    final bool repliesLoading =
+        _loadingDetail &&
+        visibleReplies.isEmpty &&
+        (!widget.discussionsRepo.hasLoadedReplies(disc.id) ||
+            disc.repliesCount > 0);
+    final List<CommunityDiscussionReply> displayedReplies = visibleReplies
+        .take(_visibleReplyLimit)
+        .toList(growable: false);
+    final bool hasMoreReplies =
+        visibleReplies.length > displayedReplies.length ||
+        widget.discussionsRepo.hasMoreRepliesFor(disc.id);
+
+    final Widget headerAndBody = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        // Breadcrumb badges
-        Wrap(
-          spacing: context.sp(theme.spacing.xs),
-          runSpacing: context.sp(theme.spacing.xxs),
-          crossAxisAlignment: WrapCrossAlignment.center,
+        // Breadcrumb badges left, discussion #N pill anchored right
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: <Widget>[
-            UiInteractive(
-              onTap: widget.onTopicTap == null
-                  ? null
-                  : () => widget.onTopicTap!(disc.topicName),
-              builder: (_, _) => UiBadge(
-                label: '${disc.topicEmoji} ${disc.topicName}',
-                variant: UiBadgeVariant.outline,
-                size: UiSize.xs,
+            Expanded(
+              child: Wrap(
+                spacing: context.sp(theme.spacing.xs),
+                runSpacing: context.sp(theme.spacing.xxs),
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  UiInteractive(
+                    onTap: widget.onTopicTap == null
+                        ? null
+                        : () => widget.onTopicTap!(disc.topicName),
+                    builder: (_, _) => UiBadge(
+                      label: '${disc.topicEmoji} ${disc.topicName}',
+                      variant: UiBadgeVariant.outline,
+                      size: UiSize.xs,
+                    ),
+                  ),
+                  UiBadge(
+                    label: '${disc.category.emoji} ${disc.category.label}',
+                    intent: disc.category.intent,
+                    variant: UiBadgeVariant.soft,
+                    size: UiSize.xs,
+                  ),
+                  UiBadge(
+                    label: disc.status.label,
+                    icon: disc.status.icon,
+                    intent: disc.status.intent,
+                    variant: disc.isAnswered
+                        ? UiBadgeVariant.solid
+                        : UiBadgeVariant.outline,
+                    size: UiSize.xs,
+                  ),
+                  if (disc.isPinned)
+                    const UiBadge(
+                      label: 'Pinned',
+                      icon: Icons.push_pin_outlined,
+                      intent: UiIntent.primary,
+                      variant: UiBadgeVariant.soft,
+                      size: UiSize.xs,
+                    ),
+                  if (disc.isHiddenByModeration)
+                    UiBadge(
+                      label: disc.moderationStatus.label,
+                      icon: Icons.shield_outlined,
+                      intent: UiIntent.danger,
+                      variant: UiBadgeVariant.solid,
+                      size: UiSize.xs,
+                    ),
+                ],
               ),
             ),
-            UiBadge(
-              label: '${disc.category.emoji} ${disc.category.label}',
-              intent: disc.category.intent,
-              variant: UiBadgeVariant.soft,
-              size: UiSize.xs,
-            ),
-            UiBadge(
-              label: disc.status.label,
-              icon: disc.status.icon,
-              intent: disc.status.intent,
-              variant: disc.isAnswered
-                  ? UiBadgeVariant.solid
-                  : UiBadgeVariant.outline,
-              size: UiSize.xs,
-            ),
-            if (disc.isPinned)
-              const UiBadge(
-                label: 'Pinned',
-                icon: Icons.push_pin_outlined,
-                intent: UiIntent.primary,
-                variant: UiBadgeVariant.soft,
-                size: UiSize.xs,
+            SizedBox(width: context.sp(theme.spacing.sm)),
+            Container(
+              padding: EdgeInsets.symmetric(
+                horizontal: context.sp(theme.spacing.xs + 2),
+                vertical: context.sp(2),
               ),
-            if (disc.isHiddenByModeration)
-              UiBadge(
-                label: disc.moderationStatus.label,
-                icon: Icons.shield_outlined,
-                intent: UiIntent.danger,
-                variant: UiBadgeVariant.solid,
-                size: UiSize.xs,
+              decoration: BoxDecoration(
+                color: colors.surfaceMuted.withValues(alpha: 0.72),
+                borderRadius: context.radius(theme.radii.pill),
+                border: Border.all(
+                  color: colors.border.withValues(alpha: 0.65),
+                  width: theme.borders.hairline,
+                ),
               ),
-            Text(
-              '#${disc.discussionNumber}',
-              style: context.uiText.caption.copyWith(
-                color: colors.foregroundSubtle,
-                fontWeight: FontWeight.w600,
+              child: Text(
+                '#${disc.discussionNumber}',
+                style: context.uiText.caption.copyWith(
+                  color: colors.foregroundMuted,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const <FontFeature>[
+                    FontFeature.tabularFigures(),
+                  ],
+                ),
               ),
             ),
           ],
@@ -1217,15 +1307,24 @@ class _CommunityDiscussionDetailViewState
           ),
         ],
         UiGap.v(theme.spacing.md),
-        // Body Card
+        // Body & Engagement Card (responsive hierarchy across desktop & mobile)
         UiCard(
-          padding: EdgeInsets.all(context.sp(theme.spacing.md)),
+          key: const ValueKey<String>('discussion-detail-body-card'),
+          variant: UiCardVariant.outlined,
+          padding: EdgeInsets.all(
+            context.sp(
+              context.uiRes.isMobile ? theme.spacing.md : theme.spacing.lg,
+            ),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               CommunityHighlightedText(
                 text: disc.body,
-                style: context.uiText.body,
+                style: context.uiText.body.copyWith(
+                  color: colors.foreground,
+                  height: 1.55,
+                ),
                 onTagTap: widget.onTagTap,
               ),
               if (disc.tradeSetup != null) ...<Widget>[
@@ -1307,36 +1406,35 @@ class _CommunityDiscussionDetailViewState
                 ),
               ],
               UiGap.v(theme.spacing.md),
-              AppDiscussionStatsBar(
-                viewsCount: disc.viewsCount,
-                participantsCount: disc.participantsCount,
-                repliesCount: disc.repliesCount,
-                bookmarksCount: disc.bookmarksCount,
-                sharesCount: disc.sharesCount,
-              ),
-              UiGap.v(theme.spacing.sm),
-              // GitHub-style Emoji Reactions Bar
-              AppDiscussionReactionBar(
-                counts: disc.reactions,
-                viewerReactions: disc.viewerReactions,
-                availableEmojis: kDiscussionReactionEmojis,
-                onToggle: (emoji) => unawaited(
-                  widget.discussionsRepo.toggleDiscussionReaction(
-                    disc.id,
-                    emoji,
-                  ),
-                ),
-              ),
-              UiGap.v(theme.spacing.md),
-              const UiDivider(),
-              UiGap.v(theme.spacing.sm),
-              // Engagement toolbar: Upvote, Save, Watch, Share to Post, AI Brief
-              Wrap(
-                spacing: context.sp(theme.spacing.xs),
-                runSpacing: context.sp(theme.spacing.xs),
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: <Widget>[
-                  AppDiscussionUpvoteButton(
+              LayoutBuilder(
+                builder: (BuildContext cardCtx, BoxConstraints box) {
+                  final bool wideMeta = box.maxWidth >= 500;
+                  final bool wideActions = box.maxWidth >= 580;
+                  final bool compactShare = box.maxWidth < 380;
+
+                  final Widget reactionsBar = AppDiscussionReactionBar(
+                    counts: disc.reactions,
+                    viewerReactions: disc.viewerReactions,
+                    availableEmojis: kDiscussionReactionEmojis,
+                    onToggle: (emoji) => unawaited(
+                      widget.discussionsRepo.toggleDiscussionReaction(
+                        disc.id,
+                        emoji,
+                      ),
+                    ),
+                  );
+
+                  final Widget statsBar = AppDiscussionStatsBar(
+                    viewsCount: disc.viewsCount,
+                    participantsCount: disc.participantsCount,
+                    repliesCount: disc.repliesCount,
+                    bookmarksCount: disc.bookmarksCount,
+                    sharesCount: disc.sharesCount,
+                    alignment:
+                        wideMeta ? WrapAlignment.end : WrapAlignment.start,
+                  );
+
+                  final Widget upvoteBtn = AppDiscussionUpvoteButton(
                     key: const ValueKey<String>('detail-upvote-button'),
                     count: disc.upvotesCount,
                     upvoted: disc.hasUpvoted,
@@ -1344,8 +1442,9 @@ class _CommunityDiscussionDetailViewState
                     onTap: () => unawaited(
                       widget.discussionsRepo.toggleDiscussionUpvote(disc.id),
                     ),
-                  ),
-                  UiButton(
+                  );
+
+                  final Widget saveBtn = UiButton(
                     key: const ValueKey<String>('detail-bookmark-button'),
                     label: disc.isBookmarked ? 'Saved' : 'Save',
                     leadingIcon: disc.isBookmarked
@@ -1353,13 +1452,17 @@ class _CommunityDiscussionDetailViewState
                         : Icons.bookmark_border_rounded,
                     size: UiSize.sm,
                     rounded: true,
+                    intent:
+                        disc.isBookmarked ? UiIntent.primary : UiIntent.neutral,
                     variant: disc.isBookmarked
-                        ? UiVariant.primary
+                        ? UiVariant.soft
                         : UiVariant.outline,
-                    onPressed: () =>
-                        unawaited(widget.discussionsRepo.toggleBookmark(disc.id)),
-                  ),
-                  UiButton(
+                    onPressed: () => unawaited(
+                      widget.discussionsRepo.toggleBookmark(disc.id),
+                    ),
+                  );
+
+                  final Widget watchBtn = UiButton(
                     key: const ValueKey<String>('detail-watch-button'),
                     label: disc.isSubscribed ? 'Watching' : 'Watch',
                     leadingIcon: disc.isSubscribed
@@ -1367,29 +1470,44 @@ class _CommunityDiscussionDetailViewState
                         : Icons.notifications_none_rounded,
                     size: UiSize.sm,
                     rounded: true,
+                    intent:
+                        disc.isSubscribed ? UiIntent.primary : UiIntent.neutral,
                     variant: disc.isSubscribed
-                        ? UiVariant.primary
+                        ? UiVariant.soft
                         : UiVariant.outline,
-                    onPressed: () =>
-                        unawaited(widget.discussionsRepo.toggleWatch(disc.id)),
-                  ),
-                  if (widget.onShareToFeed != null)
-                    UiButton(
-                      key: const ValueKey<String>('detail-share-to-feed-button'),
-                      label: disc.sharesCount > 0
-                          ? 'Share to Post (${disc.sharesCount})'
-                          : 'Share to Post',
-                      leadingIcon: Icons.share_outlined,
-                      size: UiSize.sm,
-                      rounded: true,
-                      variant: UiVariant.outline,
-                      onPressed: () => widget.onShareToFeed!(disc.toSummary()),
+                    onPressed: () => unawaited(
+                      widget.discussionsRepo.toggleWatch(disc.id),
                     ),
-                  UiDropdownMenu(
+                  );
+
+                  final Widget? shareBtn = widget.onShareToFeed == null
+                      ? null
+                      : UiButton(
+                          key: const ValueKey<String>(
+                            'detail-share-to-feed-button',
+                          ),
+                          label: compactShare
+                              ? (disc.sharesCount > 0
+                                    ? 'Share (${disc.sharesCount})'
+                                    : 'Share')
+                              : (disc.sharesCount > 0
+                                    ? 'Share to Post (${disc.sharesCount})'
+                                    : 'Share to Post'),
+                          leadingIcon: Icons.share_outlined,
+                          size: UiSize.sm,
+                          rounded: true,
+                          variant: UiVariant.outline,
+                          onPressed: () =>
+                              widget.onShareToFeed!(disc.toSummary()),
+                        );
+
+                  final Widget citeMenu = UiDropdownMenu(
                     key: const ValueKey<String>(
                       'detail-cite-everywhere-button',
                     ),
+                    alignRight: wideActions,
                     width: 260,
+                    semanticLabel: 'Cite or add discussion to workspace',
                     items: <UiMenuItem>[
                       if (widget.onShareToFeed != null)
                         UiMenuItem(
@@ -1420,7 +1538,8 @@ class _CommunityDiscussionDetailViewState
                       ),
                     ],
                     child: UiButton(
-                      label: 'Cite / Add to…',
+                      label: 'Cite',
+                      tooltip: 'Cite or add to Note, Journal, or Strategy',
                       leadingIcon: Icons.add_link_rounded,
                       trailingIcon: Icons.keyboard_arrow_down_rounded,
                       size: UiSize.sm,
@@ -1428,12 +1547,15 @@ class _CommunityDiscussionDetailViewState
                       variant: UiVariant.outline,
                       onPressed: () {},
                     ),
-                  ),
-                  UiButton(
+                  );
+
+                  final Widget aiBriefBtn = UiButton(
                     key: const ValueKey<String>('detail-ai-brief-button'),
                     label: _generatingAiBrief
                         ? 'Summarizing…'
-                        : (_aiBriefText != null ? 'Refresh AI Brief' : 'AI Brief'),
+                        : (_aiBriefText != null
+                              ? 'Refresh Brief'
+                              : 'AI Brief'),
                     leadingIcon: Icons.auto_awesome_rounded,
                     size: UiSize.sm,
                     rounded: true,
@@ -1443,8 +1565,68 @@ class _CommunityDiscussionDetailViewState
                     onPressed: _generatingAiBrief
                         ? null
                         : () => unawaited(_generateAiBrief(disc, allReplies)),
-                  ),
-                ],
+                  );
+
+                  final Widget engagementGroup = Wrap(
+                    spacing: cardCtx.sp(theme.spacing.xs),
+                    runSpacing: cardCtx.sp(theme.spacing.xs),
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[upvoteBtn, saveBtn, watchBtn],
+                  );
+
+                  final Widget toolsGroup = Wrap(
+                    alignment:
+                        wideActions ? WrapAlignment.end : WrapAlignment.start,
+                    spacing: cardCtx.sp(theme.spacing.xs),
+                    runSpacing: cardCtx.sp(theme.spacing.xs),
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: <Widget>[
+                      ?shareBtn,
+                      citeMenu,
+                      aiBriefBtn,
+                    ],
+                  );
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      if (wideMeta)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: <Widget>[
+                            Expanded(child: reactionsBar),
+                            SizedBox(width: cardCtx.sp(theme.spacing.md)),
+                            Flexible(child: statsBar),
+                          ],
+                        )
+                      else ...<Widget>[
+                        statsBar,
+                        UiGap.v(theme.spacing.sm),
+                        reactionsBar,
+                      ],
+                      UiDivider(spacing: theme.spacing.md),
+                      if (wideActions)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: <Widget>[
+                            engagementGroup,
+                            SizedBox(width: cardCtx.sp(theme.spacing.sm)),
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: toolsGroup,
+                              ),
+                            ),
+                          ],
+                        )
+                      else ...<Widget>[
+                        engagementGroup,
+                        UiGap.v(theme.spacing.xs + 2),
+                        toolsGroup,
+                      ],
+                    ],
+                  );
+                },
               ),
               StreamBuilder<AppLinkGraph>(
                 stream: AppLinkGraphScope.service.watch(),
@@ -1682,70 +1864,153 @@ class _CommunityDiscussionDetailViewState
         else
           _buildReplyComposer(context, disc),
         UiGap.v(theme.spacing.md),
-        // Threaded Reply Cards
-        if (visibleReplies.isEmpty)
-          UiEmptyState(
-            icon: Icons.chat_bubble_outline_rounded,
-            title: 'No replies yet',
-            message: 'Share your perspective, analysis, or answer above.',
+      ],
+    );
+
+    return CustomScrollView(
+      controller: _scrollController,
+      slivers: <Widget>[
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(hPad, topInset, hPad, 0),
+          sliver: SliverToBoxAdapter(child: headerAndBody),
+        ),
+        if (repliesLoading)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              hPad,
+              0,
+              hPad,
+              context.sp(theme.spacing.md) + dockInset,
+            ),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                key: const ValueKey<String>('discussion-replies-skeleton'),
+                children: <Widget>[
+                  const AppDiscussionReplySkeleton(),
+                  UiGap.v(theme.spacing.sm),
+                  const AppDiscussionReplySkeleton(),
+                ],
+              ),
+            ),
+          )
+        else if (displayedReplies.isEmpty)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              hPad,
+              0,
+              hPad,
+              context.sp(theme.spacing.md) + dockInset,
+            ),
+            sliver: const SliverToBoxAdapter(
+              child: UiEmptyState(
+                icon: Icons.chat_bubble_outline_rounded,
+                title: 'No replies yet',
+                message: 'Share your perspective, analysis, or answer above.',
+              ),
+            ),
           )
         else
-          for (final reply in visibleReplies) ...<Widget>[
-            _DiscussionReplyCard(
-              reply: reply,
-              discussion: disc,
-              currentUser: widget.currentUser,
-              canAccept:
-                  (isAuthor || isAdmin) && disc.category.supportsAcceptedAnswer,
-              canPinReply: isAuthor || isAdmin,
-              onUpvote: () => unawaited(
-                widget.discussionsRepo.toggleReplyUpvote(disc.id, reply.id),
-              ),
-              onReact: (emoji) => unawaited(
-                widget.discussionsRepo.toggleReplyReaction(
-                  disc.id,
-                  reply.id,
-                  emoji,
-                ),
-              ),
-              onReply: () => setState(() => _replyingTo = reply),
-              onQuote: () => _quoteReply(reply),
-              onToggleAccept: () => _toggleAcceptAnswer(disc, reply),
-              onTogglePin: () => unawaited(
-                widget.discussionsRepo.toggleReplyPin(
-                  discussionId: disc.id,
-                  replyId: reply.id,
-                  actorUserId: widget.currentUser.id,
-                  isAdmin: isAdmin,
-                ),
-              ),
-              onShareToFeed: widget.onShareToFeed == null
-                  ? null
-                  : () => widget.onShareToFeed!(
-                      disc.toSummary(quotedReply: reply),
-                    ),
-              onEdit: () => _editReply(disc, reply),
-              onDelete: () => _deleteReply(disc, reply),
-              onReport: () => unawaited(_reportTarget(replyId: reply.id)),
-              onAdminHide: () => unawaited(
-                widget.discussionsRepo.adminModerateReply(
-                  discussionId: disc.id,
-                  replyId: reply.id,
-                  moderationStatus: reply.isHiddenByModeration
-                      ? CommunityDiscussionModerationStatus.approved
-                      : CommunityDiscussionModerationStatus.removed,
-                  isAdmin: true,
-                ),
-              ),
-              onChildUpvote: (child) => unawaited(
-                widget.discussionsRepo.toggleReplyUpvote(disc.id, child.id),
-              ),
-              onChildDelete: (child) => _deleteReply(disc, child),
-              onAuthorTap: widget.onAuthorTap,
-              onTagTap: widget.onTagTap,
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(
+              hPad,
+              0,
+              hPad,
+              context.sp(theme.spacing.md) + dockInset,
             ),
-            UiGap.v(theme.spacing.sm),
-          ],
+            sliver: SliverList.builder(
+              itemCount: displayedReplies.length +
+                  (hasMoreReplies || _loadingMoreReplies ? 1 : 0),
+              itemBuilder: (BuildContext ctx, int index) {
+                if (index >= displayedReplies.length) {
+                  if (_loadingMoreReplies) {
+                    return const Padding(
+                      padding: EdgeInsets.only(top: 4),
+                      child: AppDiscussionReplySkeleton(),
+                    );
+                  }
+                  return Center(
+                    child: Padding(
+                      padding: EdgeInsets.only(top: ctx.sp(theme.spacing.xs)),
+                      child: UiButton(
+                        key: const ValueKey<String>(
+                          'discussion-load-more-replies-btn',
+                        ),
+                        label: 'Load more replies',
+                        variant: UiVariant.outline,
+                        size: UiSize.sm,
+                        rounded: true,
+                        onPressed: () => unawaited(_loadMoreReplies()),
+                      ),
+                    ),
+                  );
+                }
+                final reply = displayedReplies[index];
+                return Padding(
+                  padding: EdgeInsets.only(bottom: ctx.sp(theme.spacing.sm)),
+                  child: _DiscussionReplyCard(
+                    reply: reply,
+                    discussion: disc,
+                    currentUser: widget.currentUser,
+                    canAccept:
+                        (isAuthor || isAdmin) &&
+                        disc.category.supportsAcceptedAnswer,
+                    canPinReply: isAuthor || isAdmin,
+                    onUpvote: () => unawaited(
+                      widget.discussionsRepo.toggleReplyUpvote(
+                        disc.id,
+                        reply.id,
+                      ),
+                    ),
+                    onReact: (emoji) => unawaited(
+                      widget.discussionsRepo.toggleReplyReaction(
+                        disc.id,
+                        reply.id,
+                        emoji,
+                      ),
+                    ),
+                    onReply: () => setState(() => _replyingTo = reply),
+                    onQuote: () => _quoteReply(reply),
+                    onToggleAccept: () => _toggleAcceptAnswer(disc, reply),
+                    onTogglePin: () => unawaited(
+                      widget.discussionsRepo.toggleReplyPin(
+                        discussionId: disc.id,
+                        replyId: reply.id,
+                        actorUserId: widget.currentUser.id,
+                        isAdmin: isAdmin,
+                      ),
+                    ),
+                    onShareToFeed: widget.onShareToFeed == null
+                        ? null
+                        : () => widget.onShareToFeed!(
+                            disc.toSummary(quotedReply: reply),
+                          ),
+                    onEdit: () => _editReply(disc, reply),
+                    onDelete: () => _deleteReply(disc, reply),
+                    onReport: () => unawaited(_reportTarget(replyId: reply.id)),
+                    onAdminHide: () => unawaited(
+                      widget.discussionsRepo.adminModerateReply(
+                        discussionId: disc.id,
+                        replyId: reply.id,
+                        moderationStatus: reply.isHiddenByModeration
+                            ? CommunityDiscussionModerationStatus.approved
+                            : CommunityDiscussionModerationStatus.removed,
+                        isAdmin: true,
+                      ),
+                    ),
+                    onChildUpvote: (child) => unawaited(
+                      widget.discussionsRepo.toggleReplyUpvote(
+                        disc.id,
+                        child.id,
+                      ),
+                    ),
+                    onChildDelete: (child) => _deleteReply(disc, child),
+                    onAuthorTap: widget.onAuthorTap,
+                    onTagTap: widget.onTagTap,
+                  ),
+                );
+              },
+            ),
+          ),
       ],
     );
   }

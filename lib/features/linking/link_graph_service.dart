@@ -205,7 +205,10 @@ class AppLinkGraphService {
   }
 
   void _unbindDiscussionsRepo() {
-    _boundDiscussionsRepo?.removeListener(_onDiscussionsRepoChanged);
+    final bound = _boundDiscussionsRepo;
+    if (bound != null && !bound.isDisposed) {
+      bound.removeListener(_onDiscussionsRepoChanged);
+    }
     _boundDiscussionsRepo = null;
   }
 

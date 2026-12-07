@@ -53,24 +53,40 @@ class AppDiscussionUpvoteButton extends StatelessWidget {
                     ? activeColor.withValues(alpha: 0.18)
                     : colors.surfaceHover)
               : bg;
+          final bool isMobile = ctx.uiRes.isMobile;
+          final double horizontalHeight = isMobile
+              ? theme.sizes.minTapTarget
+              : ctx.sz(theme.sizes.controlHeightSm);
           return AnimatedContainer(
             duration: reduced ? Duration.zero : theme.motion.fast,
             constraints: BoxConstraints(
-              minWidth: axis == Axis.vertical ? 44 : 52,
-              minHeight: 44,
+              minWidth: axis == Axis.vertical ? ctx.sz(46) : ctx.sz(54),
+              minHeight: axis == Axis.vertical
+                  ? (isMobile ? theme.sizes.minTapTarget : ctx.sz(54))
+                  : horizontalHeight,
             ),
+            height: axis == Axis.horizontal ? horizontalHeight : null,
             padding: EdgeInsets.symmetric(
               horizontal: ctx.sp(
-                axis == Axis.vertical ? theme.spacing.xs : theme.spacing.sm,
+                axis == Axis.vertical
+                    ? theme.spacing.xs
+                    : theme.spacing.sm + 2,
               ),
-              vertical: ctx.sp(theme.spacing.xs),
+              vertical: axis == Axis.vertical
+                  ? ctx.sp(theme.spacing.xs + 2)
+                  : 0,
             ),
             decoration: BoxDecoration(
               color: hoveredBg,
               borderRadius: ctx.radius(
                 axis == Axis.vertical ? theme.radii.lg : theme.radii.pill,
               ),
-              border: Border.all(color: border, width: theme.borders.hairline),
+              border: Border.all(
+                color: upvoted
+                    ? activeColor.withValues(alpha: 0.65)
+                    : border,
+                width: theme.borders.hairline,
+              ),
             ),
             child: axis == Axis.vertical
                 ? Column(
@@ -81,7 +97,7 @@ class AppDiscussionUpvoteButton extends StatelessWidget {
                         upvoted
                             ? Icons.arrow_drop_up_rounded
                             : Icons.keyboard_arrow_up_rounded,
-                        size: ctx.sz(18),
+                        size: ctx.sz(20),
                         color: fg,
                       ),
                       Text(
@@ -89,6 +105,9 @@ class AppDiscussionUpvoteButton extends StatelessWidget {
                         style: ctx.uiText.caption.copyWith(
                           color: upvoted ? activeColor : colors.foreground,
                           fontWeight: FontWeight.w700,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
                         ),
                       ),
                     ],
@@ -104,12 +123,16 @@ class AppDiscussionUpvoteButton extends StatelessWidget {
                         size: ctx.sz(18),
                         color: fg,
                       ),
-                      SizedBox(width: ctx.sp(theme.spacing.xxs)),
+                      SizedBox(width: ctx.sp(2)),
                       Text(
                         _compactCount(count),
-                        style: ctx.uiText.caption.copyWith(
+                        style: ctx.uiText.label.copyWith(
+                          fontSize: ctx.uiText.caption.fontSize,
                           color: upvoted ? activeColor : colors.foreground,
                           fontWeight: FontWeight.w700,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
                         ),
                       ),
                     ],
@@ -227,77 +250,105 @@ class AppDiscussionRowCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
-                // Metadata badges row
-                Wrap(
-                  spacing: context.sp(theme.spacing.xs),
-                  runSpacing: context.sp(theme.spacing.xxs),
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                // Metadata badges on the left, discussion #N anchored right
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: <Widget>[
-                    if (isPinned)
-                      const UiBadge(
-                        label: 'Pinned',
-                        icon: Icons.push_pin_outlined,
-                        intent: UiIntent.primary,
-                        variant: UiBadgeVariant.soft,
-                        size: UiSize.xs,
+                    Expanded(
+                      child: Wrap(
+                        spacing: context.sp(theme.spacing.xs),
+                        runSpacing: context.sp(theme.spacing.xxs),
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: <Widget>[
+                          if (isPinned)
+                            const UiBadge(
+                              label: 'Pinned',
+                              icon: Icons.push_pin_outlined,
+                              intent: UiIntent.primary,
+                              variant: UiBadgeVariant.soft,
+                              size: UiSize.xs,
+                            ),
+                          if (isHiddenByModeration)
+                            const UiBadge(
+                              label: 'Moderation',
+                              icon: Icons.shield_outlined,
+                              intent: UiIntent.danger,
+                              variant: UiBadgeVariant.solid,
+                              size: UiSize.xs,
+                            ),
+                          if (hasPoll)
+                            const UiBadge(
+                              label: 'Poll',
+                              icon: Icons.poll_outlined,
+                              intent: UiIntent.info,
+                              variant: UiBadgeVariant.soft,
+                              size: UiSize.xs,
+                            ),
+                          if (hasTradeSetup)
+                            const UiBadge(
+                              label: 'Setup',
+                              icon: Icons.candlestick_chart_outlined,
+                              intent: UiIntent.bullish,
+                              variant: UiBadgeVariant.soft,
+                              size: UiSize.xs,
+                            ),
+                          UiBadge(
+                            label: '$categoryEmoji $categoryLabel',
+                            intent: categoryIntent,
+                            variant: UiBadgeVariant.soft,
+                            size: UiSize.xs,
+                          ),
+                          UiBadge(
+                            label: statusLabel,
+                            icon: statusIcon,
+                            intent: statusIntent,
+                            variant: isAnswered
+                                ? UiBadgeVariant.solid
+                                : UiBadgeVariant.outline,
+                            size: UiSize.xs,
+                          ),
+                          UiInteractive(
+                            onTap: onTopicTap,
+                            builder: (_, _) => UiBadge(
+                              label: topicLabel,
+                              variant: UiBadgeVariant.outline,
+                              size: UiSize.xs,
+                            ),
+                          ),
+                        ],
                       ),
-                    if (isHiddenByModeration)
-                      const UiBadge(
-                        label: 'Moderation',
-                        icon: Icons.shield_outlined,
-                        intent: UiIntent.danger,
-                        variant: UiBadgeVariant.solid,
-                        size: UiSize.xs,
-                      ),
-                    if (hasPoll)
-                      const UiBadge(
-                        label: 'Poll',
-                        icon: Icons.poll_outlined,
-                        intent: UiIntent.info,
-                        variant: UiBadgeVariant.soft,
-                        size: UiSize.xs,
-                      ),
-                    if (hasTradeSetup)
-                      const UiBadge(
-                        label: 'Setup',
-                        icon: Icons.candlestick_chart_outlined,
-                        intent: UiIntent.bullish,
-                        variant: UiBadgeVariant.soft,
-                        size: UiSize.xs,
-                      ),
-                    UiBadge(
-                      label: '$categoryEmoji $categoryLabel',
-                      intent: categoryIntent,
-                      variant: UiBadgeVariant.soft,
-                      size: UiSize.xs,
                     ),
-                    UiBadge(
-                      label: statusLabel,
-                      icon: statusIcon,
-                      intent: statusIntent,
-                      variant: isAnswered
-                          ? UiBadgeVariant.solid
-                          : UiBadgeVariant.outline,
-                      size: UiSize.xs,
-                    ),
-                    UiInteractive(
-                      onTap: onTopicTap,
-                      builder: (_, _) => UiBadge(
-                        label: topicLabel,
-                        variant: UiBadgeVariant.outline,
-                        size: UiSize.xs,
+                    SizedBox(width: context.sp(theme.spacing.md)),
+                    Container(
+                      key: ValueKey<String>(
+                        'discussion-row-number-$discussionNumber',
                       ),
-                    ),
-                    Text(
-                      '#$discussionNumber',
-                      style: context.uiText.caption.copyWith(
-                        color: colors.foregroundSubtle,
-                        fontWeight: FontWeight.w600,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: context.sp(theme.spacing.xs + 2),
+                        vertical: context.sp(2),
+                      ),
+                      decoration: BoxDecoration(
+                        color: colors.surfaceMuted.withValues(alpha: 0.72),
+                        borderRadius: context.radius(theme.radii.pill),
+                        border: Border.all(
+                          color: colors.border.withValues(alpha: 0.65),
+                          width: theme.borders.hairline,
+                        ),
+                      ),
+                      child: Text(
+                        '#$discussionNumber',
+                        style: context.uiText.caption.copyWith(
+                          color: colors.foregroundMuted,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const <FontFeature>[
+                            FontFeature.tabularFigures(),
+                          ],
+                        ),
                       ),
                     ),
                   ],
                 ),
-                UiGap.v(theme.spacing.xs),
+                UiGap.v(theme.spacing.sm),
                 // Title
                 Text(
                   title,
@@ -351,153 +402,219 @@ class AppDiscussionRowCard extends StatelessWidget {
                     ],
                   ),
                 ],
-                UiGap.v(theme.spacing.sm),
-                // Footer: Author + Reply/Share counters + Mobile upvote + Share to Feed
-                Wrap(
-                  spacing: context.sp(theme.spacing.sm),
-                  runSpacing: context.sp(theme.spacing.xs),
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: <Widget>[
-                    if (narrow)
-                      AppDiscussionUpvoteButton(
-                        count: upvotesCount,
-                        upvoted: hasUpvoted,
-                        onTap: onUpvote,
-                        axis: Axis.horizontal,
-                      ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
+                UiGap.v(theme.spacing.sm + 2),
+                // Split Footer: Author + metrics on the left, actions anchored right
+                Builder(
+                  builder: (BuildContext ctx) {
+                    final Widget leftMeta = Wrap(
+                      spacing: ctx.sp(theme.spacing.sm),
+                      runSpacing: ctx.sp(theme.spacing.xs),
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: <Widget>[
-                        UiAvatar(
-                          name: authorName,
-                          imageUrl: authorAvatarUrl,
-                          size: UiSize.xs,
-                          verified: authorVerified,
-                        ),
-                        UiGap.h(theme.spacing.xs),
-                        Flexible(
-                          child: Text(
-                            authorName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.uiText.caption.copyWith(
-                              color: colors.foreground,
-                              fontWeight: FontWeight.w600,
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            UiAvatar(
+                              name: authorName,
+                              imageUrl: authorAvatarUrl,
+                              size: UiSize.xs,
+                              verified: authorVerified,
                             ),
-                          ),
-                        ),
-                        if (authorVerified) ...<Widget>[
-                          SizedBox(width: context.sp(2)),
-                          Icon(
-                            Icons.verified_rounded,
-                            size: context.sz(13),
-                            color: authorVerifiedColor ?? colors.primary,
-                          ),
-                        ],
-                        Text(
-                          ' · $relativeTime',
-                          style: context.uiText.caption.copyWith(
-                            color: colors.foregroundSubtle,
-                          ),
-                        ),
-                      ],
-                    ),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Icon(
-                          Icons.chat_bubble_outline_rounded,
-                          size: context.sz(14),
-                          color: colors.foregroundMuted,
-                        ),
-                        SizedBox(width: context.sp(4)),
-                        Text(
-                          '$repliesCount',
-                          style: context.uiText.caption.copyWith(
-                            color: colors.foregroundMuted,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (sharesCount > 0)
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(
-                            Icons.repeat_rounded,
-                            size: context.sz(14),
-                            color: colors.foregroundMuted,
-                          ),
-                          SizedBox(width: context.sp(4)),
-                          Text(
-                            '$sharesCount',
-                            style: context.uiText.caption.copyWith(
-                              color: colors.foregroundMuted,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    if (viewsCount > 0)
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(
-                            Icons.visibility_outlined,
-                            size: context.sz(14),
-                            color: colors.foregroundMuted,
-                          ),
-                          SizedBox(width: context.sp(4)),
-                          Text(
-                            AppDiscussionUpvoteButton._compactCount(viewsCount),
-                            style: context.uiText.caption.copyWith(
-                              color: colors.foregroundMuted,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    if (reactions.isNotEmpty)
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          for (final entry in reactions.entries.take(3))
-                            Padding(
-                              padding: EdgeInsets.only(
-                                right: context.sp(theme.spacing.xxs),
-                              ),
+                            UiGap.h(theme.spacing.xs),
+                            Flexible(
                               child: Text(
-                                '${entry.key} ${entry.value}',
-                                style: context.uiText.caption.copyWith(
-                                  color: colors.foregroundMuted,
+                                authorName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: ctx.uiText.caption.copyWith(
+                                  color: colors.foreground,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ),
+                            if (authorVerified) ...<Widget>[
+                              SizedBox(width: ctx.sp(2)),
+                              Icon(
+                                Icons.verified_rounded,
+                                size: ctx.sz(13),
+                                color: authorVerifiedColor ?? colors.primary,
+                              ),
+                            ],
+                            Text(
+                              ' · $relativeTime',
+                              style: ctx.uiText.caption.copyWith(
+                                color: colors.foregroundSubtle,
+                              ),
+                            ),
+                          ],
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              Icons.chat_bubble_outline_rounded,
+                              size: ctx.sz(14),
+                              color: colors.foregroundMuted,
+                            ),
+                            SizedBox(width: ctx.sp(4)),
+                            Text(
+                              '$repliesCount',
+                              style: ctx.uiText.caption.copyWith(
+                                color: colors.foregroundMuted,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: const <FontFeature>[
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (sharesCount > 0)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Icon(
+                                Icons.repeat_rounded,
+                                size: ctx.sz(14),
+                                color: colors.foregroundMuted,
+                              ),
+                              SizedBox(width: ctx.sp(4)),
+                              Text(
+                                '$sharesCount',
+                                style: ctx.uiText.caption.copyWith(
+                                  color: colors.foregroundMuted,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const <FontFeature>[
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        if (viewsCount > 0)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Icon(
+                                Icons.visibility_outlined,
+                                size: ctx.sz(14),
+                                color: colors.foregroundMuted,
+                              ),
+                              SizedBox(width: ctx.sp(4)),
+                              Text(
+                                AppDiscussionUpvoteButton._compactCount(
+                                  viewsCount,
+                                ),
+                                style: ctx.uiText.caption.copyWith(
+                                  color: colors.foregroundMuted,
+                                  fontWeight: FontWeight.w600,
+                                  fontFeatures: const <FontFeature>[
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        if (reactions.isNotEmpty)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              for (final entry in reactions.entries.take(3))
+                                Padding(
+                                  padding: EdgeInsets.only(
+                                    right: ctx.sp(theme.spacing.xs),
+                                  ),
+                                  child: Text(
+                                    '${entry.key} ${entry.value}',
+                                    style: ctx.uiText.caption.copyWith(
+                                      color: colors.foregroundMuted,
+                                      fontWeight: FontWeight.w600,
+                                      fontFeatures: const <FontFeature>[
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                      ],
+                    );
+
+                    final bool hasActions =
+                        onBookmark != null || onShareToFeed != null;
+                    final Widget trailingActions = Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        if (onBookmark != null)
+                          UiIconButton(
+                            icon: isBookmarked
+                                ? Icons.bookmark_rounded
+                                : Icons.bookmark_border_rounded,
+                            tooltip: isBookmarked
+                                ? 'Remove bookmark'
+                                : 'Save discussion',
+                            size: UiSize.sm,
+                            variant: UiVariant.ghost,
+                            intent: isBookmarked
+                                ? UiIntent.primary
+                                : UiIntent.neutral,
+                            onPressed: onBookmark,
+                          ),
+                        if (onBookmark != null && onShareToFeed != null)
+                          SizedBox(width: ctx.sp(theme.spacing.xxs)),
+                        if (onShareToFeed != null)
+                          UiButton(
+                            key: ValueKey<String>(
+                              'discussion-row-share-$discussionNumber',
+                            ),
+                            label: narrow ? 'Share' : 'Share to Post',
+                            tooltip: 'Share to Post',
+                            semanticLabel: 'Share to Post',
+                            leadingIcon: Icons.share_outlined,
+                            size: UiSize.sm,
+                            variant: UiVariant.ghost,
+                            rounded: true,
+                            onPressed: onShareToFeed,
+                          ),
+                      ],
+                    );
+
+                    if (narrow) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          leftMeta,
+                          UiGap.v(theme.spacing.xs),
+                          Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: ctx.sp(theme.spacing.xs),
+                            runSpacing: ctx.sp(theme.spacing.xs),
+                            children: <Widget>[
+                              AppDiscussionUpvoteButton(
+                                count: upvotesCount,
+                                upvoted: hasUpvoted,
+                                onTap: onUpvote,
+                                axis: Axis.horizontal,
+                              ),
+                              if (hasActions) trailingActions,
+                            ],
+                          ),
                         ],
-                      ),
-                    if (onBookmark != null)
-                      UiIconButton(
-                        icon: isBookmarked
-                            ? Icons.bookmark_rounded
-                            : Icons.bookmark_border_rounded,
-                        tooltip: isBookmarked ? 'Remove bookmark' : 'Save discussion',
-                        size: UiSize.sm,
-                        variant: UiVariant.ghost,
-                        intent: isBookmarked ? UiIntent.primary : UiIntent.neutral,
-                        onPressed: onBookmark,
-                      ),
-                    if (onShareToFeed != null)
-                      UiButton(
-                        label: 'Share to Post',
-                        leadingIcon: Icons.share_outlined,
-                        size: UiSize.sm,
-                        variant: UiVariant.ghost,
-                        rounded: true,
-                        onPressed: onShareToFeed,
-                      ),
-                  ],
+                      );
+                    }
+
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: <Widget>[
+                        Expanded(child: leftMeta),
+                        if (hasActions) ...<Widget>[
+                          SizedBox(width: ctx.sp(theme.spacing.md)),
+                          trailingActions,
+                        ],
+                      ],
+                    );
+                  },
                 ),
               ],
             ),
@@ -1125,8 +1242,8 @@ class AppDiscussionConsensusMeter extends StatelessWidget {
   }
 }
 
-/// GitHub Discussions-style quick emoji reaction pills with inline add-reaction
-/// picker usable on both Discussion bodies and Replies.
+/// Floating Post-style horizontal emoji reaction pill with inline count chips
+/// usable on both Discussion bodies and Replies.
 class AppDiscussionReactionBar extends StatelessWidget {
   const AppDiscussionReactionBar({
     super.key,
@@ -1143,10 +1260,26 @@ class AppDiscussionReactionBar extends StatelessWidget {
   final List<String> availableEmojis;
   final bool compact;
 
+  static String labelForEmoji(String emoji) => switch (emoji) {
+    '👍' => 'Like',
+    '🚀' => 'Bullish',
+    '🔥' => 'Fire',
+    '🎯' => 'On Target',
+    '💡' => 'Insightful',
+    '👀' => 'Watching',
+    '❤️' || '❤' => 'Love',
+    _ => 'React',
+  };
+
   @override
   Widget build(BuildContext context) {
     final theme = context.ui;
+    final colors = theme.colors;
     final activeEntries = counts.entries.where((e) => e.value > 0).toList();
+    final double trayWidth = (availableEmojis.length * 46.0 + 16.0).clamp(
+      180.0,
+      320.0,
+    );
 
     return Wrap(
       spacing: context.sp(theme.spacing.xs),
@@ -1154,35 +1287,124 @@ class AppDiscussionReactionBar extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
         for (final entry in activeEntries)
-          UiBadge(
+          UiInteractive(
             key: ValueKey<String>('reaction-pill-${entry.key}'),
-            label: '${entry.key} ${entry.value}',
-            size: compact ? UiSize.xs : UiSize.sm,
-            intent: viewerReactions.contains(entry.key)
-                ? UiIntent.primary
-                : UiIntent.neutral,
-            variant: viewerReactions.contains(entry.key)
-                ? UiBadgeVariant.solid
-                : UiBadgeVariant.soft,
+            semanticLabel:
+                '${viewerReactions.contains(entry.key) ? 'Remove ' : ''}${labelForEmoji(entry.key)}, ${entry.value}',
+            selected: viewerReactions.contains(entry.key),
             onTap: () => onToggle(entry.key),
+            builder: (BuildContext ctx, UiInteractiveState state) {
+              final bool mine = viewerReactions.contains(entry.key);
+              final Color bg = mine
+                  ? colors.primary.withValues(alpha: state.hovered ? 0.2 : 0.14)
+                  : (state.hovered ? colors.surfaceHover : colors.surfaceMuted);
+              final Color border = mine
+                  ? colors.primary.withValues(alpha: 0.6)
+                  : colors.border;
+              return Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: ctx.sp(compact ? theme.spacing.xs + 2 : theme.spacing.sm),
+                  vertical: ctx.sp(compact ? 3 : 5),
+                ),
+                decoration: BoxDecoration(
+                  color: bg,
+                  borderRadius: ctx.radius(theme.radii.pill),
+                  border: Border.all(
+                    color: border,
+                    width: theme.borders.hairline,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      entry.key,
+                      textScaler: TextScaler.noScaling,
+                      style: TextStyle(
+                        fontSize: ctx.sz(compact ? 12 : 14),
+                        height: 1.1,
+                      ),
+                    ),
+                    SizedBox(width: ctx.sp(4)),
+                    Text(
+                      '${entry.value}',
+                      style: ctx.uiText.caption.copyWith(
+                        color: mine ? colors.primary : colors.foreground,
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const <FontFeature>[
+                          FontFeature.tabularFigures(),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
           ),
         UiDropdownMenu(
+          key: const ValueKey<String>('discussion-react-trigger'),
+          axis: Axis.horizontal,
+          width: context.sz(trayWidth),
+          maxHeight: 64,
+          size: UiSize.lg,
           semanticLabel: 'Add emoji reaction',
           items: <UiMenuItem>[
             for (final emoji in availableEmojis)
               UiMenuItem(
-                label: viewerReactions.contains(emoji)
-                    ? '$emoji  Remove reaction'
-                    : '$emoji  React',
+                label: emoji,
+                leading: Text(
+                  emoji,
+                  textAlign: TextAlign.center,
+                  textScaler: TextScaler.noScaling,
+                  style: TextStyle(
+                    fontSize: context.sz(theme.sizes.iconLg),
+                    height: 1,
+                  ),
+                ),
+                description: viewerReactions.contains(emoji)
+                    ? 'Remove ${labelForEmoji(emoji)}'
+                    : labelForEmoji(emoji),
                 selected: viewerReactions.contains(emoji),
                 onTap: () => onToggle(emoji),
               ),
           ],
-          child: UiBadge(
-            label: activeEntries.isEmpty ? 'React' : '+',
-            icon: Icons.add_reaction_outlined,
-            size: compact ? UiSize.xs : UiSize.sm,
-            variant: UiBadgeVariant.outline,
+          child: Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: context.sp(
+                activeEntries.isEmpty
+                    ? (compact ? theme.spacing.xs + 4 : theme.spacing.sm + 2)
+                    : (compact ? theme.spacing.xs + 2 : theme.spacing.sm),
+              ),
+              vertical: context.sp(compact ? 3 : 5),
+            ),
+            decoration: BoxDecoration(
+              color: colors.surfaceMuted.withValues(alpha: 0.55),
+              borderRadius: context.radius(theme.radii.pill),
+              border: Border.all(
+                color: colors.border,
+                width: theme.borders.hairline,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Icon(
+                  Icons.add_reaction_outlined,
+                  size: context.sz(compact ? 14 : 15),
+                  color: colors.foregroundMuted,
+                ),
+                if (activeEntries.isEmpty) ...<Widget>[
+                  SizedBox(width: context.sp(5)),
+                  Text(
+                    'React',
+                    style: context.uiText.caption.copyWith(
+                      color: colors.foregroundMuted,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ],
@@ -1512,6 +1734,7 @@ class AppDiscussionStatsBar extends StatelessWidget {
     required this.repliesCount,
     required this.bookmarksCount,
     required this.sharesCount,
+    this.alignment = WrapAlignment.start,
   });
 
   final int viewsCount;
@@ -1519,40 +1742,305 @@ class AppDiscussionStatsBar extends StatelessWidget {
   final int repliesCount;
   final int bookmarksCount;
   final int sharesCount;
+  final WrapAlignment alignment;
+
+  static String _plural(int count, String singular, String plural) =>
+      count == 1 ? singular : plural;
 
   @override
   Widget build(BuildContext context) {
     final theme = context.ui;
     final colors = theme.colors;
-    Widget stat(IconData icon, String text) => Row(
+    Widget stat(IconData icon, String value, String unit) => Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        Icon(icon, size: context.sz(14), color: colors.foregroundSubtle),
+        Icon(icon, size: context.sz(13), color: colors.foregroundSubtle),
         SizedBox(width: context.sp(4)),
         Text(
-          text,
+          value,
           style: context.uiText.caption.copyWith(
-            color: colors.foregroundMuted,
+            color: colors.foreground,
             fontWeight: FontWeight.w600,
+            fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+          ),
+        ),
+        SizedBox(width: context.sp(3)),
+        Text(
+          unit,
+          style: context.uiText.caption.copyWith(
+            color: colors.foregroundSubtle,
+            fontWeight: FontWeight.w500,
           ),
         ),
       ],
     );
 
     return Wrap(
-      spacing: context.sp(theme.spacing.md),
+      alignment: alignment,
+      spacing: context.sp(theme.spacing.sm + 4),
       runSpacing: context.sp(theme.spacing.xs),
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
         stat(
           Icons.visibility_outlined,
-          '${AppDiscussionUpvoteButton._compactCount(viewsCount)} views',
+          AppDiscussionUpvoteButton._compactCount(viewsCount),
+          _plural(viewsCount, 'view', 'views'),
         ),
-        stat(Icons.people_outline_rounded, '$participantsCount participants'),
-        stat(Icons.chat_bubble_outline_rounded, '$repliesCount replies'),
-        stat(Icons.bookmark_border_rounded, '$bookmarksCount saved'),
+        stat(
+          Icons.people_outline_rounded,
+          AppDiscussionUpvoteButton._compactCount(participantsCount),
+          _plural(participantsCount, 'participant', 'participants'),
+        ),
+        stat(
+          Icons.chat_bubble_outline_rounded,
+          AppDiscussionUpvoteButton._compactCount(repliesCount),
+          _plural(repliesCount, 'reply', 'replies'),
+        ),
+        stat(
+          Icons.bookmark_border_rounded,
+          AppDiscussionUpvoteButton._compactCount(bookmarksCount),
+          'saved',
+        ),
         if (sharesCount > 0)
-          stat(Icons.repeat_rounded, '$sharesCount shares'),
+          stat(
+            Icons.repeat_rounded,
+            AppDiscussionUpvoteButton._compactCount(sharesCount),
+            _plural(sharesCount, 'share', 'shares'),
+          ),
       ],
+    );
+  }
+}
+
+/// Realistic loading skeleton matching [AppDiscussionRowCard] geometry.
+class AppDiscussionRowSkeleton extends StatelessWidget {
+  const AppDiscussionRowSkeleton({super.key, this.twoLineExcerpt = true});
+
+  final bool twoLineExcerpt;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.ui;
+    final narrow = MediaQuery.sizeOf(context).width < 460;
+    return Semantics(
+      label: 'Loading discussion',
+      excludeSemantics: true,
+      child: UiCard(
+        variant: UiCardVariant.outlined,
+        padding: EdgeInsets.all(context.sp(theme.spacing.md)),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            if (!narrow) ...<Widget>[
+              UiSkeleton(
+                width: context.sz(46),
+                height: context.sz(54),
+                borderRadius: context.radius(theme.radii.lg),
+              ),
+              UiGap.h(theme.spacing.md),
+            ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      UiSkeleton.badge(width: 58, height: 22),
+                      UiGap.h(theme.spacing.xs),
+                      UiSkeleton.badge(width: 56, height: 22),
+                      UiGap.h(theme.spacing.xs),
+                      UiSkeleton.badge(width: 88, height: 22),
+                      const Spacer(),
+                      UiSkeleton.badge(width: 30, height: 20),
+                    ],
+                  ),
+                  UiGap.v(theme.spacing.sm),
+                  FractionallySizedBox(
+                    widthFactor: 0.78,
+                    child: UiSkeleton(
+                      height: context.sz(17),
+                      borderRadius: context.radius(theme.radii.sm),
+                    ),
+                  ),
+                  UiGap.v(theme.spacing.xs),
+                  UiSkeleton.text(
+                    height: context.sz(12),
+                    lines: twoLineExcerpt ? 2 : 1,
+                    spacing: context.sp(6),
+                  ),
+                  UiGap.v(theme.spacing.sm + 2),
+                  Row(
+                    children: <Widget>[
+                      UiSkeleton.avatar(size: 20),
+                      UiGap.h(theme.spacing.xs),
+                      UiSkeleton(width: context.sz(88), height: context.sz(12)),
+                      UiGap.h(theme.spacing.sm),
+                      UiSkeleton(width: context.sz(34), height: context.sz(12)),
+                      const Spacer(),
+                      UiSkeleton(
+                        width: context.sz(26),
+                        height: context.sz(26),
+                        circle: true,
+                      ),
+                      if (!narrow) ...<Widget>[
+                        UiGap.h(theme.spacing.xs),
+                        UiSkeleton.badge(width: 96, height: 28),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Loading skeleton matching a single discussion reply card.
+class AppDiscussionReplySkeleton extends StatelessWidget {
+  const AppDiscussionReplySkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.ui;
+    return Semantics(
+      label: 'Loading reply',
+      excludeSemantics: true,
+      child: UiCard(
+        variant: UiCardVariant.outlined,
+        padding: EdgeInsets.all(context.sp(theme.spacing.md)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                UiSkeleton.avatar(size: 28),
+                UiGap.h(theme.spacing.xs),
+                UiSkeleton(width: context.sz(110), height: context.sz(13)),
+                UiGap.h(theme.spacing.sm),
+                UiSkeleton(width: context.sz(56), height: context.sz(11)),
+              ],
+            ),
+            UiGap.v(theme.spacing.sm),
+            UiSkeleton.text(
+              height: context.sz(12),
+              lines: 2,
+              spacing: context.sp(6),
+            ),
+            UiGap.v(theme.spacing.sm),
+            Row(
+              children: <Widget>[
+                UiSkeleton.badge(width: 54, height: 28),
+                UiGap.h(theme.spacing.xs),
+                UiSkeleton.badge(width: 60, height: 28),
+                UiGap.h(theme.spacing.xs),
+                UiSkeleton.badge(width: 58, height: 28),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Full loading skeleton matching [CommunityDiscussionDetailView] layout.
+class AppDiscussionDetailSkeleton extends StatelessWidget {
+  const AppDiscussionDetailSkeleton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = context.ui;
+    return Semantics(
+      label: 'Loading discussion details',
+      excludeSemantics: true,
+      child: SingleChildScrollView(
+        padding: EdgeInsets.all(context.sp(theme.spacing.md)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                UiSkeleton.badge(width: 88, height: 22),
+                UiGap.h(theme.spacing.xs),
+                UiSkeleton.badge(width: 64, height: 22),
+                UiGap.h(theme.spacing.xs),
+                UiSkeleton.badge(width: 56, height: 22),
+                const Spacer(),
+                UiSkeleton.badge(width: 34, height: 20),
+              ],
+            ),
+            UiGap.v(theme.spacing.sm),
+            FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: 0.85,
+              child: UiSkeleton.heading(height: 22),
+            ),
+            UiGap.v(theme.spacing.sm),
+            Row(
+              children: <Widget>[
+                UiSkeleton.avatar(size: 34),
+                UiGap.h(theme.spacing.xs),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    UiSkeleton(width: context.sz(124), height: context.sz(13)),
+                    UiGap.v(theme.spacing.xxs),
+                    UiSkeleton(width: context.sz(84), height: context.sz(11)),
+                  ],
+                ),
+                const Spacer(),
+                UiSkeleton(
+                  width: context.sz(30),
+                  height: context.sz(30),
+                  circle: true,
+                ),
+              ],
+            ),
+            UiGap.v(theme.spacing.md),
+            UiCard(
+              variant: UiCardVariant.outlined,
+              padding: EdgeInsets.all(context.sp(theme.spacing.lg)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  UiSkeleton.text(
+                    height: context.sz(14),
+                    lines: 3,
+                    spacing: context.sp(8),
+                  ),
+                  UiGap.v(theme.spacing.md),
+                  Row(
+                    children: <Widget>[
+                      UiSkeleton.badge(width: 68, height: 26),
+                      const Spacer(),
+                      UiSkeleton(width: context.sz(140), height: context.sz(12)),
+                    ],
+                  ),
+                  UiDivider(spacing: theme.spacing.md),
+                  Wrap(
+                    spacing: context.sp(theme.spacing.xs),
+                    runSpacing: context.sp(theme.spacing.xs),
+                    children: <Widget>[
+                      UiSkeleton.badge(width: 58, height: 34),
+                      UiSkeleton.badge(width: 72, height: 34),
+                      UiSkeleton.badge(width: 88, height: 34),
+                      UiSkeleton.badge(width: 108, height: 34),
+                      UiSkeleton.badge(width: 82, height: 34),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            UiGap.v(theme.spacing.md),
+            const AppDiscussionReplySkeleton(),
+            UiGap.v(theme.spacing.sm),
+            const AppDiscussionReplySkeleton(),
+          ],
+        ),
+      ),
     );
   }
 }

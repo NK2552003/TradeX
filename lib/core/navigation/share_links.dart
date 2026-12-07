@@ -79,8 +79,7 @@ class AppShareLinks {
   }
 
   static ({AppLinkKind kind, String id, bool publicContext})? target(Uri uri) {
-    final segments = uri.pathSegments.toList();
-    if (segments.isNotEmpty && segments.last.isEmpty) segments.removeLast();
+    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
     var publicContext = uri.queryParameters['public'] == 'true';
     if (segments.length == 2 && segments.first == 'p') {
       return (

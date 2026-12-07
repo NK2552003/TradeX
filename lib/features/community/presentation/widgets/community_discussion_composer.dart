@@ -305,6 +305,7 @@ class _CommunityDiscussionComposerState
   }
 
   Future<void> _submit() async {
+    if (_submitting) return;
     final title = _titleCtrl.text.trim();
     final body = _bodyCtrl.text.trim();
     if (title.length < 6) {

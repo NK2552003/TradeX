@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:alphajournal/core/config/customer_limitations.dart';
+import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/core/linking/link_graph.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -59,6 +60,7 @@ class CommunityRootScreen extends StatefulWidget {
     this.currentTrader,
     this.onSubpageChanged,
     this.onOpenRecord,
+    this.onCloseRecord,
     this.onNavigateToMessages,
     this.onOpenThread,
     this.onStartDirectMessage,
@@ -68,6 +70,7 @@ class CommunityRootScreen extends StatefulWidget {
     this.onTabChanged,
     this.embedInScaffold = true,
     this.repository,
+    this.discussionsRepository,
     this.searchQuery,
     this.openRequest,
   });
@@ -99,11 +102,16 @@ class CommunityRootScreen extends StatefulWidget {
   /// repository will be created and managed by this screen.
   final CommunityRepository? repository;
 
+  /// Optional shared Topic Discussions repository owned by an ancestor shell so
+  /// tab-key remounts never dispose a repository held by a live view or overlay.
+  final CommunityDiscussionsRepository? discussionsRepository;
+
   /// Search query passed down from the global top header.
   final String? searchQuery;
 
-  /// Link request to open a specific post.
+  /// Link request callbacks when a specific post or discussion opens/closes.
   final ValueChanged<AppLinkRef>? onOpenRecord;
+  final ValueChanged<AppLinkRef>? onCloseRecord;
   final AppLinkOpenRequest? openRequest;
 
   @override
@@ -153,13 +161,21 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
   Widget? _activeSubpage;
   final List<_CommunitySubpageEntry> _subpageStack = [];
   String? _activePostId;
+  String? _activeDiscussionId;
   int? _lastHandledRequestSeq;
   int _desktopPanelDepth = 0;
   final _panelPost = ValueNotifier<CommunityPost?>(null);
   Route<void>? _postPanelRoute;
   bool _postPanelOpen = false;
+  int _postPanelToken = 0;
+  Route<void>? _discussionPanelRoute;
+  bool _discussionPanelOpen = false;
+  int _discussionPanelToken = 0;
   int _postRequestVersion = 0;
   String? _pendingPostId;
+  String? _pendingDiscussionId;
+  String? _localEchoPostId;
+  String? _localEchoDiscussionId;
   bool _feedScrolledPastHeader = false;
 
   final ScrollController _desktopSidebarController = ScrollController();
@@ -178,11 +194,18 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
     if (_ownsRepo) {
       CommunityRepositoryScope.register(_repo);
     }
-    final scopedDisc = CommunityDiscussionsRepositoryScope.active;
+    final explicitDisc = widget.discussionsRepository;
+    final scopedDisc =
+        (explicitDisc != null && !explicitDisc.isDisposed)
+            ? explicitDisc
+            : CommunityDiscussionsRepositoryScope.active;
     _ownsDiscussionsRepo = scopedDisc == null;
     _discussionsRepo = scopedDisc ?? CommunityDiscussionsRepository();
     if (_ownsDiscussionsRepo) {
       CommunityDiscussionsRepositoryScope.register(_discussionsRepo);
+    } else if (SupabaseConfig.isConfigured &&
+        _discussionsRepo.allDiscussions.isEmpty) {
+      unawaited(_discussionsRepo.loadDiscussions());
     }
     _repo.addListener(_onRepoChanged);
     _repo.updateCurrentAuthor(_currentAuthor);
@@ -210,25 +233,106 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
       final int idx = widget.initialTabIndex.clamp(0, _hubTabs.length - 1);
       _postRequestVersion++;
       _pendingPostId = null;
+      _pendingDiscussionId = null;
+      _localEchoPostId = null;
+      _localEchoDiscussionId = null;
       _lastTabIndex = idx;
       _subpageStack.clear();
       _activeSubpage = null;
       _activePostId = null;
+      _activeDiscussionId = null;
       if (_tabController.index != idx) {
         _tabController.animateTo(idx);
       }
       _mobileNavIndex = idx.clamp(0, _mobileNavTabs.length - 1);
     }
-    if (widget.openRequest != null &&
-        widget.openRequest != oldWidget.openRequest &&
-        widget.openRequest!.seq != _lastHandledRequestSeq &&
-        widget.openRequest!.id != _activePostId) {
-      _applyRequest(widget.openRequest!);
+    final req = widget.openRequest;
+    final prevReq = oldWidget.openRequest;
+    if (req == null && prevReq != null) {
+      if (prevReq.kind == AppLinkKind.communityDiscussion &&
+          _discussionPanelOpen &&
+          _activeDiscussionId == prevReq.id) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              widget.openRequest == null &&
+              _discussionPanelOpen &&
+              _activeDiscussionId == prevReq.id) {
+            _dismissDiscussionPanel();
+          }
+        });
+      } else if (prevReq.kind == AppLinkKind.communityPost &&
+          _postPanelOpen &&
+          _activePostId == prevReq.id) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              widget.openRequest == null &&
+              _postPanelOpen &&
+              _activePostId == prevReq.id) {
+            _dismissPostPanel();
+          }
+        });
+      }
+    } else if (req != null &&
+        req != prevReq &&
+        req.seq != _lastHandledRequestSeq) {
+      if (req.kind == AppLinkKind.communityDiscussion) {
+        final bool isAlreadyOpen =
+            req.id == _activeDiscussionId &&
+            (_discussionPanelOpen ||
+                _activeSubpage is CommunityDiscussionDetailView);
+        if (req.id == _localEchoDiscussionId || isAlreadyOpen) {
+          _lastHandledRequestSeq = req.seq;
+          if (req.id == _localEchoDiscussionId) {
+            _localEchoDiscussionId = null;
+          }
+        } else {
+          _localEchoDiscussionId = null;
+          _applyRequest(req);
+        }
+      } else if (req.id == _localEchoPostId || req.id == _activePostId) {
+        _lastHandledRequestSeq = req.seq;
+        if (req.id == _localEchoPostId) {
+          _localEchoPostId = null;
+        }
+      } else {
+        _localEchoPostId = null;
+        _applyRequest(req);
+      }
     }
   }
 
   void _applyRequest(AppLinkOpenRequest request) {
     _lastHandledRequestSeq = request.seq;
+    if (request.kind == AppLinkKind.communityDiscussion) {
+      if (_pendingDiscussionId == request.id ||
+          (_activeDiscussionId == request.id &&
+              (_discussionPanelOpen ||
+                  _activeSubpage is CommunityDiscussionDetailView))) {
+        return;
+      }
+      final version = ++_postRequestVersion;
+      _pendingDiscussionId = request.id;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted ||
+            _discussionsRepo.isDisposed ||
+            version != _postRequestVersion) {
+          return;
+        }
+        final disc = await _discussionsRepo.fetchDiscussionById(request.id);
+        if (!mounted ||
+            _discussionsRepo.isDisposed ||
+            version != _postRequestVersion) {
+          return;
+        }
+        _pendingDiscussionId = null;
+        if (disc != null) {
+          _openDiscussionDetail(disc);
+        } else {
+          _openDiscussionById(request.id);
+        }
+      });
+      return;
+    }
     if (_pendingPostId == request.id ||
         (_activePostId == request.id &&
             (_postPanelOpen || _activeSubpage is CommunityPostDetailView))) {
@@ -238,17 +342,6 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
     _pendingPostId = request.id;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted || version != _postRequestVersion) return;
-      if (request.kind == AppLinkKind.communityDiscussion) {
-        final disc = await _discussionsRepo.fetchDiscussionById(request.id);
-        if (!mounted || version != _postRequestVersion) return;
-        _pendingPostId = null;
-        if (disc != null) {
-          _openDiscussionDetail(disc);
-        } else {
-          _openDiscussionById(request.id);
-        }
-        return;
-      }
       CommunityPost? post = _repo.loadPostById(request.id);
       post ??= await _repo.fetchPostById(request.id);
       if (!mounted || version != _postRequestVersion) return;
@@ -265,6 +358,9 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
     _lastTabIndex = _tabController.index;
     _postRequestVersion++;
     _pendingPostId = null;
+    _pendingDiscussionId = null;
+    _localEchoPostId = null;
+    _localEchoDiscussionId = null;
     if (_tabController.index != widget.initialTabIndex) {
       widget.onTabChanged?.call(_tabController.index);
     }
@@ -273,6 +369,7 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
         _subpageStack.clear();
         _activeSubpage = null;
         _activePostId = null;
+        _activeDiscussionId = null;
         _mobileNavIndex = _tabController.index.clamp(
           0,
           _mobileNavTabs.length - 1,
@@ -288,19 +385,62 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
   }
 
   @override
+  void deactivate() {
+    // Unregister owned repositories during deactivate so a same-frame keyed
+    // replacement never borrows a repository that finalizeTree() will dispose.
+    if (_ownsRepo) {
+      CommunityRepositoryScope.unregister(_repo);
+    }
+    if (_ownsDiscussionsRepo) {
+      CommunityDiscussionsRepositoryScope.unregister(_discussionsRepo);
+    }
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    if (_ownsRepo) {
+      CommunityRepositoryScope.register(_repo);
+    }
+    if (_ownsDiscussionsRepo && !_discussionsRepo.isDisposed) {
+      CommunityDiscussionsRepositoryScope.register(_discussionsRepo);
+    }
+  }
+
+  @override
   void dispose() {
     _tabController.removeListener(_onTabChanged);
     _tabController.dispose();
     _desktopSidebarController.dispose();
     _tabletSidebarController.dispose();
     _postRequestVersion++;
+    _postPanelToken++;
+    _discussionPanelToken++;
     final route = _postPanelRoute;
-    if (route != null) {
+    _postPanelRoute = null;
+    _postPanelOpen = false;
+    if (route != null && route.isActive) {
+      final postNotifier = _panelPost;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (route.isActive) route.navigator?.removeRoute(route);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          postNotifier.dispose();
+        });
+      });
+    } else {
+      _panelPost.dispose();
+    }
+    final discussionRoute = _discussionPanelRoute;
+    _discussionPanelRoute = null;
+    _discussionPanelOpen = false;
+    if (discussionRoute != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (discussionRoute.isActive) {
+          discussionRoute.navigator?.removeRoute(discussionRoute);
+        }
       });
     }
-    _panelPost.dispose();
     _repo.removeListener(_onRepoChanged);
     if (_ownsRepo) {
       _repo.dispose();
@@ -407,6 +547,15 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
           if (page is CommunityPostDetailView &&
               _activePostId == page.post.id) {
             _activePostId = null;
+            _notifyRecordClosed(AppLinkKind.communityPost, page.post.id);
+          }
+          if (page is CommunityDiscussionDetailView &&
+              _activeDiscussionId == page.discussionId) {
+            _activeDiscussionId = null;
+            _notifyRecordClosed(
+              AppLinkKind.communityDiscussion,
+              page.discussionId,
+            );
           }
         }),
       );
@@ -422,21 +571,120 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
       Navigator.of(context, rootNavigator: true).maybePop();
       return;
     }
-    if (_subpageStack.isNotEmpty) {
-      _subpageStack.removeLast();
-    }
+    final popped =
+        _subpageStack.isNotEmpty ? _subpageStack.removeLast() : null;
     if (_subpageStack.isNotEmpty) {
       final prev = _subpageStack.last;
-      _activePostId = prev.page is CommunityPostDetailView
-          ? (prev.page as CommunityPostDetailView).post.id
+      final prevPost = prev.page is CommunityPostDetailView
+          ? (prev.page as CommunityPostDetailView).post
           : null;
+      final prevDiscId = prev.page is CommunityDiscussionDetailView
+          ? (prev.page as CommunityDiscussionDetailView).discussionId
+          : null;
+      _activePostId = prevPost?.id;
+      _activeDiscussionId = prevDiscId;
       setState(() => _activeSubpage = prev.page);
       widget.onSubpageChanged?.call(prev.title, null, _closeSubpage);
+      if (prevPost != null) {
+        _localEchoPostId = widget.onOpenRecord != null ? prevPost.id : null;
+        widget.onOpenRecord?.call(
+          AppLinkRef(
+            kind: AppLinkKind.communityPost,
+            id: prevPost.id,
+            title: 'Post',
+            isPublicContext: true,
+          ),
+        );
+      } else if (prevDiscId != null) {
+        final prevDisc = _discussionsRepo.isDisposed
+            ? null
+            : _discussionsRepo.findById(prevDiscId);
+        _localEchoDiscussionId =
+            widget.onOpenRecord != null ? prevDiscId : null;
+        widget.onOpenRecord?.call(
+          AppLinkRef(
+            kind: AppLinkKind.communityDiscussion,
+            id: prevDiscId,
+            title: prevDisc?.title ?? 'Topic Discussion',
+            isPublicContext: true,
+          ),
+        );
+      } else if (popped?.page is CommunityPostDetailView) {
+        _notifyRecordClosed(
+          AppLinkKind.communityPost,
+          (popped!.page as CommunityPostDetailView).post.id,
+        );
+      } else if (popped?.page is CommunityDiscussionDetailView) {
+        _notifyRecordClosed(
+          AppLinkKind.communityDiscussion,
+          (popped!.page as CommunityDiscussionDetailView).discussionId,
+        );
+      }
     } else {
       _activePostId = null;
+      _activeDiscussionId = null;
       setState(() => _activeSubpage = null);
+      if (popped?.page is CommunityPostDetailView) {
+        _notifyRecordClosed(
+          AppLinkKind.communityPost,
+          (popped!.page as CommunityPostDetailView).post.id,
+        );
+      } else if (popped?.page is CommunityDiscussionDetailView) {
+        _notifyRecordClosed(
+          AppLinkKind.communityDiscussion,
+          (popped!.page as CommunityDiscussionDetailView).discussionId,
+        );
+      }
       widget.onSubpageChanged?.call(null, null, null);
     }
+  }
+
+  void _notifyRecordClosed(AppLinkKind kind, String id) {
+    if (!mounted) return;
+    if (kind == AppLinkKind.communityDiscussion &&
+        _postPanelOpen &&
+        _activePostId != null) {
+      final activePostId = _activePostId!;
+      _localEchoPostId = widget.onOpenRecord != null ? activePostId : null;
+      widget.onOpenRecord?.call(
+        AppLinkRef(
+          kind: AppLinkKind.communityPost,
+          id: activePostId,
+          title: 'Post',
+          isPublicContext: true,
+        ),
+      );
+      return;
+    }
+    if (kind == AppLinkKind.communityPost &&
+        _discussionPanelOpen &&
+        _activeDiscussionId != null) {
+      final activeDiscId = _activeDiscussionId!;
+      final activeDisc = _discussionsRepo.isDisposed
+          ? null
+          : _discussionsRepo.findById(activeDiscId);
+      _localEchoDiscussionId =
+          widget.onOpenRecord != null ? activeDiscId : null;
+      widget.onOpenRecord?.call(
+        AppLinkRef(
+          kind: AppLinkKind.communityDiscussion,
+          id: activeDiscId,
+          title: activeDisc?.title ?? 'Topic Discussion',
+          isPublicContext: true,
+        ),
+      );
+      return;
+    }
+    widget.onCloseRecord?.call(
+      AppLinkRef(
+        kind: kind,
+        id: id,
+        title: kind == AppLinkKind.communityDiscussion
+            ? 'Topic Discussion'
+            : 'Post',
+        isPublicContext: true,
+      ),
+    );
   }
 
   void _handleTagTap(String tag) {
@@ -570,6 +818,7 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
       _postPanelOpen = true;
       _panelPost.value = post;
     }
+    _localEchoPostId = widget.onOpenRecord != null ? post.id : null;
     widget.onOpenRecord?.call(
       AppLinkRef(
         kind: AppLinkKind.communityPost,
@@ -585,6 +834,7 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
     if (alreadyOpen) {
       return; // Change the current panel's content, never stack the same route.
     }
+    final int token = ++_postPanelToken;
     _desktopPanelDepth++;
     unawaited(
       showSettingsSideSheet<void>(
@@ -595,7 +845,9 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
         maxWidth: 760,
         child: Builder(
           builder: (panelContext) {
-            _postPanelRoute = ModalRoute.of(panelContext);
+            if (_postPanelToken == token) {
+              _postPanelRoute = ModalRoute.of(panelContext);
+            }
             return LayoutBuilder(
               builder: (context, constraints) => MediaQuery(
                 data: MediaQuery.of(
@@ -613,9 +865,16 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
         ),
       ).whenComplete(() {
         _desktopPanelDepth--;
-        _postPanelOpen = false;
-        _postPanelRoute = null;
-        _activePostId = null;
+        if (_postPanelToken == token) {
+          final closedId = _activePostId ?? post.id;
+          _postPanelOpen = false;
+          _postPanelRoute = null;
+          _activePostId = null;
+          if (mounted) {
+            _panelPost.value = null;
+            _notifyRecordClosed(AppLinkKind.communityPost, closedId);
+          }
+        }
       }),
     );
   }
@@ -637,7 +896,23 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
   );
 
   void _dismissPostPanel() {
+    _postPanelToken++;
+    _postPanelOpen = false;
+    _activePostId = null;
     final route = _postPanelRoute;
+    _postPanelRoute = null;
+    if (route == null || !route.isActive) return;
+    final navigator = route.navigator;
+    navigator?.popUntil((candidate) => candidate == route);
+    navigator?.removeRoute(route);
+  }
+
+  void _dismissDiscussionPanel() {
+    _discussionPanelToken++;
+    _discussionPanelOpen = false;
+    _activeDiscussionId = null;
+    final route = _discussionPanelRoute;
+    _discussionPanelRoute = null;
     if (route == null || !route.isActive) return;
     final navigator = route.navigator;
     navigator?.popUntil((candidate) => candidate == route);
@@ -680,11 +955,13 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
       );
       return;
     }
+    _dismissDiscussionPanel();
     _dismissPostPanel();
     widget.onOpenRef?.call(ref);
   }
 
   void _startDirectMessage(AppTrader trader) {
+    _dismissDiscussionPanel();
     _dismissPostPanel();
     widget.onStartDirectMessage?.call(trader);
   }
@@ -817,9 +1094,38 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
     String discussionId, {
     CommunityDiscussion? initialDiscussion,
   }) {
+    if (!mounted || _discussionsRepo.isDisposed) return;
     final bool desktop = MediaQuery.sizeOf(context).width >= 905;
+    final existingRoute = _discussionPanelRoute;
+    if (desktop &&
+        _activeDiscussionId == discussionId &&
+        existingRoute != null &&
+        existingRoute.isActive &&
+        !existingRoute.isCurrent) {
+      existingRoute.navigator?.popUntil((route) => route == existingRoute);
+      return;
+    }
+    if (_activeDiscussionId == discussionId &&
+        (_discussionPanelOpen ||
+            _activeSubpage is CommunityDiscussionDetailView)) {
+      return;
+    }
+    _postRequestVersion++;
+    _pendingDiscussionId = null;
+    if (desktop && _discussionPanelOpen) {
+      _dismissDiscussionPanel();
+    }
+    _activeDiscussionId = discussionId;
+    if (widget.openRequest?.kind == AppLinkKind.communityDiscussion &&
+        widget.openRequest?.id == discussionId) {
+      _lastHandledRequestSeq = widget.openRequest!.seq;
+    }
+    if (desktop) {
+      _discussionPanelOpen = true;
+    }
     final resolved =
         initialDiscussion ?? _discussionsRepo.findById(discussionId);
+    _localEchoDiscussionId = widget.onOpenRecord != null ? discussionId : null;
     widget.onOpenRecord?.call(
       AppLinkRef(
         kind: AppLinkKind.communityDiscussion,
@@ -828,52 +1134,77 @@ class CommunityRootScreenState extends State<CommunityRootScreen>
         isPublicContext: true,
       ),
     );
-    final Widget detail = CommunityDiscussionDetailView(
-      key: ValueKey<String>('disc-detail-$discussionId'),
-      discussionId: discussionId,
-      initialDiscussion: resolved,
-      discussionsRepo: _discussionsRepo,
-      communityRepo: _repo,
-      currentUser: _currentAuthor,
-      onShareToFeed: _openShareDiscussionToFeed,
-      onAuthorTap: _openAuthorProfile,
-      onTagTap: _handleTagTap,
-      onTopicTap: (topic) => _handleTagTap('topic:$topic'),
-      onOpenRef: _openLinkedFeature,
-      onDeleted: () {
-        if (!desktop) {
-          _closeSubpage();
-        } else {
-          Navigator.of(context).maybePop();
-        }
-      },
-    );
+    Widget buildDetail(BuildContext detailContext) =>
+        CommunityDiscussionDetailView(
+          key: ValueKey<String>('disc-detail-$discussionId'),
+          discussionId: discussionId,
+          initialDiscussion: resolved,
+          discussionsRepo: _discussionsRepo,
+          communityRepo: _repo,
+          currentUser: _currentAuthor,
+          onShareToFeed: _openShareDiscussionToFeed,
+          onAuthorTap: _openAuthorProfile,
+          onTagTap: _handleTagTap,
+          onTopicTap: (topic) => _handleTagTap('topic:$topic'),
+          onOpenRef: _openLinkedFeature,
+          onDeleted: () {
+            if (!desktop) {
+              _closeSubpage();
+            } else {
+              Navigator.of(detailContext).maybePop();
+            }
+          },
+        );
     if (!desktop) {
       _openSubpage(
         title: resolved != null
             ? 'Discussion #${resolved.discussionNumber}'
             : 'Discussion',
-        page: detail,
+        page: buildDetail(context),
       );
       return;
     }
-    showSettingsSideSheet<void>(
-      context,
-      title: resolved != null
-          ? 'Discussion #${resolved.discussionNumber}'
-          : 'Topic Discussion',
-      subtitle: resolved != null
-          ? '${resolved.topicEmoji} ${resolved.topicName} · ${resolved.category.label}'
-          : null,
-      desktopWidthRatio: .52,
-      minDesktopWidth: 560,
-      maxWidth: 820,
-      child: LayoutBuilder(
-        builder: (ctx, constraints) => MediaQuery(
-          data: MediaQuery.of(ctx).copyWith(size: constraints.biggest),
-          child: detail,
+    final int token = ++_discussionPanelToken;
+    _desktopPanelDepth++;
+    unawaited(
+      showSettingsSideSheet<void>(
+        context,
+        title: resolved != null
+            ? 'Discussion #${resolved.discussionNumber}'
+            : 'Topic Discussion',
+        subtitle: resolved != null
+            ? '${resolved.topicEmoji} ${resolved.topicName} · ${resolved.category.label}'
+            : null,
+        desktopWidthRatio: .52,
+        minDesktopWidth: 560,
+        maxWidth: 820,
+        child: Builder(
+          builder: (panelContext) {
+            if (_discussionPanelToken == token) {
+              _discussionPanelRoute = ModalRoute.of(panelContext);
+            }
+            if (!mounted || _discussionsRepo.isDisposed) {
+              return const SizedBox.shrink();
+            }
+            return LayoutBuilder(
+              builder: (ctx, constraints) => MediaQuery(
+                data: MediaQuery.of(ctx).copyWith(size: constraints.biggest),
+                child: buildDetail(panelContext),
+              ),
+            );
+          },
         ),
-      ),
+      ).whenComplete(() {
+        _desktopPanelDepth--;
+        if (_discussionPanelToken == token) {
+          _discussionPanelOpen = false;
+          _discussionPanelRoute = null;
+          _activeDiscussionId = null;
+          if (mounted) {
+            _notifyRecordClosed(AppLinkKind.communityDiscussion, discussionId);
+          }
+        }
+      }),
     );
   }
 
