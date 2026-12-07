@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-07T04:33:10+00:00",
+  "generated_at": "2026-12-07T04:59:39+00:00",
   "release_notes_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
   "platforms": {
     "web": {
@@ -14,7 +14,31 @@
       "channel": "beta",
       "prerelease": true,
       "release_tag": "v1.0.0-beta.5",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5"
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
+      "downloads": [
+        {
+          "filename": "AlphaJournal-1.0.0-beta.5-web.tar.gz",
+          "label": "Web Static Bundle (.tar.gz)",
+          "format": "tar.gz",
+          "arch": "universal",
+          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-web.tar.gz",
+          "size_bytes": 21155441,
+          "sha256": "a90873dd7eb9e8535df9af8f80625bfb3498bf6e6ee2895fcc2e650bbbfc9176",
+          "primary": true,
+          "signed": true
+        },
+        {
+          "filename": "AlphaJournal-1.0.0-beta.5-web.zip",
+          "label": "Web Static Bundle (.zip)",
+          "format": "zip",
+          "arch": "universal",
+          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-web.zip",
+          "size_bytes": 21087750,
+          "sha256": "a9f81740359e5c4d7d570f46d121b30a89c44cda2e31a58ffbcb5da3d4e02cca",
+          "primary": false,
+          "signed": true
+        }
+      ]
     },
     "android": {
       "enabled": true,
@@ -48,12 +72,36 @@
       "latest_build_number": 6,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-macos-universal.dmg",
       "summary": "Download the latest AlphaJournal macOS beta disk image (.dmg) or portable .zip from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
       "release_tag": "v1.0.0-beta.5",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5"
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
+      "downloads": [
+        {
+          "filename": "AlphaJournal-1.0.0-beta.5-macos-universal.dmg",
+          "label": "macOS Disk Image (universal, .dmg)",
+          "format": "dmg",
+          "arch": "universal",
+          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-macos-universal.dmg",
+          "size_bytes": 47086526,
+          "sha256": "1b76d336be9265a9cfa749a389459966f9dce3061044ef5ef8ece471787f0dd7",
+          "primary": true,
+          "signed": false
+        },
+        {
+          "filename": "AlphaJournal-1.0.0-beta.5-macos-universal.zip",
+          "label": "macOS Portable App (universal, .zip)",
+          "format": "zip",
+          "arch": "universal",
+          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-macos-universal.zip",
+          "size_bytes": 45210198,
+          "sha256": "ae58a8c507fecd5db27ed02dcb4df23bf4886307a9396c7ee6ea72f1a3aeffea",
+          "primary": false,
+          "signed": false
+        }
+      ]
     },
     "windows": {
       "enabled": true,
@@ -61,12 +109,36 @@
       "latest_build_number": 6,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-windows-x64-portable.zip",
       "summary": "Download the latest AlphaJournal Windows beta installer (.exe), portable .zip, or .msix from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
       "release_tag": "v1.0.0-beta.5",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5"
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
+      "downloads": [
+        {
+          "filename": "AlphaJournal-1.0.0-beta.5-windows-x64-portable.zip",
+          "label": "Windows Portable Archive (x64, .zip)",
+          "format": "zip",
+          "arch": "x64",
+          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-windows-x64-portable.zip",
+          "size_bytes": 25243562,
+          "sha256": "0edb1e6fb450676e0d70f4e40f4f65152a3dac4bd8a46c44d13a6a4ab3290660",
+          "primary": false,
+          "signed": false
+        },
+        {
+          "filename": "AlphaJournal-1.0.0-beta.5-windows-x64.msix",
+          "label": "Windows App Package (x64, .msix)",
+          "format": "msix",
+          "arch": "x64",
+          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-windows-x64.msix",
+          "size_bytes": 25618693,
+          "sha256": "df2539079ccb16094b01833ad5421c72acdc0d0a136402d4e21a2617fc191fa6",
+          "primary": false,
+          "signed": false
+        }
+      ]
     },
     "linux": {
       "enabled": true,
@@ -74,12 +146,58 @@
       "latest_build_number": 6,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-linux-x64.AppImage",
       "summary": "Download the latest AlphaJournal Linux beta package (.AppImage, .deb, .rpm, or .tar.gz) from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
       "release_tag": "v1.0.0-beta.5",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5"
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
+      "downloads": [
+        {
+          "filename": "AlphaJournal-1.0.0-beta.5-linux-x64.AppImage",
+          "label": "Linux Universal AppImage (x64, .AppImage)",
+          "format": "appimage",
+          "arch": "x64",
+          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-linux-x64.AppImage",
+          "size_bytes": 21060088,
+          "sha256": "4238923d8fdedca84b89d1b0e9b8326e7b1362c2307ecddce63955c006e84452",
+          "primary": true,
+          "signed": false
+        },
+        {
+          "filename": "AlphaJournal-1.0.0-beta.5-linux-x64.deb",
+          "label": "Debian / Ubuntu Package (x64, .deb)",
+          "format": "deb",
+          "arch": "x64",
+          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-linux-x64.deb",
+          "size_bytes": 17056810,
+          "sha256": "72e776f2fde85eb2b36dfdf9d3d292a95d5bfe2f096e4e8da1c4fb7f41c80806",
+          "primary": false,
+          "signed": false
+        },
+        {
+          "filename": "AlphaJournal-1.0.0-beta.5-linux-x64.rpm",
+          "label": "Fedora / RHEL / openSUSE Package (x64, .rpm)",
+          "format": "rpm",
+          "arch": "x64",
+          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-linux-x64.rpm",
+          "size_bytes": 17078787,
+          "sha256": "ade0b6460b30b1f745223a8a272c5c7b2a1f5efe55d5b344e83b728338e9a4ec",
+          "primary": false,
+          "signed": false
+        },
+        {
+          "filename": "AlphaJournal-1.0.0-beta.5-linux-x64.tar.gz",
+          "label": "Linux Portable Tarball (x64, .tar.gz)",
+          "format": "tar.gz",
+          "arch": "x64",
+          "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-linux-x64.tar.gz",
+          "size_bytes": 22031469,
+          "sha256": "87adb9073144a927c111b8e1767352e096cd39d7aadc0fb75c18cf2e462f5907",
+          "primary": false,
+          "signed": false
+        }
+      ]
     }
   },
   "release_tag": "v1.0.0-beta.5",
