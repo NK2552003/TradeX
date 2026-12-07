@@ -6,6 +6,17 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [1.0.0-beta.6] - 2026-12-07
+
+### Fixed
+
+- **Android App Links on `www`:** Added the Digital Asset Links statement for the AlphaJournal Android package and kept `www.alphajournal.in/.well-known/assetlinks.json` on the `www` host so Android verification does not follow the Worker’s canonical-host redirect.
+- **Android 15 edge-to-edge system bars:** Removed explicit status and navigation bar color settings that map to deprecated Android window APIs while preserving edge-to-edge layout and theme-aware system bar icon contrast.
+
+### Changed
+
+- **Backend CI/CD location:** Moved the backend validation, market sync, and Cloudflare deployment workflows plus their CI-only support scripts into TradeX. Backend services, database migrations, and Worker source remain in the private repository; workflows use a read-only private-repository token.
+
 ## [1.0.0-beta.5] - 2026-12-07
 
 ### Added
@@ -240,9 +251,10 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 Release notes must describe user-visible impact in plain language, identify migrations/entitlement/rollout requirements, avoid secrets and private advisory details, and state any rollback, compatibility, or minimum-version requirement.
 
-[Unreleased]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta.5...HEAD
+[Unreleased]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta.6...HEAD
 [1.0.0-beta.5]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta.4...v1.0.0-beta.5
 [1.0.0-beta.4]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta.3...v1.0.0-beta.4
 [1.0.0-beta.3]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta.2...v1.0.0-beta.3
 [1.0.0-beta.2]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta...v1.0.0-beta.2
 [1.0.0-beta]: https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta
+[1.0.0-beta.6]: https://github.com/NK2552003/TradeX/compare/v1.0.0-beta.5...v1.0.0-beta.6

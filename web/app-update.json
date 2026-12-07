@@ -1,20 +1,20 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-07T06:46:20+00:00",
-  "release_notes_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
+  "generated_at": "2026-12-07T07:14:12+00:00",
+  "release_notes_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.6",
   "platforms": {
     "web": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.5",
-      "latest_build_number": 6,
+      "latest_version": "1.0.0-beta.6",
+      "latest_build_number": 7,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://app.alphajournal.in",
       "summary": "AlphaJournal web updates are applied by securely reloading the latest deployed build.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.5",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
+      "release_tag": "v1.0.0-beta.6",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.6",
       "downloads": [
         {
           "filename": "AlphaJournal-1.0.0-beta.5-web.tar.gz",
@@ -42,42 +42,42 @@
     },
     "android": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.5",
-      "latest_build_number": 6,
+      "latest_version": "1.0.0-beta.6",
+      "latest_build_number": 7,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://play.google.com/store/apps/details?id=com.nk2552003.alphajournal",
       "summary": "Update AlphaJournal through Google Play for the latest features and fixes.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.5",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5"
+      "release_tag": "v1.0.0-beta.6",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.6"
     },
     "ios": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.5",
-      "latest_build_number": 6,
+      "latest_version": "1.0.0-beta.6",
+      "latest_build_number": 7,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
       "summary": "Download the latest AlphaJournal iOS beta archive (.ipa) or release notes from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.5",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5"
+      "release_tag": "v1.0.0-beta.6",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.6"
     },
     "macos": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.5",
-      "latest_build_number": 6,
+      "latest_version": "1.0.0-beta.6",
+      "latest_build_number": 7,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-macos-universal.dmg",
       "summary": "Download the latest AlphaJournal macOS beta disk image (.dmg) or portable .zip from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.5",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
+      "release_tag": "v1.0.0-beta.6",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.6",
       "downloads": [
         {
           "filename": "AlphaJournal-1.0.0-beta.5-macos-universal.dmg",
@@ -105,16 +105,16 @@
     },
     "windows": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.5",
-      "latest_build_number": 6,
+      "latest_version": "1.0.0-beta.6",
+      "latest_build_number": 7,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-windows-x64-portable.zip",
       "summary": "Download the latest AlphaJournal Windows beta installer (.exe), portable .zip, or .msix from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.5",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
+      "release_tag": "v1.0.0-beta.6",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.6",
       "downloads": [
         {
           "filename": "AlphaJournal-1.0.0-beta.5-windows-x64-portable.zip",
@@ -142,16 +142,16 @@
     },
     "linux": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.5",
-      "latest_build_number": 6,
+      "latest_version": "1.0.0-beta.6",
+      "latest_build_number": 7,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-linux-x64.AppImage",
       "summary": "Download the latest AlphaJournal Linux beta package (.AppImage, .deb, .rpm, or .tar.gz) from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.5",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
+      "release_tag": "v1.0.0-beta.6",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.6",
       "downloads": [
         {
           "filename": "AlphaJournal-1.0.0-beta.5-linux-x64.AppImage",
@@ -200,17 +200,13 @@
       ]
     }
   },
-  "release_tag": "v1.0.0-beta.5",
+  "release_tag": "v1.0.0-beta.6",
   "channel": "beta",
   "prerelease": true,
   "web_release_notes_url": "https://alphajournal.in/help/release-notes",
-  "checksums_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/SHA256SUMS.txt",
+  "checksums_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.6/SHA256SUMS.txt",
   "changes": [
-    "Community Topic Discussions (GitHub Discussions-style trading forums): Topic-scoped (Discussions tab in every Topic Hub) and global Discussions board supporting 6 trader...",
-    "Feed ↔ Discussion Bridge & Universal Linking: 1-click Share to Post from any Topic Discussion or standout Accepted Answer (embedding a live interactive AppDiscussionShareCard...",
-    "Custom #Tag & Topic Creation + Live Server Autocomplete: Normalized public.community_tags catalog and public.community_post_tags index, inline + Create #tag action inside live...",
-    "Community Composer & Comment Upgrades: Local draft persistence with non-intrusive restore/discard bar, automatic HTTPS link previews (fetch-link-preview Edge Function with SSRF...",
-    "Custom Theme-Matched Desktop Window Chrome (macOS & Linux): Frameless native window chrome with custom theme-synced titlebar and window controls (AppDesktopWindowFrame...",
-    "Custom Community SVG Navigation Icon (AppCommunityIcon): Pure-Dart 4-node network glyph matching assets/icon/community-outline.svg (unselected) and..."
+    "Android App Links on www: Added the Digital Asset Links statement for the AlphaJournal Android package and kept www.alphajournal.in/.well-known/assetlinks.json on the www host...",
+    "Android 15 edge-to-edge system bars: Removed explicit status and navigation bar color settings that map to deprecated Android window APIs while preserving edge-to-edge layout..."
   ]
 }

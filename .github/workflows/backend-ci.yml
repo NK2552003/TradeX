@@ -1,0 +1,105 @@
+name: Private Backend, Security & Copilot CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ci/backend-tools/**'
+      - '.github/workflows/backend-ci.yml'
+  pull_request:
+    paths:
+      - 'ci/backend-tools/**'
+      - '.github/workflows/backend-ci.yml'
+  workflow_dispatch:
+    inputs:
+      run_backend_tests:
+        description: Check out and validate the latest private backend source
+        type: boolean
+        default: false
+      deploy_storage:
+        description: Apply and verify Copilot storage after validation
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-ci-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  ci_support:
+    name: Validate public CI support scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s ci/backend-tools/test/scripts -p 'test_*.py' -v
+      - run: python -m compileall -q ci/backend-tools/scripts
+
+  backend:
+    name: Validate private backend source
+    if: github.event_name == 'workflow_dispatch' && (inputs.run_backend_tests || inputs.deploy_storage)
+    needs: ci_support
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout private backend source
+        uses: actions/checkout@v4
+        with:
+          repository: NK2552003/alphajournal-private
+          ref: main
+          token: ${{ secrets.ALPHAJOURNAL_PRIVATE_REPO_TOKEN }}
+          path: private
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ vars.FLUTTER_VERSION || '3.47.9' }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+        working-directory: private
+      - run: flutter analyze server/copilot bin/copilot.dart lib/features/copilot/models
+        working-directory: private
+      - run: flutter test test/features/copilot
+        working-directory: private
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run backend security, worker, and observability tests
+        working-directory: private
+        run: |
+          node --test \
+            test/security/backend_security_test.cjs \
+            test/worker/sharing_test.mjs \
+            test/worker_subdomain_routing_test.mjs \
+            test/logging_observability_test.mjs \
+            test/features/market_data/market_quote_proxy_edge_test.mjs \
+            test/features/notes/note_ai_refactor_edge_test.mjs
+      - name: Verify Copilot database isolation and concurrent writes
+        working-directory: private
+        run: |
+          npm install --prefix "$RUNNER_TEMP/copilot-db-tests" --no-audit --no-fund @electric-sql/pglite@0.5.15
+          NODE_PATH="$RUNNER_TEMP/copilot-db-tests/node_modules" node test/database/copilot_workspace_rls_test.cjs
+
+  deploy_storage:
+    name: Apply Copilot storage
+    needs: [ci_support, backend]
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_storage
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check deployment credential is configured
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: test -n "$SUPABASE_ACCESS_TOKEN"
+      - name: Apply and verify Copilot storage
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF || 'ylxwgkhtwrizdmuhlhxs' }}
+        run: python3 ci/backend-tools/scripts/deploy_copilot_storage.py --project-ref "$SUPABASE_PROJECT_REF"

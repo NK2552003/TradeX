@@ -1,0 +1,93 @@
+name: Cloudflare Web & Worker Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      backend_ref:
+        description: Branch or tag of the private backend/Worker repository
+        type: string
+        default: main
+      client_ref:
+        description: Branch or tag of NK2552003/TradeX to build for web
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout private backend and Worker repo
+        uses: actions/checkout@v4
+        with:
+          repository: NK2552003/alphajournal-private
+          ref: ${{ inputs.backend_ref || 'main' }}
+          token: ${{ secrets.ALPHAJOURNAL_PRIVATE_REPO_TOKEN }}
+          path: private
+          persist-credentials: false
+
+      - name: Checkout public Flutter client
+        uses: actions/checkout@v4
+        with:
+          repository: NK2552003/TradeX
+          ref: ${{ inputs.client_ref || 'main' }}
+          path: client
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ vars.FLUTTER_VERSION || '3.47.9' }}
+          channel: stable
+          cache: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build production Flutter Web bundle
+        working-directory: client
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          WEB_PUSH_PUBLIC_KEY: ${{ secrets.WEB_PUSH_PUBLIC_KEY }}
+          ENVIRONMENT: production
+        run: |
+          flutter pub get
+          VERSION="$(python3 scripts/release/version_manager.py show --format semver)"
+          BUILD_NUMBER="$(python3 -c 'import json, subprocess; print(json.loads(subprocess.check_output(["python3", "scripts/release/version_manager.py", "show"]))["build_number"])')"
+          python3 scripts/generate_app_update_manifest.py --platform web
+          python3 scripts/prepare_client_config.py
+          python3 scripts/generate_app_update_manifest.py --platform web --check
+          WEB_DEFINES=(
+            "--dart-define=APP_SEMVER_VERSION=${VERSION}"
+            "--dart-define=APP_BUILD_NUMBER=${BUILD_NUMBER}"
+          )
+          if [[ -n "${WEB_PUSH_PUBLIC_KEY:-}" ]]; then
+            WEB_DEFINES+=("--dart-define=WEB_PUSH_PUBLIC_KEY=${WEB_PUSH_PUBLIC_KEY}")
+          fi
+          flutter build web --release \
+            --no-source-maps \
+            --tree-shake-icons \
+            --build-name="${VERSION}" \
+            --build-number="${BUILD_NUMBER}" \
+            "${WEB_DEFINES[@]}"
+          python3 scripts/release/stamp_web_assets.py build/web
+          python3 scripts/release/verify_release_hygiene.py --scrub-web --require-production build/web
+
+      - name: Stage built web bundle into Worker directory
+        run: |
+          mkdir -p private/build
+          cp -R client/build/web private/build/web
+
+      - name: Deploy Worker and Assets with Wrangler
+        working-directory: private
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 deploy

@@ -1,0 +1,212 @@
+name: Supabase Market & News Database Sync
+
+on:
+  schedule:
+    - cron: '17 */16 * * *'
+  workflow_dispatch:
+    inputs:
+      sync_scope:
+        description: Dataset to synchronize (5000 tickers from top-5000-tickers.md; smart update & outdated cleanup)
+        default: all
+        type: choice
+        options: [all, quotes, history, news, screeners, reference]
+      fetch_live:
+        description: Fetch and publish live data (false runs offline validation only)
+        default: true
+        type: boolean
+      clean_start:
+        description: Wipe all Market Intelligence data before syncing (fresh start)
+        default: false
+        type: boolean
+  pull_request:
+    paths: ['ci/backend-tools/scripts/**', 'ci/backend-tools/test/scripts/**', '.github/workflows/supabase-market-sync.yml']
+
+permissions:
+  contents: read
+
+# Serialize entire publications, not individual shards (which must run together).
+concurrency:
+  group: market-sync-${{ github.event_name == 'pull_request' && github.ref || 'publish' }}
+  cancel-in-progress: false
+
+env:
+  SYNC_SCOPE: ${{ inputs.sync_scope || 'all' }}
+
+jobs:
+  validate:
+    name: Validate provider parsing and database failure handling
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest discover -s ci/backend-tools/test/scripts -p 'test_*.py' -v
+      - run: python -m compileall -q ci/backend-tools/scripts
+
+  select:
+    name: Select top 5000 symbols and prune outdated rows
+    needs: validate
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.fetch_live && inputs.sync_scope != 'reference')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Freeze ranked top-5000 universe and prune outdated data only
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: >-
+          python ci/backend-tools/scripts/sync_market_pipeline.py --max-symbols 5000
+          --select-only market-symbols.json
+          ${{ inputs.clean_start && '--clean-start' || '--prune-market-data' }}
+          --report market-selection-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: market-symbols
+          overwrite: true
+          path: market-symbols.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-selection-report
+          overwrite: true
+          path: market-selection-report.json
+
+  sync:
+    name: Fetch, validate and publish market shard ${{ matrix.shard }}
+    needs: select
+    if: inputs.sync_scope != 'news' && inputs.sync_scope != 'reference'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      # 500 symbols per job; keep concurrency gentle on Micro Postgres compute.
+      max-parallel: 2
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: market-symbols
+      - name: Synchronize bounded partition
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SHARD: ${{ matrix.shard }}
+        # Allow long publications while reserving 30 minutes for setup and reports.
+        # GitHub-hosted runners enforce a six-hour maximum job duration.
+        run: >-
+          timeout --kill-after=30s 330m python -u ci/backend-tools/scripts/sync_market_pipeline.py
+          --symbols-file market-symbols.json --max-symbols 5000
+          --shard-count 10 --shard-index "$SHARD" --workers 2 --market-only
+          --report market-sync-report-${SHARD}.json
+      - name: Publish coverage and failure summary
+        if: always()
+        run: python ci/backend-tools/scripts/summarize_market_sync.py market-sync-report-*.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-sync-report-${{ matrix.shard }}
+          path: market-sync-report-*.json
+          retention-days: 30
+          overwrite: true
+          if-no-files-found: warn
+
+  reference-market:
+    name: Publish World Indices and Assets
+    needs: validate
+    if: >-
+      github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && inputs.fetch_live && (inputs.sync_scope == 'all' || inputs.sync_scope == 'reference'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Synchronize curated global benchmarks and assets
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: >-
+          python -u ci/backend-tools/scripts/sync_market_pipeline.py --reference-market
+          --scope all --market-only --workers 2
+          --report market-reference-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-reference-report
+          overwrite: true
+          path: market-reference-report.json
+
+  screeners:
+    name: Publish screeners after all selected symbols validate
+    needs: [select, sync]
+    if: inputs.sync_scope == 'all' || inputs.sync_scope == 'screeners' || github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: market-symbols
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: market-sync-report-*
+          path: reports
+          merge-multiple: true
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: >-
+          python ci/backend-tools/scripts/sync_market_pipeline.py --scope screeners --finalize-market
+          --symbols-file market-symbols.json --validated-reports reports --report market-screeners-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-screeners-report
+          overwrite: true
+          path: market-screeners-report.json
+
+  news:
+    name: Fetch and publish news independently of market coverage
+    needs: select
+    if: inputs.sync_scope == 'all' || inputs.sync_scope == 'news' || github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/download-artifact@v4
+        with:
+          name: market-symbols
+      - env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: >-
+          python ci/backend-tools/scripts/sync_market_pipeline.py --scope news
+          --symbols-file market-symbols.json --report market-news-report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: market-news-report
+          overwrite: true
+          path: market-news-report.json
