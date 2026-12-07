@@ -464,6 +464,17 @@ class CommunityCacheCodec {
       'bookmarked': p.bookmarked,
       if (includeQuoted && p.quoted != null)
         'quoted': encodePost(p.quoted!, includeQuoted: false),
+      if (p.quotedDiscussionId != null &&
+          p.quotedDiscussionId!.trim().isNotEmpty)
+        'quoted_discussion_id': p.quotedDiscussionId!.trim(),
+      if (p.quotedDiscussionReplyId != null &&
+          p.quotedDiscussionReplyId!.trim().isNotEmpty)
+        'quoted_discussion_reply_id': p.quotedDiscussionReplyId!.trim(),
+      if (includeQuoted && p.quotedDiscussion != null)
+        'quoted_discussion': encodeDiscussionSummary(p.quotedDiscussion!),
+      if (p.promotedDiscussionId != null &&
+          p.promotedDiscussionId!.trim().isNotEmpty)
+        'promoted_discussion_id': p.promotedDiscussionId!.trim(),
       if (p.attachment != null) 'attachment': encodeAttachment(p.attachment!),
       if (p.poll != null) 'poll': encodePoll(p.poll!),
       if (p.videoUrl != null) 'video_url': p.videoUrl,
@@ -547,6 +558,22 @@ class CommunityCacheCodec {
       reposted: map['reposted'] == true,
       bookmarked: map['bookmarked'] == true,
       quoted: map['quoted'] is Map ? decodePost(map['quoted']) : null,
+      quotedDiscussionId:
+          map['quoted_discussion_id']?.toString().trim().isNotEmpty == true
+          ? map['quoted_discussion_id'].toString().trim()
+          : null,
+      quotedDiscussionReplyId:
+          map['quoted_discussion_reply_id']?.toString().trim().isNotEmpty ==
+              true
+          ? map['quoted_discussion_reply_id'].toString().trim()
+          : null,
+      quotedDiscussion: map['quoted_discussion'] is Map
+          ? decodeDiscussionSummary(map['quoted_discussion'])
+          : null,
+      promotedDiscussionId:
+          map['promoted_discussion_id']?.toString().trim().isNotEmpty == true
+          ? map['promoted_discussion_id'].toString().trim()
+          : null,
       attachment: map['attachment'] is Map
           ? decodeAttachment(map['attachment'])
           : null,
@@ -565,6 +592,70 @@ class CommunityCacheCodec {
       threadRootId: map['thread_root_id']?.toString(),
       threadPosition: (map['thread_position'] as num?)?.toInt() ?? 0,
       moderationStatus: map['moderation_status']?.toString() ?? 'approved',
+    );
+  }
+
+  static Map<String, dynamic> encodeDiscussionSummary(
+    CommunityDiscussionSummary s,
+  ) => <String, dynamic>{
+    'id': s.id,
+    'discussion_number': s.discussionNumber,
+    'topic_slug': s.topicSlug,
+    'topic_name': s.topicName,
+    'topic_emoji': s.topicEmoji,
+    'category': s.category.slug,
+    'status': s.status.slug,
+    'title': _truncateText(s.title, 240) ?? '',
+    'excerpt': _truncateText(s.excerpt, 320) ?? '',
+    'author_name': s.authorName,
+    'author_handle': s.authorHandle,
+    'upvotes_count': s.upvotesCount,
+    'replies_count': s.repliesCount,
+    if (s.bullVotesCount != 0) 'bull_votes_count': s.bullVotesCount,
+    if (s.neutralVotesCount != 0) 'neutral_votes_count': s.neutralVotesCount,
+    if (s.bearVotesCount != 0) 'bear_votes_count': s.bearVotesCount,
+    if (s.tickers.isNotEmpty) 'tickers': s.tickers.take(8).toList(),
+    if (s.quotedReplyId != null && s.quotedReplyId!.trim().isNotEmpty)
+      'quoted_reply_id': s.quotedReplyId!.trim(),
+    if (s.quotedReplyAuthorName != null &&
+        s.quotedReplyAuthorName!.trim().isNotEmpty)
+      'quoted_reply_author_name': s.quotedReplyAuthorName!.trim(),
+    if (s.quotedReplyExcerpt != null &&
+        s.quotedReplyExcerpt!.trim().isNotEmpty)
+      'quoted_reply_excerpt': _truncateText(s.quotedReplyExcerpt, 320),
+    if (s.quotedReplyIsAccepted) 'quoted_reply_is_accepted': true,
+  };
+
+  static CommunityDiscussionSummary? decodeDiscussionSummary(Object? raw) {
+    if (raw is! Map) return null;
+    final map = Map<String, dynamic>.from(raw);
+    final String id = map['id']?.toString().trim() ?? '';
+    final String title = map['title']?.toString().trim() ?? '';
+    if (id.isEmpty || title.isEmpty) return null;
+    return CommunityDiscussionSummary(
+      id: id,
+      discussionNumber: (map['discussion_number'] as num?)?.toInt() ?? 0,
+      topicSlug: map['topic_slug']?.toString() ?? 'price-action',
+      topicName: map['topic_name']?.toString() ?? 'Price Action',
+      topicEmoji: map['topic_emoji']?.toString() ?? '💬',
+      category: CommunityDiscussionCategory.fromSlug(
+        map['category']?.toString(),
+      ),
+      status: CommunityDiscussionStatus.fromSlug(map['status']?.toString()),
+      title: title,
+      excerpt: map['excerpt']?.toString() ?? '',
+      authorName: map['author_name']?.toString() ?? 'Trader',
+      authorHandle: map['author_handle']?.toString() ?? '@trader',
+      upvotesCount: (map['upvotes_count'] as num?)?.toInt() ?? 0,
+      repliesCount: (map['replies_count'] as num?)?.toInt() ?? 0,
+      bullVotesCount: (map['bull_votes_count'] as num?)?.toInt() ?? 0,
+      neutralVotesCount: (map['neutral_votes_count'] as num?)?.toInt() ?? 0,
+      bearVotesCount: (map['bear_votes_count'] as num?)?.toInt() ?? 0,
+      tickers: _decodeStringList(map['tickers']),
+      quotedReplyId: map['quoted_reply_id']?.toString(),
+      quotedReplyAuthorName: map['quoted_reply_author_name']?.toString(),
+      quotedReplyExcerpt: map['quoted_reply_excerpt']?.toString(),
+      quotedReplyIsAccepted: map['quoted_reply_is_accepted'] == true,
     );
   }
 

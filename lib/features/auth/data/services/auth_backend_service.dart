@@ -50,9 +50,20 @@ class AuthBackendService implements AuthRepository {
   }
 
   @override
-  Future<bool> isSignupOpen() async {
+  Future<SignupCapacityStatus> getSignupCapacityStatus({
+    bool forceRefresh = false,
+  }) async {
     final count = await getRegisteredUserCount();
-    return count < AuthRepository.maxRegisteredUsersCap;
+    return SignupCapacityStatus(
+      isOpen: count < AuthRepository.maxRegisteredUsersCap,
+      cap: AuthRepository.maxRegisteredUsersCap,
+    );
+  }
+
+  @override
+  Future<bool> isSignupOpen() async {
+    final status = await getSignupCapacityStatus();
+    return status.isOpen;
   }
 
   @override
@@ -69,10 +80,11 @@ class AuthBackendService implements AuthRepository {
     String? referralCode,
     String? adminKey,
   }) async {
-    if (!await isSignupOpen()) {
+    final capacity = await getSignupCapacityStatus(forceRefresh: true);
+    if (!capacity.isOpen) {
       return AuthResult.failure(
-        'Platform capacity reached (${AuthRepository.maxRegisteredUsersCap} users). New user registration is currently closed.',
-        errorCode: 'signup_capacity_reached',
+        AuthRepository.capacityReachedMessage(capacity.cap),
+        errorCode: AuthRepository.signupCapacityErrorCode,
       );
     }
     // 1. Sanitize & Normalize Inputs

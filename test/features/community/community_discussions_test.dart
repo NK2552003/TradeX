@@ -9,6 +9,7 @@ import 'package:alphajournal/core/navigation/share_links.dart';
 import 'package:alphajournal/core/notifications/notification_router.dart';
 import 'package:alphajournal/core/widgets/app_scaffold.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
+import 'package:alphajournal/features/community/data/community_cache_codec.dart';
 import 'package:alphajournal/features/community/data/community_discussions_repository.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
@@ -336,7 +337,12 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.text('TOPIC DISCUSSION #101'), findsOneWidget);
+        expect(find.text('TOPIC DISCUSSION'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey<String>('discussion-share-number-101')),
+          findsOneWidget,
+        );
+        expect(find.text('#101'), findsOneWidget);
         expect(find.textContaining('gamma risk on weekly'), findsOneWidget);
 
         // 2. PostCard renders embedded AppDiscussionShareCard and routes on tap
@@ -1673,6 +1679,465 @@ void main() {
           find.text('Reply number 28 covering risk management details.'),
           findsOneWidget,
         );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'AppDiscussionStatsBar balances 5 desktop stats as 3:2 when wrapping and stays single-row when wide',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        // Constrained right-column width (like the opened desktop side-sheet)
+        // must wrap as 3:2 rather than leaving an orphaned 4:1 share row.
+        await tester.pumpWidget(
+          _wrapApp(
+            const Center(
+              child: SizedBox(
+                width: 310,
+                child: AppDiscussionStatsBar(
+                  viewsCount: 1,
+                  participantsCount: 1,
+                  repliesCount: 0,
+                  bookmarksCount: 0,
+                  sharesCount: 1,
+                  alignment: WrapAlignment.end,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey<String>('discussion-stats-balanced-3-2')),
+          findsOneWidget,
+        );
+        final topRow = find.byKey(
+          const ValueKey<String>('discussion-stats-row-top'),
+        );
+        final bottomRow = find.byKey(
+          const ValueKey<String>('discussion-stats-row-bottom'),
+        );
+        expect(
+          find.descendant(
+            of: topRow,
+            matching: find.byKey(const ValueKey<String>('discussion-stat-views')),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: topRow,
+            matching: find.byKey(
+              const ValueKey<String>('discussion-stat-participants'),
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: topRow,
+            matching: find.byKey(
+              const ValueKey<String>('discussion-stat-replies'),
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: topRow,
+            matching: find.byKey(const ValueKey<String>('discussion-stat-saved')),
+          ),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: bottomRow,
+            matching: find.byKey(const ValueKey<String>('discussion-stat-saved')),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: bottomRow,
+            matching: find.byKey(
+              const ValueKey<String>('discussion-stat-shares'),
+            ),
+          ),
+          findsOneWidget,
+        );
+        final viewsPos = tester.getTopLeft(
+          find.byKey(const ValueKey<String>('discussion-stat-views')),
+        );
+        final savedPos = tester.getTopLeft(
+          find.byKey(const ValueKey<String>('discussion-stat-saved')),
+        );
+        final sharesPos = tester.getTopLeft(
+          find.byKey(const ValueKey<String>('discussion-stat-shares')),
+        );
+        expect(savedPos.dy, greaterThan(viewsPos.dy));
+        expect((sharesPos.dy - savedPos.dy).abs(), lessThan(2.0));
+
+        // Plenty of horizontal room renders all 5 metrics on one single line.
+        await tester.pumpWidget(
+          _wrapApp(
+            const Center(
+              child: SizedBox(
+                width: 680,
+                child: AppDiscussionStatsBar(
+                  viewsCount: 1,
+                  participantsCount: 1,
+                  repliesCount: 0,
+                  bookmarksCount: 0,
+                  sharesCount: 1,
+                  alignment: WrapAlignment.end,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey<String>('discussion-stats-single-row')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'AppDiscussionStatsBar renders compact icon + number only on mobile with tooltips and semantics',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        await tester.pumpWidget(
+          _wrapApp(
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: AppDiscussionStatsBar(
+                viewsCount: 1,
+                participantsCount: 2,
+                repliesCount: 3,
+                bookmarksCount: 4,
+                sharesCount: 5,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey<String>('discussion-stats-mobile-compact')),
+          findsOneWidget,
+        );
+        // No visible word labels on mobile.
+        expect(find.text('view'), findsNothing);
+        expect(find.text('participants'), findsNothing);
+        expect(find.text('replies'), findsNothing);
+        expect(find.text('saved'), findsNothing);
+        expect(find.text('shares'), findsNothing);
+        // Numbers remain visible and tooltips carry full accessible labels.
+        expect(find.text('1'), findsOneWidget);
+        expect(find.text('5'), findsOneWidget);
+        expect(find.byTooltip('1 view'), findsOneWidget);
+        expect(find.byTooltip('2 participants'), findsOneWidget);
+        expect(find.byTooltip('3 replies'), findsOneWidget);
+        expect(find.byTooltip('4 saved'), findsOneWidget);
+        expect(find.byTooltip('5 shares'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'AppDiscussionShareCard anchors CTA & #N right, strips Markdown, and fixes singular counts',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(900, 700);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        const rawMarkdown =
+            '## Release **AlphaJournal v1.0.0-beta.6 (Build 7)** with *clean* `insets` and [notes](https://alphajournal.in).';
+
+        await tester.pumpWidget(
+          _wrapApp(
+            Center(
+              child: SizedBox(
+                width: 620,
+                child: AppDiscussionShareCard(
+                  discussionNumber: 7,
+                  topicLabel: '📈 Price Action',
+                  categoryLabel: 'Q&A',
+                  categoryEmoji: '💡',
+                  categoryIntent: UiIntent.info,
+                  statusLabel: 'Open',
+                  statusIntent: UiIntent.success,
+                  title: 'Beta 6 feedback thread',
+                  excerpt: rawMarkdown,
+                  authorName: 'Nitish',
+                  upvotesCount: 1,
+                  repliesCount: 1,
+                  viewsCount: 1,
+                  onTap: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Markdown stripped cleanly.
+        expect(find.textContaining('**'), findsNothing);
+        expect(find.textContaining('##'), findsNothing);
+        expect(find.textContaining('`'), findsNothing);
+        expect(find.textContaining('https://alphajournal.in'), findsNothing);
+        expect(
+          find.text(
+            'Release AlphaJournal v1.0.0-beta.6 (Build 7) with clean insets and notes.',
+          ),
+          findsOneWidget,
+        );
+
+        // Proper singular counts.
+        expect(find.text('▲ 1 · 1 reply · 1 view'), findsOneWidget);
+
+        // #7 badge and Join Discussion -> CTA anchored flush right.
+        final cardRect = tester.getRect(find.byType(AppDiscussionShareCard));
+        final numberRect = tester.getRect(
+          find.byKey(const ValueKey<String>('discussion-share-number-7')),
+        );
+        final ctaRect = tester.getRect(
+          find.byKey(const ValueKey<String>('discussion-share-cta-7')),
+        );
+        final authorRect = tester.getRect(find.text('by Nitish'));
+
+        expect((cardRect.right - numberRect.right).abs(), lessThan(24));
+        expect((cardRect.right - ctaRect.right).abs(), lessThan(24));
+        expect(ctaRect.left, greaterThan(authorRect.right + 120));
+
+        // Narrow 320px mobile @ 1.2x text scale stacks CTA flush right without overflow.
+        tester.view.physicalSize = const Size(320, 700);
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(
+              size: Size(320, 700),
+              textScaler: TextScaler.linear(1.2),
+            ),
+            child: _wrapApp(
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: AppDiscussionShareCard(
+                  discussionNumber: 7,
+                  topicLabel: '📈 Price Action',
+                  categoryLabel: 'Q&A',
+                  categoryEmoji: '💡',
+                  categoryIntent: UiIntent.info,
+                  statusLabel: 'Open',
+                  statusIntent: UiIntent.success,
+                  title: 'Beta 6 feedback thread',
+                  excerpt: rawMarkdown,
+                  authorName: 'Nitish',
+                  upvotesCount: 1,
+                  repliesCount: 1,
+                  viewsCount: 1,
+                  onTap: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final narrowCardRect = tester.getRect(
+          find.byType(AppDiscussionShareCard),
+        );
+        final narrowCtaRect = tester.getRect(
+          find.byKey(const ValueKey<String>('discussion-share-cta-7')),
+        );
+        expect((narrowCardRect.right - narrowCtaRect.right).abs(), lessThan(24));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'CommunityCacheCodec preserves quotedDiscussionId, quotedDiscussion, replyId, and promotedDiscussionId across cache reloads',
+      () {
+        const author = CommunityAuthor(
+          id: 'u-cache',
+          handle: '@nitish',
+          displayName: 'Nitish',
+          bio: '',
+          userRole: UserRole.customer,
+        );
+        const summary = CommunityDiscussionSummary(
+          id: 'c2b98c8c-ae82-4b4a-8c35-4a31d9253c28',
+          discussionNumber: 1,
+          topicSlug: 'price-action',
+          topicName: 'Price Action',
+          topicEmoji: '📈',
+          category: CommunityDiscussionCategory.qa,
+          status: CommunityDiscussionStatus.open,
+          title: 'How do you like Beta 6?',
+          excerpt: 'Share feedback on the latest release.',
+          authorName: 'Nitish',
+          authorHandle: '@nitish',
+          upvotesCount: 4,
+          repliesCount: 2,
+          tickers: <String>['NIFTY'],
+          quotedReplyId: 'reply-42',
+          quotedReplyAuthorName: 'Aarav',
+          quotedReplyExcerpt: 'Edge-to-edge feels super crisp.',
+          quotedReplyIsAccepted: true,
+        );
+        final original = CommunityPost(
+          id: '1de4401f-af8c-4b49-affc-1c32d068234f',
+          author: author,
+          body: 'Drop your Beta 6 thoughts below!',
+          createdAt: DateTime.utc(2026, 12, 7, 11, 24),
+          quotedDiscussionId: summary.id,
+          quotedDiscussionReplyId: 'reply-42',
+          quotedDiscussion: summary,
+          promotedDiscussionId: 'promo-disc-9',
+        );
+
+        final encoded = CommunityCacheCodec.encodePost(original);
+        final decoded = CommunityCacheCodec.decodePost(encoded);
+
+        expect(decoded.quotedDiscussionId, summary.id);
+        expect(decoded.quotedDiscussionReplyId, 'reply-42');
+        expect(decoded.promotedDiscussionId, 'promo-disc-9');
+        expect(decoded.quotedDiscussion, isNotNull);
+        expect(decoded.quotedDiscussion!.id, summary.id);
+        expect(decoded.quotedDiscussion!.discussionNumber, 1);
+        expect(decoded.quotedDiscussion!.title, 'How do you like Beta 6?');
+        expect(decoded.quotedDiscussion!.quotedReplyId, 'reply-42');
+        expect(decoded.quotedDiscussion!.quotedReplyAuthorName, 'Aarav');
+        expect(decoded.quotedDiscussion!.quotedReplyIsAccepted, isTrue);
+      },
+    );
+
+    testWidgets(
+      'CommunityPostCard keeps linked discussion visible on reload when quotedDiscussion is null and upgrades reactively once repo hydrates',
+      (WidgetTester tester) async {
+        tester.view.physicalSize = const Size(900, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final prior = CommunityDiscussionsRepositoryScope.active;
+        if (prior != null) {
+          CommunityDiscussionsRepositoryScope.unregister(prior);
+        }
+
+        final emptyDiscRepo = CommunityDiscussionsRepository(
+          autoFetch: false,
+          seedWhenUnconfigured: false,
+        );
+        CommunityDiscussionsRepositoryScope.register(emptyDiscRepo);
+        addTearDown(() {
+          CommunityDiscussionsRepositoryScope.unregister(emptyDiscRepo);
+          emptyDiscRepo.dispose();
+        });
+
+        final communityRepo = CommunityRepository(autoFetch: false);
+        addTearDown(communityRepo.dispose);
+
+        const me = CommunityAuthor(
+          id: 'u-reload',
+          handle: '@nitish',
+          displayName: 'Nitish',
+          bio: '',
+          userRole: UserRole.customer,
+        );
+
+        // Simulate 2nd load where only quotedDiscussionId is present initially.
+        final reloadedPost = CommunityPost(
+          id: 'post-reload-1',
+          author: me,
+          body: 'Second-load check for attached topic discussion.',
+          createdAt: DateTime.now(),
+          quotedDiscussionId: 'disc-pending-1',
+        );
+        AppLinkRef? tappedRef;
+
+        await tester.pumpWidget(
+          _wrapApp(
+            SingleChildScrollView(
+              child: CommunityPostCard(
+                post: reloadedPost,
+                currentUser: me,
+                repository: communityRepo,
+                onOpenRef: (ref) => tappedRef = ref,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Fallback card keeps the discussion attached & clickable before hydration.
+        final fallback = find.byKey(
+          const ValueKey<String>('post-shared-discussion-fallback-disc-pending-1'),
+        );
+        expect(fallback, findsOneWidget);
+        await tester.tap(fallback);
+        expect(tappedRef?.kind, AppLinkKind.communityDiscussion);
+        expect(tappedRef?.id, 'disc-pending-1');
+
+        // Once the discussions repository populates and registers, the card
+        // upgrades live to the full AppDiscussionShareCard without losing state.
+        final hydratedRepo = CommunityDiscussionsRepository(
+          autoFetch: false,
+          seedWhenUnconfigured: false,
+        );
+        addTearDown(() {
+          CommunityDiscussionsRepositoryScope.unregister(hydratedRepo);
+          hydratedRepo.dispose();
+        });
+        final created = await hydratedRepo.createDiscussion(
+          topicSlug: 'price-action',
+          topicName: 'Price Action',
+          topicEmoji: '📈',
+          category: CommunityDiscussionCategory.qa,
+          title: 'Hydrated Beta 7 feedback thread',
+          body: 'Tell us how **Beta 7** feels on Android 15.',
+          author: me,
+        );
+
+        await tester.pumpWidget(
+          _wrapApp(
+            SingleChildScrollView(
+              child: CommunityPostCard(
+                post: reloadedPost.copyWith(quotedDiscussionId: created.id),
+                currentUser: me,
+                repository: communityRepo,
+                onOpenRef: (ref) => tappedRef = ref,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(
+            ValueKey<String>('post-shared-discussion-fallback-${created.id}'),
+          ),
+          findsOneWidget,
+        );
+
+        CommunityDiscussionsRepositoryScope.register(hydratedRepo);
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(ValueKey<String>('post-shared-discussion-${created.id}')),
+          findsOneWidget,
+        );
+        expect(find.text('Hydrated Beta 7 feedback thread'), findsOneWidget);
+        expect(find.text('Tell us how Beta 7 feels on Android 15.'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

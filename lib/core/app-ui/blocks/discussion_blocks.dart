@@ -2,6 +2,83 @@ import 'package:flutter/material.dart';
 
 import '../../flutter-ui/flutter_ui.dart';
 
+/// Strips common Markdown formatting markers into clean single-line plain text
+/// suitable for compact discussion preview cards and row excerpts.
+String stripDiscussionMarkdownExcerpt(String raw) {
+  if (raw.isEmpty) return '';
+  String text = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+  // Remove fenced code block markers while preserving inner content.
+  text = text.replaceAll(RegExp(r'^\s*```[a-zA-Z0-9_-]*\s*$', multiLine: true), ' ');
+  text = text.replaceAll(RegExp(r'^\s*~~~[a-zA-Z0-9_-]*\s*$', multiLine: true), ' ');
+  // Horizontal rules.
+  text = text.replaceAll(
+    RegExp(r'^\s{0,3}(?:[-*_])(?:\s*[-*_]){2,}\s*$', multiLine: true),
+    ' ',
+  );
+  // Images ![alt](url) -> alt, Links [label](url) -> label.
+  text = text.replaceAllMapped(
+    RegExp(r'!\[([^\]]*)\]\([^)]+\)'),
+    (m) => m.group(1) ?? '',
+  );
+  text = text.replaceAllMapped(
+    RegExp(r'\[([^\]]+)\]\([^)]+\)'),
+    (m) => m.group(1) ?? '',
+  );
+  // ATX headings, blockquotes, task checkboxes, and list prefixes.
+  text = text.replaceAll(RegExp(r'^\s{0,3}#{1,6}\s+', multiLine: true), '');
+  text = text.replaceAll(RegExp(r'^\s{0,3}>\s?', multiLine: true), '');
+  text = text.replaceAll(
+    RegExp(r'^\s*[-*+]\s+\[[ xX]\]\s+', multiLine: true),
+    '',
+  );
+  text = text.replaceAll(
+    RegExp(r'^\s*(?:[-*+]|\d+[.)])\s+', multiLine: true),
+    '',
+  );
+  // Inline code, emphasis, bold, strikethrough.
+  text = text.replaceAllMapped(RegExp(r'`([^`]+)`'), (m) => m.group(1) ?? '');
+  text = text.replaceAllMapped(
+    RegExp(r'\*\*\*([^*]+)\*\*\*'),
+    (m) => m.group(1) ?? '',
+  );
+  text = text.replaceAllMapped(
+    RegExp(r'___([^_]+)___'),
+    (m) => m.group(1) ?? '',
+  );
+  text = text.replaceAllMapped(
+    RegExp(r'\*\*([^*]+)\*\*'),
+    (m) => m.group(1) ?? '',
+  );
+  text = text.replaceAllMapped(
+    RegExp(r'__([^_]+)__'),
+    (m) => m.group(1) ?? '',
+  );
+  text = text.replaceAllMapped(
+    RegExp(r'~~([^~]+)~~'),
+    (m) => m.group(1) ?? '',
+  );
+  text = text.replaceAllMapped(
+    RegExp(r'(?<!\w)\*([^*\n]+)\*(?!\w)'),
+    (m) => m.group(1) ?? '',
+  );
+  text = text.replaceAllMapped(
+    RegExp(r'(?<!\w)_([^_\n]+)_(?!\w)'),
+    (m) => m.group(1) ?? '',
+  );
+  // Clean up stray unclosed delimiters left by truncated excerpts.
+  text = text.replaceAll(RegExp(r'\*{2,}|`+|~~'), '');
+  // Drop leftover leading/trailing single asterisks wrapping words.
+  text = text.replaceAllMapped(
+    RegExp(r'(^|\s)\*+(\S)'),
+    (m) => '${m.group(1)}${m.group(2)}',
+  );
+  text = text.replaceAllMapped(
+    RegExp(r'(\S)\*+(\s|$|[.,!?;:])'),
+    (m) => '${m.group(1)}${m.group(2)}',
+  );
+  return text.replaceAll(RegExp(r'\s+'), ' ').trim();
+}
+
 /// GitHub Discussions-style upvote button usable in vertical rail (list/header)
 /// or compact horizontal pill (replies / mobile rows).
 class AppDiscussionUpvoteButton extends StatelessWidget {
@@ -359,10 +436,10 @@ class AppDiscussionRowCard extends StatelessWidget {
                     height: 1.3,
                   ),
                 ),
-                if (excerpt.trim().isNotEmpty) ...<Widget>[
+                if (stripDiscussionMarkdownExcerpt(excerpt).isNotEmpty) ...<Widget>[
                   UiGap.v(theme.spacing.xxs),
                   Text(
-                    excerpt,
+                    stripDiscussionMarkdownExcerpt(excerpt),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: context.uiText.body.copyWith(
@@ -725,14 +802,25 @@ class AppDiscussionShareCard extends StatelessWidget {
     final bool hasPoll =
         pollQuestion != null && pollQuestion!.trim().isNotEmpty;
 
+    final String cleanExcerpt = stripDiscussionMarkdownExcerpt(excerpt);
+    final String cleanQuotedReply = quotedReplyExcerpt == null
+        ? ''
+        : stripDiscussionMarkdownExcerpt(quotedReplyExcerpt!);
+    final String repliesText =
+        '$repliesCount ${repliesCount == 1 ? 'reply' : 'replies'}';
+    final String viewsText =
+        '${AppDiscussionUpvoteButton._compactCount(viewsCount)} '
+        '${viewsCount == 1 ? 'view' : 'views'}';
+
     return UiCard(
       onTap: onTap,
       variant: UiCardVariant.outlined,
       padding: EdgeInsets.all(context.sp(theme.spacing.sm)),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: <Widget>[
               Icon(
                 Icons.forum_outlined,
@@ -747,9 +835,7 @@ class AppDiscussionShareCard extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: <Widget>[
                     Text(
-                      discussionNumber > 0
-                          ? 'TOPIC DISCUSSION #$discussionNumber'
-                          : 'TOPIC DISCUSSION',
+                      'TOPIC DISCUSSION',
                       style: context.uiText.caption.copyWith(
                         color: colors.primary,
                         fontWeight: FontWeight.w700,
@@ -784,7 +870,38 @@ class AppDiscussionShareCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (onRemove != null)
+              if (discussionNumber > 0) ...<Widget>[
+                SizedBox(width: context.sp(theme.spacing.sm)),
+                Container(
+                  key: ValueKey<String>(
+                    'discussion-share-number-$discussionNumber',
+                  ),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: context.sp(theme.spacing.xs + 2),
+                    vertical: context.sp(2),
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.surfaceMuted.withValues(alpha: 0.72),
+                    borderRadius: context.radius(theme.radii.pill),
+                    border: Border.all(
+                      color: colors.border.withValues(alpha: 0.65),
+                      width: theme.borders.hairline,
+                    ),
+                  ),
+                  child: Text(
+                    '#$discussionNumber',
+                    style: context.uiText.caption.copyWith(
+                      color: colors.foregroundMuted,
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+              if (onRemove != null) ...<Widget>[
+                SizedBox(width: context.sp(theme.spacing.xxs)),
                 UiIconButton(
                   icon: Icons.close_rounded,
                   tooltip: 'Remove attached discussion',
@@ -792,6 +909,7 @@ class AppDiscussionShareCard extends StatelessWidget {
                   variant: UiVariant.ghost,
                   onPressed: onRemove,
                 ),
+              ],
             ],
           ),
           UiGap.v(theme.spacing.xs),
@@ -803,8 +921,7 @@ class AppDiscussionShareCard extends StatelessWidget {
               color: colors.foreground,
             ),
           ),
-          if (quotedReplyExcerpt != null &&
-              quotedReplyExcerpt!.trim().isNotEmpty) ...<Widget>[
+          if (cleanQuotedReply.isNotEmpty) ...<Widget>[
             UiGap.v(theme.spacing.xs),
             Container(
               width: double.infinity,
@@ -839,7 +956,7 @@ class AppDiscussionShareCard extends StatelessWidget {
                   ),
                   SizedBox(height: context.sp(2)),
                   Text(
-                    quotedReplyExcerpt!,
+                    cleanQuotedReply,
                     maxLines: 3,
                     overflow: TextOverflow.ellipsis,
                     style: context.uiText.caption.copyWith(
@@ -849,10 +966,10 @@ class AppDiscussionShareCard extends StatelessWidget {
                 ],
               ),
             ),
-          ] else if (excerpt.trim().isNotEmpty) ...<Widget>[
+          ] else if (cleanExcerpt.isNotEmpty) ...<Widget>[
             UiGap.v(theme.spacing.xxs),
             Text(
-              excerpt,
+              cleanExcerpt,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: context.uiText.caption.copyWith(
@@ -1012,7 +1129,7 @@ class AppDiscussionShareCard extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          '($consensusTotal votes)',
+                          '($consensusTotal ${consensusTotal == 1 ? 'vote' : 'votes'})',
                           style: ctx.uiText.caption.copyWith(
                             color: colors.foregroundSubtle,
                           ),
@@ -1036,7 +1153,7 @@ class AppDiscussionShareCard extends StatelessWidget {
                 SizedBox(width: context.sp(theme.spacing.xxs)),
                 Expanded(
                   child: Text(
-                    'Poll: ${pollQuestion!.trim()} · $pollTotalVotes votes',
+                    'Poll: ${pollQuestion!.trim()} · $pollTotalVotes ${pollTotalVotes == 1 ? 'vote' : 'votes'}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: context.uiText.caption.copyWith(
@@ -1049,52 +1166,83 @@ class AppDiscussionShareCard extends StatelessWidget {
             ),
           ],
           UiGap.v(theme.spacing.xs),
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            runAlignment: WrapAlignment.center,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: context.sp(theme.spacing.sm),
-            runSpacing: context.sp(theme.spacing.xxs),
-            children: <Widget>[
-              Wrap(
-                spacing: context.sp(theme.spacing.sm),
-                runSpacing: context.sp(theme.spacing.xxs),
+          LayoutBuilder(
+            builder: (BuildContext ctx, BoxConstraints constraints) {
+              final Widget leftMeta = Wrap(
+                spacing: ctx.sp(theme.spacing.sm),
+                runSpacing: ctx.sp(theme.spacing.xxs),
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: <Widget>[
                   Text(
                     'by $authorName',
-                    style: context.uiText.caption.copyWith(
+                    style: ctx.uiText.caption.copyWith(
                       color: colors.foregroundSubtle,
                     ),
                   ),
                   Text(
                     viewsCount > 0
-                        ? '▲ $upvotesCount · $repliesCount replies · $viewsCount views'
-                        : '▲ $upvotesCount · $repliesCount replies',
-                    style: context.uiText.caption.copyWith(
+                        ? '▲ $upvotesCount · $repliesText · $viewsText'
+                        : '▲ $upvotesCount · $repliesText',
+                    style: ctx.uiText.caption.copyWith(
                       color: colors.foregroundMuted,
                       fontWeight: FontWeight.w600,
+                      fontFeatures: const <FontFeature>[
+                        FontFeature.tabularFigures(),
+                      ],
                     ),
                   ),
                   for (final ticker in tickers.take(3))
                     Text(
                       '\$$ticker',
-                      style: context.uiText.caption.copyWith(
+                      style: ctx.uiText.caption.copyWith(
                         color: colors.info,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                 ],
-              ),
-              if (onTap != null)
-                Text(
-                  actionLabel,
-                  style: context.uiText.caption.copyWith(
-                    color: colors.primary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-            ],
+              );
+
+              final Widget? cta = onTap == null
+                  ? null
+                  : Text(
+                      actionLabel,
+                      key: ValueKey<String>(
+                        'discussion-share-cta-$discussionNumber',
+                      ),
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: ctx.uiText.caption.copyWith(
+                        color: colors.primary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    );
+
+              if (cta == null) {
+                return leftMeta;
+              }
+              final bool stackFooter =
+                  constraints.maxWidth.isFinite && constraints.maxWidth < 340;
+              if (stackFooter) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    leftMeta,
+                    SizedBox(height: ctx.sp(theme.spacing.xxs + 2)),
+                    Align(alignment: Alignment.centerRight, child: cta),
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  Expanded(child: leftMeta),
+                  SizedBox(width: ctx.sp(theme.spacing.sm)),
+                  cta,
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -1726,6 +1874,12 @@ class AppDiscussionTradeSetupCard extends StatelessWidget {
 }
 
 /// Compact thread telemetry strip (Views, Participants, Replies, Saved, Shares).
+///
+/// - On **mobile**, renders compact icon + tabular number only (with tooltips
+///   and semantic labels) so all metrics fit neatly on a single row.
+/// - On **tablet/desktop**, renders all metrics on a single line when space
+///   permits; when 5 metrics must wrap, balances them into a **3:2** two-row
+///   layout instead of leaving an orphaned `4:1` row.
 class AppDiscussionStatsBar extends StatelessWidget {
   const AppDiscussionStatsBar({
     super.key,
@@ -1747,67 +1901,211 @@ class AppDiscussionStatsBar extends StatelessWidget {
   static String _plural(int count, String singular, String plural) =>
       count == 1 ? singular : plural;
 
+  static double _measureTextWidth(
+    String text,
+    TextStyle style,
+    TextScaler textScaler,
+    TextDirection textDirection,
+  ) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      maxLines: 1,
+      textDirection: textDirection,
+      textScaler: textScaler,
+    )..layout();
+    final double width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = context.ui;
     final colors = theme.colors;
-    Widget stat(IconData icon, String value, String unit) => Row(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Icon(icon, size: context.sz(13), color: colors.foregroundSubtle),
-        SizedBox(width: context.sp(4)),
-        Text(
-          value,
-          style: context.uiText.caption.copyWith(
-            color: colors.foreground,
-            fontWeight: FontWeight.w600,
-            fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-          ),
-        ),
-        SizedBox(width: context.sp(3)),
-        Text(
-          unit,
-          style: context.uiText.caption.copyWith(
-            color: colors.foregroundSubtle,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-      ],
+    final bool compactMobile = context.uiRes.isMobile;
+    final double iconSize = context.sz(13);
+    final double iconGap = context.sp(4);
+    final double unitGap = context.sp(3);
+    final double spacing = context.sp(
+      compactMobile ? theme.spacing.sm + 2 : theme.spacing.sm + 4,
+    );
+    final double runSpacing = context.sp(theme.spacing.xs);
+    final TextStyle valueStyle = context.uiText.caption.copyWith(
+      color: colors.foreground,
+      fontWeight: FontWeight.w600,
+      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+    );
+    final TextStyle unitStyle = context.uiText.caption.copyWith(
+      color: colors.foregroundSubtle,
+      fontWeight: FontWeight.w500,
     );
 
-    return Wrap(
-      alignment: alignment,
-      spacing: context.sp(theme.spacing.sm + 4),
-      runSpacing: context.sp(theme.spacing.xs),
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: <Widget>[
-        stat(
-          Icons.visibility_outlined,
-          AppDiscussionUpvoteButton._compactCount(viewsCount),
-          _plural(viewsCount, 'view', 'views'),
-        ),
-        stat(
-          Icons.people_outline_rounded,
-          AppDiscussionUpvoteButton._compactCount(participantsCount),
-          _plural(participantsCount, 'participant', 'participants'),
-        ),
-        stat(
-          Icons.chat_bubble_outline_rounded,
-          AppDiscussionUpvoteButton._compactCount(repliesCount),
-          _plural(repliesCount, 'reply', 'replies'),
-        ),
-        stat(
-          Icons.bookmark_border_rounded,
-          AppDiscussionUpvoteButton._compactCount(bookmarksCount),
-          'saved',
-        ),
-        if (sharesCount > 0)
-          stat(
-            Icons.repeat_rounded,
-            AppDiscussionUpvoteButton._compactCount(sharesCount),
-            _plural(sharesCount, 'share', 'shares'),
+    final List<({String id, IconData icon, String value, String unit})> entries =
+        <({String id, IconData icon, String value, String unit})>[
+          (
+            id: 'views',
+            icon: Icons.visibility_outlined,
+            value: AppDiscussionUpvoteButton._compactCount(viewsCount),
+            unit: _plural(viewsCount, 'view', 'views'),
           ),
-      ],
+          (
+            id: 'participants',
+            icon: Icons.people_outline_rounded,
+            value: AppDiscussionUpvoteButton._compactCount(participantsCount),
+            unit: _plural(participantsCount, 'participant', 'participants'),
+          ),
+          (
+            id: 'replies',
+            icon: Icons.chat_bubble_outline_rounded,
+            value: AppDiscussionUpvoteButton._compactCount(repliesCount),
+            unit: _plural(repliesCount, 'reply', 'replies'),
+          ),
+          (
+            id: 'saved',
+            icon: Icons.bookmark_border_rounded,
+            value: AppDiscussionUpvoteButton._compactCount(bookmarksCount),
+            unit: 'saved',
+          ),
+          if (sharesCount > 0)
+            (
+              id: 'shares',
+              icon: Icons.repeat_rounded,
+              value: AppDiscussionUpvoteButton._compactCount(sharesCount),
+              unit: _plural(sharesCount, 'share', 'shares'),
+            ),
+        ];
+
+    Widget buildStat(
+      ({String id, IconData icon, String value, String unit}) item, {
+      required bool compact,
+    }) {
+      final String fullLabel = '${item.value} ${item.unit}';
+      final Widget content = Row(
+        key: ValueKey<String>(
+          compact
+              ? 'discussion-stat-compact-${item.id}'
+              : 'discussion-stat-${item.id}',
+        ),
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Icon(item.icon, size: iconSize, color: colors.foregroundSubtle),
+          SizedBox(width: iconGap),
+          Text(item.value, style: valueStyle),
+          if (!compact) ...<Widget>[
+            SizedBox(width: unitGap),
+            Text(item.unit, style: unitStyle),
+          ],
+        ],
+      );
+      if (compact) {
+        return Tooltip(
+          message: fullLabel,
+          child: Semantics(
+            label: fullLabel,
+            excludeSemantics: true,
+            child: content,
+          ),
+        );
+      }
+      return Semantics(
+        label: fullLabel,
+        excludeSemantics: true,
+        child: content,
+      );
+    }
+
+    if (compactMobile) {
+      return Wrap(
+        key: const ValueKey<String>('discussion-stats-mobile-compact'),
+        alignment: alignment,
+        spacing: spacing,
+        runSpacing: runSpacing,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: entries
+            .map((e) => buildStat(e, compact: true))
+            .toList(growable: false),
+      );
+    }
+
+    if (entries.length != 5) {
+      return Wrap(
+        alignment: alignment,
+        spacing: spacing,
+        runSpacing: runSpacing,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: entries
+            .map((e) => buildStat(e, compact: false))
+            .toList(growable: false),
+      );
+    }
+
+    final TextScaler textScaler = MediaQuery.textScalerOf(context);
+    final TextDirection textDirection = Directionality.of(context);
+    double singleLineWidth = spacing * (entries.length - 1);
+    for (final item in entries) {
+      singleLineWidth +=
+          iconSize +
+          iconGap +
+          _measureTextWidth(item.value, valueStyle, textScaler, textDirection) +
+          unitGap +
+          _measureTextWidth(item.unit, unitStyle, textScaler, textDirection);
+    }
+
+    final CrossAxisAlignment columnAlign = switch (alignment) {
+      WrapAlignment.end => CrossAxisAlignment.end,
+      WrapAlignment.center => CrossAxisAlignment.center,
+      _ => CrossAxisAlignment.start,
+    };
+
+    return LayoutBuilder(
+      builder: (BuildContext ctx, BoxConstraints constraints) {
+        final bool fitsSingleRow =
+            !constraints.maxWidth.isFinite ||
+            singleLineWidth <= constraints.maxWidth - 2;
+        if (fitsSingleRow) {
+          return Wrap(
+            key: const ValueKey<String>('discussion-stats-single-row'),
+            alignment: alignment,
+            spacing: spacing,
+            runSpacing: runSpacing,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: entries
+                .map((e) => buildStat(e, compact: false))
+                .toList(growable: false),
+          );
+        }
+        // Balanced 3:2 split so 5 telemetry items never orphan into 4:1.
+        return Column(
+          key: const ValueKey<String>('discussion-stats-balanced-3-2'),
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: columnAlign,
+          children: <Widget>[
+            Wrap(
+              key: const ValueKey<String>('discussion-stats-row-top'),
+              alignment: alignment,
+              spacing: spacing,
+              runSpacing: runSpacing,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: entries
+                  .take(3)
+                  .map((e) => buildStat(e, compact: false))
+                  .toList(growable: false),
+            ),
+            SizedBox(height: runSpacing),
+            Wrap(
+              key: const ValueKey<String>('discussion-stats-row-bottom'),
+              alignment: alignment,
+              spacing: spacing,
+              runSpacing: runSpacing,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: entries
+                  .skip(3)
+                  .map((e) => buildStat(e, compact: false))
+                  .toList(growable: false),
+            ),
+          ],
+        );
+      },
     );
   }
 }

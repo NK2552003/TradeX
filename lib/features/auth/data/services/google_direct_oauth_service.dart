@@ -6,7 +6,9 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:alphajournal/core/config/app_constants.dart';
 import 'package:alphajournal/core/config/env_config.dart';
+import 'package:alphajournal/features/auth/data/repositories/auth_repository.dart';
 import 'package:alphajournal/features/auth/data/services/google_direct_oauth_browser.dart';
+import 'package:alphajournal/features/auth/data/services/supabase_auth_backend_service.dart';
 
 /// Outcome returned when inspecting a web callback URI for a direct Google OIDC
 /// handshake response.
@@ -376,6 +378,24 @@ class GoogleDirectOAuthService {
       return const GoogleDirectOAuthCallbackResult.success();
     } on AuthException catch (e) {
       debugPrint('[GoogleDirectOAuth] Supabase token exchange rejected.');
+      final String? directCapacity = AuthRepository.mapCapacityErrorMessage(
+        rawMessage: e.message,
+        errorCode: e.code,
+      );
+      if (directCapacity != null) {
+        return _recordFailure(directCapacity);
+      }
+      if (client != null &&
+          AuthRepository.isGenericNewUserDatabaseError(e.message)) {
+        final resolved = await SupabaseAuthBackendService.instance
+            .resolveSignupOrOAuthError(
+              e.message,
+              errorCode: e.code,
+              fallbackMessage:
+                  'Unable to complete Google sign-in. Please try again.',
+            );
+        return _recordFailure(resolved.message);
+      }
       return _recordFailure(
         e.message.trim().isNotEmpty
             ? e.message

@@ -41,11 +41,16 @@ class SupabaseAuthBackendService implements AuthRepository {
       'active_referrals, total_earnings, unpaid_balance, paid_earnings, '
       'payout_method, payout_details, status, created_at, updated_at';
 
+  static const Duration _capacityCacheTtl = Duration(seconds: 30);
+
   UserProfileModel? _currentUserProfile;
   AffiliateProfileModel? _currentAffiliateProfile;
   String? _pendingSignupEmail;
   String? _pendingSignupPassword;
   bool _passwordSignInPending = false;
+  SignupCapacityStatus? _cachedCapacityStatus;
+  DateTime? _capacityFetchedAt;
+  Future<SignupCapacityStatus>? _inFlightCapacityCheck;
 
   bool get passwordSignInPending => _passwordSignInPending;
 
@@ -95,32 +100,120 @@ class SupabaseAuthBackendService implements AuthRepository {
     _currentAffiliateProfile = affiliateProfile;
   }
 
+  /// Clears the in-memory cached response from `get_signup_capacity_status()`.
+  @visibleForTesting
+  void resetSignupCapacityCache() {
+    _cachedCapacityStatus = null;
+    _capacityFetchedAt = null;
+    _inFlightCapacityCheck = null;
+  }
+
   @override
   Future<int> getRegisteredUserCount() async {
     if (!SupabaseConfig.isConfigured) {
       return AuthBackendService.instance.getRegisteredUserCount();
     }
-    try {
-      final client = SupabaseConfig.client;
-      if (client == null) return 0;
-      final rows = await client
-          .from('profiles')
-          .select('id')
-          .neq('role', 'user_admin')
-          .limit(AuthRepository.maxRegisteredUsersCap + 5);
-      return (rows as List).length;
-    } catch (e) {
-      debugPrint(
-        '[SupabaseAuthBackendService] getRegisteredUserCount error: $e',
+    // Never query `public.profiles` directly as `anon`; use
+    // `getSignupCapacityStatus()` backed by `get_signup_capacity_status()`.
+    return 0;
+  }
+
+  @override
+  Future<SignupCapacityStatus> getSignupCapacityStatus({
+    bool forceRefresh = false,
+  }) async {
+    if (!SupabaseConfig.isConfigured) {
+      return AuthBackendService.instance.getSignupCapacityStatus(
+        forceRefresh: forceRefresh,
       );
-      return 0;
+    }
+    final client = SupabaseConfig.client;
+    if (client == null) {
+      return SignupCapacityStatus.open();
+    }
+    final cached = _cachedCapacityStatus;
+    final fetchedAt = _capacityFetchedAt;
+    if (!forceRefresh &&
+        cached != null &&
+        fetchedAt != null &&
+        DateTime.now().difference(fetchedAt) < _capacityCacheTtl) {
+      return cached;
+    }
+    final pending = _inFlightCapacityCheck;
+    if (!forceRefresh && pending != null) {
+      return pending;
+    }
+    final future = () async {
+      try {
+        final Object? raw = await client.rpc('get_signup_capacity_status');
+        final parsed = SignupCapacityStatus.tryParse(raw);
+        if (parsed != null) {
+          _cachedCapacityStatus = parsed;
+          _capacityFetchedAt = DateTime.now();
+          return parsed;
+        }
+      } catch (e) {
+        debugPrint(
+          '[SupabaseAuthBackendService] get_signup_capacity_status RPC error: $e',
+        );
+      }
+      return _cachedCapacityStatus ?? SignupCapacityStatus.open();
+    }();
+    _inFlightCapacityCheck = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightCapacityCheck, future)) {
+        _inFlightCapacityCheck = null;
+      }
     }
   }
 
   @override
   Future<bool> isSignupOpen() async {
-    final count = await getRegisteredUserCount();
-    return count < AuthRepository.maxRegisteredUsersCap;
+    final status = await getSignupCapacityStatus();
+    return status.isOpen;
+  }
+
+  /// Resolves a user-friendly capacity error message for email signup or Google
+  /// OAuth callbacks when Supabase Auth rejects a new account via the
+  /// registration-cap trigger (`Database error saving new user` / `P0001`).
+  Future<({String message, bool isCapacityError})> resolveSignupOrOAuthError(
+    String? rawMessage, {
+    String? errorCode,
+    String fallbackMessage = 'Authentication failed. Please try again.',
+    Future<SignupCapacityStatus> Function()? statusLoader,
+  }) async {
+    final String trimmed = (rawMessage ?? '').trim();
+    final String? immediate = AuthRepository.mapCapacityErrorMessage(
+      rawMessage: trimmed,
+      errorCode: errorCode,
+    );
+    if (immediate != null) {
+      return (message: immediate, isCapacityError: true);
+    }
+    final String cleanCode = (errorCode ?? '').trim().toLowerCase();
+    final bool shouldCheckCapacity =
+        AuthRepository.isGenericNewUserDatabaseError(trimmed) ||
+        (cleanCode == 'unexpected_failure' &&
+            trimmed.toLowerCase().contains('new user'));
+    if (shouldCheckCapacity) {
+      final SignupCapacityStatus status = statusLoader != null
+          ? await statusLoader()
+          : await getSignupCapacityStatus(forceRefresh: true);
+      final String? mapped = AuthRepository.mapCapacityErrorMessage(
+        rawMessage: trimmed,
+        errorCode: errorCode,
+        status: status,
+      );
+      if (mapped != null) {
+        return (message: mapped, isCapacityError: true);
+      }
+    }
+    return (
+      message: trimmed.isNotEmpty ? trimmed : fallbackMessage,
+      isCapacityError: false,
+    );
   }
 
   @override
@@ -193,11 +286,12 @@ class SupabaseAuthBackendService implements AuthRepository {
         : LegalConsentConstants.privacyVersion;
     final consentTimestamp = DateTime.now().toUtc();
 
-    // 3. Enforce 100-user registration capacity limit
-    if (!await isSignupOpen()) {
+    // 3. Enforce registration capacity limit via lightweight server RPC
+    final capacity = await getSignupCapacityStatus();
+    if (!capacity.isOpen) {
       return AuthResult.failure(
-        'Platform capacity reached (${AuthRepository.maxRegisteredUsersCap} users). New user registration is currently disabled.',
-        errorCode: 'signup_capacity_reached',
+        AuthRepository.capacityReachedMessage(capacity.cap),
+        errorCode: AuthRepository.signupCapacityErrorCode,
       );
     }
 
@@ -363,7 +457,18 @@ class SupabaseAuthBackendService implements AuthRepository {
                   : 'Successfully registered account with Supabase authentication!'),
       );
     } on AuthException catch (e) {
-      return AuthResult.failure(e.message, errorCode: e.code);
+      final resolved = await resolveSignupOrOAuthError(
+        e.message,
+        errorCode: e.code,
+        fallbackMessage: 'Registration failed. Please try again.',
+      );
+      if (resolved.isCapacityError) {
+        return AuthResult.failure(
+          resolved.message,
+          errorCode: AuthRepository.signupCapacityErrorCode,
+        );
+      }
+      return AuthResult.failure(resolved.message, errorCode: e.code);
     } catch (e) {
       debugPrint(
         '[SupabaseAuthBackendService] SignUp Exception: $e. Falling back to local store.',

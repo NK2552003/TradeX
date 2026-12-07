@@ -5,6 +5,7 @@ import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/features/auth/data/repositories/auth_repository.dart';
 import 'package:alphajournal/features/auth/data/services/auth_backend_service.dart';
 import 'package:alphajournal/features/auth/data/services/google_direct_oauth_service.dart';
+import 'package:alphajournal/features/auth/data/services/supabase_auth_backend_service.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/auth/widgets/auth_carousel_panel.dart';
 import 'package:alphajournal/features/auth/widgets/role_selector_tab.dart';
@@ -58,6 +59,7 @@ class _LoginPageState extends State<LoginPage> {
 
   bool _isLoading = false;
   bool _isSignupOpen = true;
+  int _signupCap = AuthRepository.maxRegisteredUsersCap;
   String? _errorText;
 
   @override
@@ -69,9 +71,12 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> _checkSignupCapacity() async {
-    final open = await _repository.isSignupOpen();
+    final status = await _repository.getSignupCapacityStatus();
     if (mounted) {
-      setState(() => _isSignupOpen = open);
+      setState(() {
+        _isSignupOpen = status.isOpen;
+        _signupCap = status.cap;
+      });
     }
   }
 
@@ -547,7 +552,7 @@ class _LoginPageState extends State<LoginPage> {
                                                 ),
                                               ],
 
-                                              // Switch to Signup Link (hidden/disabled once 100-user cap is reached)
+                                              // Switch to Signup Link (hidden/disabled once registration cap is reached)
                                               if (_isSignupOpen)
                                                 Wrap(
                                                   alignment:
@@ -588,7 +593,7 @@ class _LoginPageState extends State<LoginPage> {
                                                 UiCallout(
                                                   title: 'Registration Closed',
                                                   message:
-                                                      'Maximum capacity of ${AuthRepository.maxRegisteredUsersCap} active users reached. Only existing registered users can sign in.',
+                                                      'Maximum capacity of ${AuthRepository.formatCapacityCount(_signupCap)} active users reached. Only existing registered users can sign in.',
                                                   intent: UiIntent.warning,
                                                 ),
                                               ],
@@ -742,12 +747,25 @@ class _LoginPageState extends State<LoginPage> {
       }
       await GoogleDirectOAuthService.instance.signInWithGoogle(client: client);
     } catch (error) {
+      final rawMessage = error is AuthException
+          ? error.message
+          : error.toString().replaceFirst('Bad state: ', '');
+      final rawCode = error is AuthException ? error.code : null;
+      final resolved = await SupabaseAuthBackendService.instance
+          .resolveSignupOrOAuthError(
+            rawMessage,
+            errorCode: rawCode,
+            fallbackMessage: 'Unable to complete Google sign-in. Please try again.',
+            statusLoader: () =>
+                _repository.getSignupCapacityStatus(forceRefresh: true),
+          );
       if (mounted) {
-        setState(
-          () => _errorText = error is AuthException
-              ? error.message
-              : error.toString().replaceFirst('Bad state: ', ''),
-        );
+        setState(() {
+          if (resolved.isCapacityError) {
+            _isSignupOpen = false;
+          }
+          _errorText = resolved.message;
+        });
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);

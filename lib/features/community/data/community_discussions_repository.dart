@@ -99,6 +99,7 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
       <String, Future<List<CommunityDiscussion>>>{};
   final Map<String, Future<CommunityDiscussion?>> _inFlightById =
       <String, Future<CommunityDiscussion?>>{};
+  final Set<String> _missingIds = <String>{};
   final Set<String> _viewedIds = <String>{};
   final List<CommunityDiscussionReport> _adminReports =
       <CommunityDiscussionReport>[];
@@ -138,6 +139,9 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
       List<CommunityDiscussion>.unmodifiable(_byId.values);
 
   CommunityDiscussion? findById(String id) => _byId[id];
+
+  /// True when the server explicitly returned no visible row for [id].
+  bool isKnownMissing(String id) => _missingIds.contains(id);
 
   CommunityDiscussionSummary? summaryForId(String id) =>
       _byId[id]?.toSummary();
@@ -625,6 +629,327 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
     }
   }
 
+  static const String _discussionRichSelectCols =
+      'id, discussion_number, topic_slug, author_id, category, status, '
+      'title, body, tickers, tags, trade_setup, writing_ref, '
+      'image_urls, views_count, bookmarks_count, participants_count, '
+      'poll_question, poll_options, poll_closes_at, '
+      'moderation_status, moderation_note, '
+      'accepted_reply_id, is_pinned, lock_reason, upvotes_count, '
+      'replies_count, shares_count, bull_votes_count, '
+      'neutral_votes_count, bear_votes_count, edited_at, '
+      'last_activity_at, created_at';
+
+  static const String _discussionFallbackSelectCols =
+      'id, discussion_number, topic_slug, author_id, category, status, '
+      'title, body, tickers, tags, trade_setup, writing_ref, '
+      'accepted_reply_id, is_pinned, lock_reason, upvotes_count, '
+      'replies_count, shares_count, bull_votes_count, '
+      'neutral_votes_count, bear_votes_count, edited_at, '
+      'last_activity_at, created_at';
+
+  /// Best-effort bounded metadata hydration for direct `community_discussions`
+  /// table queries (which do not embed `profiles` via FK because `author_id`
+  /// references `auth.users`). Never throws so missing optional metadata never
+  /// drops a valid discussion preview card.
+  Future<void> _enrichDiscussionRowsWithMeta(
+    dynamic client,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    if (rows.isEmpty) return;
+    final Set<String> authorIds = <String>{};
+    final Set<String> topicSlugs = <String>{};
+    for (final row in rows) {
+      final existing = _byId[row['id']?.toString() ?? ''];
+      final String aid = row['author_id']?.toString().trim() ?? '';
+      if (aid.isNotEmpty &&
+          row['author_display_name'] == null &&
+          (existing == null || existing.author.displayName == 'Trader')) {
+        authorIds.add(aid);
+      }
+      final String slug = row['topic_slug']?.toString().trim() ?? '';
+      if (slug.isNotEmpty &&
+          row['topic_name'] == null &&
+          (existing == null || existing.topicName == slug)) {
+        topicSlugs.add(slug);
+      }
+    }
+
+    final Map<String, Map<String, dynamic>> profilesById =
+        <String, Map<String, dynamic>>{};
+    final Map<String, Map<String, dynamic>> topicsBySlug =
+        <String, Map<String, dynamic>>{};
+
+    await Future.wait<void>(<Future<void>>[
+      if (authorIds.isNotEmpty)
+        () async {
+          try {
+            final res = await client
+                .from('profiles')
+                .select(
+                  'id, handle, display_name, avatar_url, role, subscription_tier',
+                )
+                .inFilter('id', authorIds.take(40).toList(growable: false))
+                .limit(40);
+            for (final item in (res as List).whereType<Map>()) {
+              final map = Map<String, dynamic>.from(item);
+              final id = map['id']?.toString() ?? '';
+              if (id.isNotEmpty) profilesById[id] = map;
+            }
+          } catch (_) {}
+        }(),
+      if (topicSlugs.isNotEmpty)
+        () async {
+          try {
+            final res = await client
+                .from('community_topics')
+                .select('slug, name, emoji')
+                .inFilter('slug', topicSlugs.take(40).toList(growable: false))
+                .limit(40);
+            for (final item in (res as List).whereType<Map>()) {
+              final map = Map<String, dynamic>.from(item);
+              final slug = map['slug']?.toString() ?? '';
+              if (slug.isNotEmpty) topicsBySlug[slug] = map;
+            }
+          } catch (_) {}
+        }(),
+    ]);
+
+    for (final row in rows) {
+      final profile = profilesById[row['author_id']?.toString().trim() ?? ''];
+      if (profile != null) {
+        row['author_handle'] ??= profile['handle'];
+        row['author_display_name'] ??= profile['display_name'];
+        row['author_avatar_url'] ??= profile['avatar_url'];
+        row['author_role'] ??= profile['role'];
+        row['author_tier'] ??= profile['subscription_tier'];
+      }
+      final topic = topicsBySlug[row['topic_slug']?.toString().trim() ?? ''];
+      if (topic != null) {
+        row['topic_name'] ??= topic['name'];
+        row['topic_emoji'] ??= topic['emoji'];
+      }
+    }
+  }
+
+  /// Bounded batch lookup for embedded discussion preview cards across a feed
+  /// page (avoids per-card duplicate queries and hydrates discussions even when
+  /// the Discussions board uses `autoFetch: false` or the thread is past page 1).
+  Future<Map<String, CommunityDiscussion>> fetchDiscussionsByIds(
+    Iterable<String> ids, {
+    bool force = false,
+  }) async {
+    final List<String> cleanIds = ids
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .take(40)
+        .toList(growable: false);
+    if (cleanIds.isEmpty) return const <String, CommunityDiscussion>{};
+
+    final Map<String, CommunityDiscussion> resolved =
+        <String, CommunityDiscussion>{};
+    final List<String> toFetch = <String>[];
+    final List<Future<void>> pendingWaits = <Future<void>>[];
+
+    for (final id in cleanIds) {
+      final cached = _byId[id];
+      if (!force && cached != null) {
+        resolved[id] = cached;
+        continue;
+      }
+      if (!SupabaseConfig.isConfigured) continue;
+      if (!force && _missingIds.contains(id)) continue;
+      final inFlight = _inFlightById[id];
+      if (inFlight != null) {
+        pendingWaits.add(
+          inFlight.then((d) {
+            if (d != null) resolved[id] = d;
+          }),
+        );
+        continue;
+      }
+      toFetch.add(id);
+    }
+
+    if (toFetch.isNotEmpty && SupabaseConfig.isConfigured) {
+      final Map<String, Completer<CommunityDiscussion?>> completers =
+          <String, Completer<CommunityDiscussion?>>{
+            for (final id in toFetch) id: Completer<CommunityDiscussion?>(),
+          };
+      for (final entry in completers.entries) {
+        _inFlightById[entry.key] = entry.value.future;
+      }
+      try {
+        final client = SupabaseConfig.client!;
+        List<dynamic> rawRows;
+        try {
+          rawRows =
+              await client
+                      .from('community_discussions')
+                      .select(_discussionRichSelectCols)
+                      .inFilter('id', toFetch)
+                      .limit(toFetch.length)
+                  as List<dynamic>;
+        } catch (_) {
+          rawRows =
+              await client
+                      .from('community_discussions')
+                      .select(_discussionFallbackSelectCols)
+                      .inFilter('id', toFetch)
+                      .limit(toFetch.length)
+                  as List<dynamic>;
+        }
+        final List<Map<String, dynamic>> maps = rawRows
+            .whereType<Map>()
+            .map((r) => Map<String, dynamic>.from(r))
+            .toList(growable: false);
+        await _enrichDiscussionRowsWithMeta(client, maps);
+        final Set<String> returnedIds = <String>{};
+        for (final map in maps) {
+          final id = map['id']?.toString() ?? '';
+          if (id.isEmpty) continue;
+          final disc = _parseRpcDiscussion(map, existing: _byId[id]);
+          _byId[id] = disc;
+          _missingIds.remove(id);
+          resolved[id] = disc;
+          returnedIds.add(id);
+        }
+        for (final id in toFetch) {
+          if (!returnedIds.contains(id)) {
+            _missingIds.add(id);
+          }
+          completers[id]!.complete(resolved[id]);
+        }
+        if (returnedIds.isNotEmpty || toFetch.length > returnedIds.length) {
+          _safeNotify();
+        }
+      } catch (e) {
+        debugPrint(
+          '[CommunityDiscussionsRepository] fetchDiscussionsByIds error: $e',
+        );
+        for (final id in toFetch) {
+          final fallback = _byId[id];
+          if (fallback != null) resolved[id] = fallback;
+          if (!completers[id]!.isCompleted) {
+            completers[id]!.complete(fallback);
+          }
+        }
+      } finally {
+        for (final entry in completers.entries) {
+          if (identical(_inFlightById[entry.key], entry.value.future)) {
+            _inFlightById.remove(entry.key);
+          }
+        }
+      }
+    }
+
+    if (pendingWaits.isNotEmpty) {
+      await Future.wait<void>(pendingWaits);
+    }
+    return resolved;
+  }
+
+  /// Bounded batch lookup for standout quoted discussion replies referenced by
+  /// feed posts (`quoted_discussion_reply_id`).
+  Future<Map<String, CommunityDiscussionReply>> fetchRepliesByIds(
+    Iterable<String> replyIds,
+  ) async {
+    final List<String> cleanIds = replyIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .take(40)
+        .toList(growable: false);
+    if (cleanIds.isEmpty) return const <String, CommunityDiscussionReply>{};
+
+    final Map<String, CommunityDiscussionReply> resolved =
+        <String, CommunityDiscussionReply>{};
+    final List<String> toFetch = <String>[];
+    for (final id in cleanIds) {
+      CommunityDiscussionReply? cached;
+      for (final map in _flatRepliesByDiscussion.values) {
+        final hit = map[id];
+        if (hit != null) {
+          cached = hit;
+          break;
+        }
+      }
+      if (cached != null) {
+        resolved[id] = cached;
+      } else if (SupabaseConfig.isConfigured) {
+        toFetch.add(id);
+      }
+    }
+    if (toFetch.isEmpty) return resolved;
+
+    try {
+      final client = SupabaseConfig.client!;
+      final raw = await client
+          .from('community_discussion_replies')
+          .select(
+            'id, discussion_id, parent_reply_id, author_id, body, is_accepted, upvotes_count, created_at',
+          )
+          .inFilter('id', toFetch)
+          .limit(toFetch.length);
+      final List<Map<String, dynamic>> rows = (raw as List)
+          .whereType<Map>()
+          .map((r) => Map<String, dynamic>.from(r))
+          .toList(growable: false);
+      final Set<String> authorIds = rows
+          .map((r) => r['author_id']?.toString().trim() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet();
+      final Map<String, Map<String, dynamic>> profilesById =
+          <String, Map<String, dynamic>>{};
+      if (authorIds.isNotEmpty) {
+        try {
+          final profRaw = await client
+              .from('profiles')
+              .select('id, handle, display_name, avatar_url, role, subscription_tier')
+              .inFilter('id', authorIds.take(40).toList(growable: false))
+              .limit(40);
+          for (final item in (profRaw as List).whereType<Map>()) {
+            final map = Map<String, dynamic>.from(item);
+            final id = map['id']?.toString() ?? '';
+            if (id.isNotEmpty) profilesById[id] = map;
+          }
+        } catch (_) {}
+      }
+      for (final r in rows) {
+        final id = r['id']?.toString() ?? '';
+        final discId = r['discussion_id']?.toString() ?? '';
+        if (id.isEmpty || discId.isEmpty) continue;
+        final aid = r['author_id']?.toString() ?? '';
+        final prof = profilesById[aid];
+        resolved[id] = CommunityDiscussionReply(
+          id: id,
+          discussionId: discId,
+          parentReplyId: r['parent_reply_id']?.toString(),
+          author: CommunityAuthor(
+            id: aid,
+            handle: prof?['handle']?.toString() ?? 'trader',
+            displayName: prof?['display_name']?.toString() ?? 'Trader',
+            avatarUrl: prof?['avatar_url']?.toString(),
+            userRole: _parseRole(prof?['role']?.toString()),
+            subscriptionTier: prof?['subscription_tier']?.toString() ?? 'free',
+          ),
+          body: r['body']?.toString() ?? '',
+          createdAt:
+              DateTime.tryParse(r['created_at']?.toString() ?? '') ??
+              DateTime.now(),
+          upvotesCount: (r['upvotes_count'] as num?)?.toInt() ?? 0,
+          isAccepted: r['is_accepted'] == true,
+        );
+      }
+    } catch (e) {
+      debugPrint(
+        '[CommunityDiscussionsRepository] fetchRepliesByIds error: $e',
+      );
+    }
+    return resolved;
+  }
+
   /// Fetches a single discussion by ID (used by deep links and embedded Feed cards).
   Future<CommunityDiscussion?> fetchDiscussionById(
     String id, {
@@ -632,6 +957,7 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
   }) async {
     if (!force && _byId.containsKey(id)) return _byId[id];
     if (!SupabaseConfig.isConfigured) return _byId[id];
+    if (!force && _missingIds.contains(id)) return null;
     final pending = _inFlightById[id];
     if (pending != null) return pending;
 
@@ -642,17 +968,7 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
         try {
           final row = await client
               .from('community_discussions')
-              .select(
-                'id, discussion_number, topic_slug, author_id, category, status, '
-                'title, body, tickers, tags, trade_setup, writing_ref, '
-                'image_urls, views_count, bookmarks_count, participants_count, '
-                'poll_question, poll_options, poll_closes_at, '
-                'moderation_status, moderation_note, '
-                'accepted_reply_id, is_pinned, lock_reason, upvotes_count, '
-                'replies_count, shares_count, bull_votes_count, '
-                'neutral_votes_count, bear_votes_count, edited_at, '
-                'last_activity_at, created_at',
-              )
+              .select(_discussionRichSelectCols)
               .eq('id', id)
               .maybeSingle();
           if (row != null) map = Map<String, dynamic>.from(row);
@@ -660,19 +976,17 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
           // Graceful fallback if power-enhancement columns are not yet applied.
           final row = await client
               .from('community_discussions')
-              .select(
-                'id, discussion_number, topic_slug, author_id, category, status, '
-                'title, body, tickers, tags, trade_setup, writing_ref, '
-                'accepted_reply_id, is_pinned, lock_reason, upvotes_count, '
-                'replies_count, shares_count, bull_votes_count, '
-                'neutral_votes_count, bear_votes_count, edited_at, '
-                'last_activity_at, created_at',
-              )
+              .select(_discussionFallbackSelectCols)
               .eq('id', id)
               .maybeSingle();
           if (row != null) map = Map<String, dynamic>.from(row);
         }
-        if (map == null) return _byId[id];
+        if (map == null) {
+          _missingIds.add(id);
+          _safeNotify();
+          return _byId[id];
+        }
+        await _enrichDiscussionRowsWithMeta(client, <Map<String, dynamic>>[map]);
         var disc = _parseRpcDiscussion(map, existing: _byId[id]);
 
         // Hydrate reactions, bookmark state, and poll votes in parallel.
@@ -737,6 +1051,7 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
         }
 
         _byId[disc.id] = disc;
+        _missingIds.remove(disc.id);
         _safeNotify();
         return disc;
       } catch (e) {

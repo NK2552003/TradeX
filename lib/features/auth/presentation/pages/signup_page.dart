@@ -49,6 +49,7 @@ class _SignupPageState extends State<SignupPage> {
 
   bool _isLoading = false;
   bool _isSignupOpen = true;
+  int _signupCap = AuthRepository.maxRegisteredUsersCap;
   bool _hasReferralCode = false;
   bool _acceptedTerms = false;
   bool _acceptedPrivacyPolicy = false;
@@ -82,13 +83,13 @@ class _SignupPageState extends State<SignupPage> {
   }
 
   Future<void> _checkSignupCapacity() async {
-    final open = await _repository.isSignupOpen();
+    final status = await _repository.getSignupCapacityStatus();
     if (!mounted) return;
     setState(() {
-      _isSignupOpen = open;
-      if (!open) {
-        _errorText =
-            'Platform capacity reached (${AuthRepository.maxRegisteredUsersCap} users). New user registration is currently disabled.';
+      _isSignupOpen = status.isOpen;
+      _signupCap = status.cap;
+      if (!status.isOpen) {
+        _errorText = AuthRepository.capacityReachedMessage(status.cap);
       }
     });
   }
@@ -139,8 +140,7 @@ class _SignupPageState extends State<SignupPage> {
   void _handleSubmit() async {
     if (!_isSignupOpen) {
       setState(
-        () => _errorText =
-            'Platform capacity reached (${AuthRepository.maxRegisteredUsersCap} users). New user registration is currently disabled.',
+        () => _errorText = AuthRepository.capacityReachedMessage(_signupCap),
       );
       return;
     }
@@ -226,7 +226,13 @@ class _SignupPageState extends State<SignupPage> {
     setState(() => _isLoading = false);
 
     if (!result.isSuccess) {
-      setState(() => _errorText = result.message);
+      setState(() {
+        if (result.errorCode == AuthRepository.signupCapacityErrorCode ||
+            AuthRepository.isExplicitCapacityErrorMessage(result.message)) {
+          _isSignupOpen = false;
+        }
+        _errorText = result.message;
+      });
       return;
     }
 
@@ -701,7 +707,10 @@ class _SignupPageState extends State<SignupPage> {
                                                   'signup-submit-button',
                                                 ),
                                                 label: !_isSignupOpen
-                                                    ? 'Registration Closed (100/100 Full)'
+                                                    ? AuthRepository
+                                                          .closedRegistrationButtonLabel(
+                                                            _signupCap,
+                                                          )
                                                     : (_isLoading
                                                           ? 'Creating Account…'
                                                           : 'Create Account'),
@@ -1293,12 +1302,25 @@ class _SignupPageState extends State<SignupPage> {
       }
       await GoogleDirectOAuthService.instance.signInWithGoogle(client: client);
     } catch (error) {
+      final rawMessage = error is AuthException
+          ? error.message
+          : error.toString().replaceFirst('Bad state: ', '');
+      final rawCode = error is AuthException ? error.code : null;
+      final resolved = await SupabaseAuthBackendService.instance
+          .resolveSignupOrOAuthError(
+            rawMessage,
+            errorCode: rawCode,
+            fallbackMessage: 'Unable to complete Google sign-up. Please try again.',
+            statusLoader: () =>
+                _repository.getSignupCapacityStatus(forceRefresh: true),
+          );
       if (mounted) {
-        setState(
-          () => _errorText = error is AuthException
-              ? error.message
-              : error.toString().replaceFirst('Bad state: ', ''),
-        );
+        setState(() {
+          if (resolved.isCapacityError) {
+            _isSignupOpen = false;
+          }
+          _errorText = resolved.message;
+        });
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);

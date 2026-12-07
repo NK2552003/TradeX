@@ -12,6 +12,11 @@ class _MockUnconfirmedAuthRepository implements AuthRepository {
   Future<bool> isSignupOpen() async => true;
 
   @override
+  Future<SignupCapacityStatus> getSignupCapacityStatus({
+    bool forceRefresh = false,
+  }) async => SignupCapacityStatus.open();
+
+  @override
   Future<AuthResult> signIn({
     required UserRole role,
     required String emailOrHandle,

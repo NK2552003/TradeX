@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:url_launcher/url_launcher.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
+import 'package:alphajournal/core/config/supabase_config.dart';
 import 'community_post_discussion.dart';
 import 'community_reactions_dialog.dart';
 import 'community_network_activity.dart';
@@ -149,6 +153,10 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
   late List<String> _deduplicatedTickers;
   late List<String> _deduplicatedTags;
   String? _resolvedVideoUrl;
+  bool _listeningToDiscussionsScope = false;
+  CommunityDiscussionsRepository? _observedDiscussionsRepo;
+  String? _requestedHydrationDiscussionId;
+  bool _discussionRebuildScheduled = false;
 
   CommunityRepository get _resolvedRepository =>
       widget.repository is CommunityRepository
@@ -201,6 +209,7 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
     _reposts = widget.post.reposts;
     _bookmarked = widget.post.bookmarked;
     _recomputeDerivedPostMeta();
+    _syncDiscussionsListener();
     final repo = widget.repository;
     if (repo is CommunityRepository && !repo.hasViewedPost(widget.post.id)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -238,6 +247,109 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
         oldWidget.post.tags != widget.post.tags) {
       _recomputeDerivedPostMeta();
     }
+    if (oldWidget.post.quotedDiscussionId != widget.post.quotedDiscussionId ||
+        oldWidget.post.quotedDiscussion?.id !=
+            widget.post.quotedDiscussion?.id) {
+      _requestedHydrationDiscussionId = null;
+      _syncDiscussionsListener();
+    }
+  }
+
+  @override
+  void dispose() {
+    _detachDiscussionsListener();
+    super.dispose();
+  }
+
+  String? get _linkedDiscussionId {
+    final String? id =
+        widget.post.quotedDiscussionId?.trim() ??
+        widget.post.quotedDiscussion?.id.trim();
+    return (id != null && id.isNotEmpty) ? id : null;
+  }
+
+  void _syncDiscussionsListener() {
+    final String? linkedId = _linkedDiscussionId;
+    if (linkedId == null) {
+      _detachDiscussionsListener();
+      return;
+    }
+    if (!_listeningToDiscussionsScope) {
+      CommunityDiscussionsRepositoryScope.listenable.addListener(
+        _onDiscussionsScopeChanged,
+      );
+      _listeningToDiscussionsScope = true;
+    }
+    final active = CommunityDiscussionsRepositoryScope.active;
+    if (!identical(_observedDiscussionsRepo, active)) {
+      _observedDiscussionsRepo?.removeListener(_onDiscussionsChanged);
+      _observedDiscussionsRepo = active;
+      _observedDiscussionsRepo?.addListener(_onDiscussionsChanged);
+    }
+    _scheduleQuotedDiscussionHydration(linkedId);
+  }
+
+  void _detachDiscussionsListener() {
+    if (_listeningToDiscussionsScope) {
+      CommunityDiscussionsRepositoryScope.listenable.removeListener(
+        _onDiscussionsScopeChanged,
+      );
+      _listeningToDiscussionsScope = false;
+    }
+    _observedDiscussionsRepo?.removeListener(_onDiscussionsChanged);
+    _observedDiscussionsRepo = null;
+  }
+
+  void _safeDiscussionSetState() {
+    if (!mounted) return;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.idle ||
+        phase == SchedulerPhase.postFrameCallbacks) {
+      setState(() {});
+      return;
+    }
+    if (_discussionRebuildScheduled) return;
+    _discussionRebuildScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _discussionRebuildScheduled = false;
+      if (mounted) setState(() {});
+    });
+  }
+
+  void _onDiscussionsScopeChanged() {
+    if (!mounted) return;
+    _syncDiscussionsListener();
+    _safeDiscussionSetState();
+  }
+
+  void _onDiscussionsChanged() {
+    _safeDiscussionSetState();
+  }
+
+  void _scheduleQuotedDiscussionHydration(String discussionId) {
+    if (widget.post.quotedDiscussion != null) return;
+    final active = CommunityDiscussionsRepositoryScope.active;
+    if (active != null &&
+        (active.findById(discussionId) != null ||
+            active.isKnownMissing(discussionId))) {
+      return;
+    }
+    if (!SupabaseConfig.isConfigured) return;
+    if (_requestedHydrationDiscussionId == discussionId) return;
+    _requestedHydrationDiscussionId = discussionId;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final repo = CommunityDiscussionsRepositoryScope.ensureActive(
+        autoFetch: false,
+      );
+      if (!identical(_observedDiscussionsRepo, repo)) {
+        _syncDiscussionsListener();
+      }
+      if (repo.findById(discussionId) == null &&
+          !repo.isKnownMissing(discussionId)) {
+        unawaited(repo.fetchDiscussionById(discussionId));
+      }
+    });
   }
 
   Future<void> _handleLike() async {
@@ -1432,6 +1544,111 @@ class _CommunityPostCardState extends State<CommunityPostCard> {
                     title: live?.title ?? disc.title,
                     isPublicContext: true,
                   ),
+                ),
+              );
+            },
+          ),
+        ] else if (post.quotedDiscussionId != null &&
+            post.quotedDiscussionId!.trim().isNotEmpty) ...<Widget>[
+          SizedBox(height: context.sp(theme.spacing.sm)),
+          Builder(
+            builder: (ctx) {
+              final colors = ctx.ui.colors;
+              final String discId = post.quotedDiscussionId!.trim();
+              final bool missing =
+                  CommunityDiscussionsRepositoryScope.active?.isKnownMissing(
+                    discId,
+                  ) ==
+                  true;
+              if (missing) {
+                return UiCard(
+                  key: ValueKey<String>(
+                    'post-shared-discussion-missing-$discId',
+                  ),
+                  variant: UiCardVariant.outlined,
+                  padding: EdgeInsets.all(ctx.sp(theme.spacing.sm)),
+                  child: Row(
+                    children: <Widget>[
+                      Icon(
+                        Icons.forum_outlined,
+                        size: ctx.sz(15),
+                        color: colors.foregroundSubtle,
+                      ),
+                      UiGap.h(theme.spacing.xs),
+                      Expanded(
+                        child: Text(
+                          'Linked topic discussion is no longer available.',
+                          style: ctx.uiText.caption.copyWith(
+                            color: colors.foregroundMuted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }
+              return UiCard(
+                key: ValueKey<String>('post-shared-discussion-fallback-$discId'),
+                variant: UiCardVariant.outlined,
+                padding: EdgeInsets.all(ctx.sp(theme.spacing.sm)),
+                onTap: widget.onOpenRef == null
+                    ? null
+                    : () => widget.onOpenRef!(
+                        AppLinkRef(
+                          kind: AppLinkKind.communityDiscussion,
+                          id: discId,
+                          title: 'Topic Discussion',
+                          isPublicContext: true,
+                        ),
+                      ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Icon(
+                          Icons.forum_outlined,
+                          size: ctx.sz(15),
+                          color: colors.primary,
+                        ),
+                        UiGap.h(theme.spacing.xs),
+                        Expanded(
+                          child: Text(
+                            'TOPIC DISCUSSION',
+                            style: ctx.uiText.caption.copyWith(
+                              color: colors.primary,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                        ),
+                        if (widget.onOpenRef != null)
+                          Text(
+                            'Join Discussion →',
+                            style: ctx.uiText.caption.copyWith(
+                              color: colors.primary,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (SupabaseConfig.isConfigured) ...<Widget>[
+                      UiGap.v(theme.spacing.xs),
+                      UiSkeleton.text(
+                        height: ctx.sz(12),
+                        lines: 2,
+                        spacing: ctx.sp(5),
+                      ),
+                    ] else ...<Widget>[
+                      UiGap.v(theme.spacing.xxs),
+                      Text(
+                        'Open linked topic discussion to view replies and votes.',
+                        style: ctx.uiText.caption.copyWith(
+                          color: colors.foregroundMuted,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               );
             },

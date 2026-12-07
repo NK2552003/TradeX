@@ -26,6 +26,10 @@ class RecordingSignup extends Fake implements AuthRepository {
   @override
   Future<bool> isSignupOpen() async => true;
   @override
+  Future<SignupCapacityStatus> getSignupCapacityStatus({
+    bool forceRefresh = false,
+  }) async => SignupCapacityStatus.open();
+  @override
   Future<AuthResult> signUp({
     required UserRole role,
     required String handle,

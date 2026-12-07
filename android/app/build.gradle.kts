@@ -106,6 +106,7 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    implementation("androidx.activity:activity-ktx:1.13.0")
     implementation("com.google.android.play:review:2.0.2")
 }
 

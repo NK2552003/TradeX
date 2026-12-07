@@ -3560,6 +3560,8 @@ class CommunityRepository extends ChangeNotifier {
       }
     }
 
+    await _hydrateQuotedDiscussions(posts);
+
     final Map<String, List<CommunityComment>> pageComments = {};
     if (includeComments && pagePostIds.isNotEmpty) {
       try {
@@ -9264,14 +9266,98 @@ class CommunityRepository extends ChangeNotifier {
           views: (row['views_count'] as num?)?.toInt() ?? 0,
           moderationStatus: row['moderation_status']?.toString() ?? 'approved',
         );
-        _forYouPosts.insert(0, post);
+        final hydratedList = <CommunityPost>[post];
+        await _hydrateQuotedDiscussions(hydratedList);
+        final hydratedPost = hydratedList.first;
+        final existingIndex = _forYouPosts.indexWhere(
+          (p) => p.id == hydratedPost.id,
+        );
+        if (existingIndex >= 0) {
+          _forYouPosts[existingIndex] = hydratedPost;
+        } else {
+          _forYouPosts.insert(0, hydratedPost);
+        }
         notifyListeners();
-        return post;
+        return hydratedPost;
       }
     } catch (e) {
       debugPrint('[CommunityRepository] fetchPostById error: $e');
     }
     return null;
+  }
+
+  /// Hydrates embedded [CommunityPost.quotedDiscussion] summaries for a batch
+  /// of loaded posts in a single deduplicated repository lookup so linked
+  /// Topic Discussion cards stay attached across page reloads, cache restores,
+  /// and cold starts on both web and native apps.
+  Future<void> _hydrateQuotedDiscussions(List<CommunityPost> posts) async {
+    if (posts.isEmpty) return;
+    final Set<String> neededDiscussionIds = <String>{};
+    final Set<String> neededReplyIds = <String>{};
+    final Map<int, CommunityDiscussionSummary> preservedSummaries =
+        <int, CommunityDiscussionSummary>{};
+
+    for (int i = 0; i < posts.length; i++) {
+      final post = posts[i];
+      final String? discId = post.quotedDiscussionId?.trim();
+      if (discId == null || discId.isEmpty) continue;
+      final existing = findPost(post.id)?.quotedDiscussion;
+      if (existing != null && existing.id == discId) {
+        preservedSummaries[i] = existing;
+      }
+      if (post.quotedDiscussion == null && _isUuid(discId)) {
+        neededDiscussionIds.add(discId);
+      }
+      final String? replyId = post.quotedDiscussionReplyId?.trim();
+      if (replyId != null && replyId.isNotEmpty && _isUuid(replyId)) {
+        neededReplyIds.add(replyId);
+      }
+    }
+
+    Map<String, CommunityDiscussion> fetchedDiscussions =
+        const <String, CommunityDiscussion>{};
+    Map<String, CommunityDiscussionReply> fetchedReplies =
+        const <String, CommunityDiscussionReply>{};
+
+    if (neededDiscussionIds.isNotEmpty) {
+      try {
+        final discRepo = CommunityDiscussionsRepositoryScope.ensureActive(
+          autoFetch: false,
+        );
+        fetchedDiscussions = await discRepo.fetchDiscussionsByIds(
+          neededDiscussionIds,
+        );
+        if (neededReplyIds.isNotEmpty) {
+          fetchedReplies = await discRepo.fetchRepliesByIds(neededReplyIds);
+        }
+      } catch (e) {
+        debugPrint(
+          '[CommunityRepository] _hydrateQuotedDiscussions error: $e',
+        );
+      }
+    }
+
+    for (int i = 0; i < posts.length; i++) {
+      final post = posts[i];
+      if (post.quotedDiscussion != null) continue;
+      final String? discId = post.quotedDiscussionId?.trim();
+      if (discId == null || discId.isEmpty) continue;
+      final disc =
+          fetchedDiscussions[discId] ??
+          CommunityDiscussionsRepositoryScope.active?.findById(discId);
+      if (disc != null) {
+        final String? replyId = post.quotedDiscussionReplyId?.trim();
+        final CommunityDiscussionReply? reply =
+            (replyId != null && replyId.isNotEmpty)
+            ? fetchedReplies[replyId]
+            : null;
+        posts[i] = post.copyWith(
+          quotedDiscussion: disc.toSummary(quotedReply: reply),
+        );
+      } else if (preservedSummaries.containsKey(i)) {
+        posts[i] = post.copyWith(quotedDiscussion: preservedSummaries[i]);
+      }
+    }
   }
 
   /// Returns true when [postId] has already been recorded as viewed in this

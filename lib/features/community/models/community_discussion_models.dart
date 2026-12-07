@@ -479,7 +479,7 @@ class CommunityDiscussionSummary {
     CommunityDiscussionReply? quotedReply,
   }) {
     String cleanExcerpt(String raw) {
-      final singleLine = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final singleLine = stripDiscussionMarkdownExcerpt(raw);
       return singleLine.length > 160
           ? '${singleLine.substring(0, 157)}…'
           : singleLine;
@@ -697,7 +697,7 @@ class CommunityDiscussion {
   AppDiscussionLinkSummary toLinkSummary({
     CommunityDiscussionReply? acceptedReply,
   }) {
-    final String cleanBody = body.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final String cleanBody = stripDiscussionMarkdownExcerpt(body);
     final String excerpt = cleanBody.length > 180
         ? '${cleanBody.substring(0, 180)}…'
         : cleanBody;
@@ -744,7 +744,9 @@ class CommunityDiscussion {
       pollQuestion: activePoll?.question,
       pollTotalVotes: pollVotes,
       acceptedReplyAuthor: acceptedReply?.author.displayName,
-      acceptedReplyExcerpt: acceptedReply?.body.trim(),
+      acceptedReplyExcerpt: acceptedReply == null
+          ? null
+          : stripDiscussionMarkdownExcerpt(acceptedReply.body),
       updatedAt: lastActivityAt,
     );
   }

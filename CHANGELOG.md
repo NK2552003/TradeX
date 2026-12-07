@@ -6,6 +6,27 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [1.0.0-beta.7] - 2026-12-07
+
+### Added
+
+- **Lightweight Public Registration Capacity RPC (`get_signup_capacity_status()`):** Added forward-only Supabase migration `20261208070000_raise_user_cap_1000_and_status_rpc.sql` exposing strictly `{ is_open, cap }` with `SET search_path = ''` and bounded `LIMIT 1000` counting so Onboarding, Login, and Signup immediately reflect capacity state without querying `public.profiles` as `anon` or exposing profile rows / exact user counts.
+- **Bounded Batch Hydration for Linked Discussions:** Added `CommunityDiscussionsRepository.fetchDiscussionsByIds()` and `fetchRepliesByIds()` (single `.inFilter` queries with in-flight deduplication and best-effort author/topic metadata enrichment) plus `stripDiscussionMarkdownExcerpt()` exported from `lib/core/app-ui/blocks/discussion_blocks.dart`.
+
+### Changed
+
+- **Registration Capacity Raised (`100` → `1,000`):** Raised the non-admin registration cap from `100` to `1,000` users across both `public.enforce_user_registration_cap()` (`BEFORE INSERT` on `public.profiles`) and `AuthRepository.maxRegisteredUsersCap`, with dynamic formatted notices and button label (`Registration Closed (1,000/1,000 Full)`).
+- **Discussion Detail Stats Bar (`AppDiscussionStatsBar`):** Balanced 5-metric desktop/side-sheet wrapping into an even `3:2` two-row layout (eliminating the orphaned `4:1` share row) while remaining single-row when space permits; switched mobile viewports to compact icon + tabular number only with `Tooltip` and `Semantics` labels.
+- **Linked Discussion Post Preview Card (`AppDiscussionShareCard`):** Anchored `Join Discussion →` and the `#N` badge pill flush to the right edge (with overflow-safe right-aligned stacking on narrow `320px` mobile at `1.2×` text scale), stripped raw Markdown markers from excerpts and quoted replies, and fixed singular/plural telemetry (`1 reply`, `1 view`, `1 vote`).
+- Bumped application version to `1.0.0-beta.7+8` (Android Google Play `versionCode: 8`) and synchronized `web/app-update.json` across all target platforms.
+
+### Fixed
+
+- **Detached Topic Discussion Preview on Second Load (App & Web):** Persisted `quoted_discussion_id`, `quoted_discussion_reply_id`, `quoted_discussion`, and `promoted_discussion_id` in `CommunityCacheCodec`; batch-hydrated quoted discussions on feed page loads and single-post deep links (`CommunityRepository._hydrateQuotedDiscussions`); and wired `CommunityPostCard` to reactively listen and render a clickable fallback card while hydrating (with scheduler-safe `setState` deferring during composer disposal).
+- **Email & Google OAuth Registration-Cap Error Mapping:** Mapped both explicit trigger errors (`P0001` / `Platform capacity reached`) and generic Supabase Auth `"Database error saving new user"` rejections (when `get_signup_capacity_status()` reports closed) to the canonical user-friendly message across email signup, direct web Google OIDC, web redirect callbacks, and native Android/iOS auth stream `onError` callbacks.
+- **Android 15 (SDK 35+) Backward-Compatible Edge-to-Edge:** Added `enableEdgeToEdge()` in `MainActivity.onCreate()` (pinning `androidx.activity:activity-ktx:1.13.0`), verified `SafeArea` / `MediaQuery.paddingOf` / `viewInsetsOf` inset handling across shells, drawers, and dialogs, and confirmed zero app-side `Window.setStatusBarColor` / `Window.setNavigationBarColor` usages remain (flagged Play Console frames deobfuscate solely to `androidx.activity.EdgeToEdgeApi*` and RevenueCat `EdgeToEdgeApi*` backward-compat classes).
+- **Discussion Comment RLS Infinite Recursion (`42P17`):** Replaced the self-referencing parent-reply check inside `community_discussion_replies_insert` with a non-recursive private helper `tradex_private.is_valid_discussion_parent_reply(uuid, uuid)` (`20261208060000_fix_discussion_replies_insert_rls_recursion.sql`).
+
 ## [1.0.0-beta.6] - 2026-12-07
 
 ### Fixed

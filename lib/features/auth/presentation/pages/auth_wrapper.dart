@@ -237,10 +237,43 @@ class _AuthWrapperState extends State<AuthWrapper> {
               _sessionState.stage != AuthStage.forgotPassword) {
             _resetToLoggedOutState();
           }
+        }, onError: (Object error) {
+          debugPrint('[AuthWrapper] Auth stream error: $error');
+          unawaited(_handleAuthStreamError(error));
         });
       }
     } catch (e) {
       debugPrint('[AuthWrapper] Auth listener error: $e');
+    }
+  }
+
+  Future<void> _handleAuthStreamError(Object error) async {
+    final String rawMessage = error is AuthException
+        ? error.message
+        : error.toString();
+    final String? errorCode = error is AuthException ? error.code : null;
+    final resolved = await SupabaseAuthBackendService.instance
+        .resolveSignupOrOAuthError(
+          rawMessage,
+          errorCode: errorCode,
+          fallbackMessage:
+              'Unable to complete authentication. Please try again.',
+          statusLoader: () =>
+              _authRepository.getSignupCapacityStatus(forceRefresh: true),
+        );
+    if (!mounted) return;
+    final hasActiveSession =
+        SupabaseConfig.client?.auth.currentSession != null;
+    if (hasActiveSession) {
+      AuthWrapper._pendingOAuthLinkError = resolved.message;
+      return;
+    }
+    setState(() {
+      _isAuthLoading = false;
+      _oauthErrorNotice = resolved.message;
+    });
+    if (_sessionState.stage != AuthStage.login) {
+      _resolveTo(AuthStage.login);
     }
   }
 
@@ -419,7 +452,15 @@ class _AuthWrapperState extends State<AuthWrapper> {
             if (!mounted || gen != _restoreGeneration) return;
           } else if (directOAuthResult.errorMessage != null &&
               directOAuthResult.errorMessage!.isNotEmpty) {
-            _oauthErrorNotice = directOAuthResult.errorMessage;
+            final resolved = await SupabaseAuthBackendService.instance
+                .resolveSignupOrOAuthError(
+                  directOAuthResult.errorMessage,
+                  statusLoader: () => _authRepository.getSignupCapacityStatus(
+                    forceRefresh: true,
+                  ),
+                );
+            if (!mounted || gen != _restoreGeneration) return;
+            _oauthErrorNotice = resolved.message;
           }
         } else {
           final pendingDirectError = GoogleDirectOAuthService.instance
@@ -427,7 +468,15 @@ class _AuthWrapperState extends State<AuthWrapper> {
           if (pendingDirectError != null &&
               pendingDirectError.isNotEmpty &&
               SupabaseConfig.client?.auth.currentSession == null) {
-            _oauthErrorNotice = pendingDirectError;
+            final resolved = await SupabaseAuthBackendService.instance
+                .resolveSignupOrOAuthError(
+                  pendingDirectError,
+                  statusLoader: () => _authRepository.getSignupCapacityStatus(
+                    forceRefresh: true,
+                  ),
+                );
+            if (!mounted || gen != _restoreGeneration) return;
+            _oauthErrorNotice = resolved.message;
           }
           final fragmentParams = uri.fragment.contains('=')
               ? Uri.splitQueryString(uri.fragment)
@@ -440,10 +489,22 @@ class _AuthWrapperState extends State<AuthWrapper> {
           final hasActiveSession =
               SupabaseConfig.client?.auth.currentSession != null;
           if (oauthError != null && oauthError.isNotEmpty) {
+            final oauthCode =
+                uri.queryParameters['error_code'] ??
+                fragmentParams['error_code'];
+            final resolved = await SupabaseAuthBackendService.instance
+                .resolveSignupOrOAuthError(
+                  oauthError,
+                  errorCode: oauthCode,
+                  statusLoader: () => _authRepository.getSignupCapacityStatus(
+                    forceRefresh: true,
+                  ),
+                );
+            if (!mounted || gen != _restoreGeneration) return;
             if (hasActiveSession) {
-              AuthWrapper._pendingOAuthLinkError = oauthError;
+              AuthWrapper._pendingOAuthLinkError = resolved.message;
             } else {
-              _oauthErrorNotice = oauthError;
+              _oauthErrorNotice = resolved.message;
             }
           }
           final hasOAuthPayload =
@@ -465,12 +526,23 @@ class _AuthWrapperState extends State<AuthWrapper> {
               await SupabaseConfig.persistActiveSession();
             } catch (e) {
               debugPrint('[AuthWrapper] getSessionFromUrl error: $e');
+              final raw = e is AuthException ? e.message : '$e';
+              final code = e is AuthException ? e.code : null;
+              final resolved = await SupabaseAuthBackendService.instance
+                  .resolveSignupOrOAuthError(
+                    raw,
+                    errorCode: code,
+                    statusLoader: () => _authRepository.getSignupCapacityStatus(
+                      forceRefresh: true,
+                    ),
+                  );
+              if (!mounted || gen != _restoreGeneration) return;
               if (hasActiveSession &&
                   (AuthWrapper._pendingOAuthLinkError == null ||
                       AuthWrapper._pendingOAuthLinkError!.isEmpty)) {
-                AuthWrapper._pendingOAuthLinkError = e is AuthException
-                    ? e.message
-                    : '$e';
+                AuthWrapper._pendingOAuthLinkError = resolved.message;
+              } else if (!hasActiveSession && resolved.isCapacityError) {
+                _oauthErrorNotice = resolved.message;
               }
             }
           }
@@ -897,14 +969,15 @@ class _AuthWrapperState extends State<AuthWrapper> {
                 child: GetStartedPage(
                   onGetStarted: (role) async {
                     AuthSessionStorage.markOnboardingCompleted();
-                    final open = await _authRepository.isSignupOpen();
+                    final capacity = await _authRepository
+                        .getSignupCapacityStatus();
                     if (!context.mounted) return;
-                    if (!open) {
+                    if (!capacity.isOpen) {
                       UiToast.warning(
                         context,
                         title: 'Registration Capacity Reached',
                         message:
-                            'Maximum capacity of ${AuthRepository.maxRegisteredUsersCap} users reached. Please sign in with an existing account.',
+                            'Maximum capacity of ${AuthRepository.formatCapacityCount(capacity.cap)} users reached. Please sign in with an existing account.',
                       );
                       _navigateToStage(AuthStage.login, role: role);
                       return;
