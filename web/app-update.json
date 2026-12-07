@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-07T04:59:39+00:00",
+  "generated_at": "2026-12-07T06:46:20+00:00",
   "release_notes_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
   "platforms": {
     "web": {
@@ -22,8 +22,8 @@
           "format": "tar.gz",
           "arch": "universal",
           "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-web.tar.gz",
-          "size_bytes": 21155441,
-          "sha256": "a90873dd7eb9e8535df9af8f80625bfb3498bf6e6ee2895fcc2e650bbbfc9176",
+          "size_bytes": 21164700,
+          "sha256": "41af0decf097e16b7893e24f5271a69af93abd37e884d33cb4d784641fc65b19",
           "primary": true,
           "signed": true
         },
@@ -33,8 +33,8 @@
           "format": "zip",
           "arch": "universal",
           "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-web.zip",
-          "size_bytes": 21087750,
-          "sha256": "a9f81740359e5c4d7d570f46d121b30a89c44cda2e31a58ffbcb5da3d4e02cca",
+          "size_bytes": 21096565,
+          "sha256": "58d37e777b63cfcaca41630640a50c035263362ae99de25e52bc62165e078cbf",
           "primary": false,
           "signed": true
         }
@@ -85,8 +85,8 @@
           "format": "dmg",
           "arch": "universal",
           "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-macos-universal.dmg",
-          "size_bytes": 47086526,
-          "sha256": "1b76d336be9265a9cfa749a389459966f9dce3061044ef5ef8ece471787f0dd7",
+          "size_bytes": 47756467,
+          "sha256": "3fe9b15531b13d89b7c4a8304094740aca4e535c7f9666be87c239de8817c701",
           "primary": true,
           "signed": false
         },
@@ -96,8 +96,8 @@
           "format": "zip",
           "arch": "universal",
           "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-macos-universal.zip",
-          "size_bytes": 45210198,
-          "sha256": "ae58a8c507fecd5db27ed02dcb4df23bf4886307a9396c7ee6ea72f1a3aeffea",
+          "size_bytes": 45252968,
+          "sha256": "2f8ea398f2d61635dd72264e09988fc8b6edc431777995ef06ead69c13fe9b4e",
           "primary": false,
           "signed": false
         }
@@ -122,8 +122,8 @@
           "format": "zip",
           "arch": "x64",
           "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-windows-x64-portable.zip",
-          "size_bytes": 25243562,
-          "sha256": "0edb1e6fb450676e0d70f4e40f4f65152a3dac4bd8a46c44d13a6a4ab3290660",
+          "size_bytes": 25249173,
+          "sha256": "821d9783be31fd9b53d3548967f23d39a1a2b562e415e639357b3b389937eabf",
           "primary": false,
           "signed": false
         },
@@ -133,8 +133,8 @@
           "format": "msix",
           "arch": "x64",
           "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-windows-x64.msix",
-          "size_bytes": 25618693,
-          "sha256": "df2539079ccb16094b01833ad5421c72acdc0d0a136402d4e21a2617fc191fa6",
+          "size_bytes": 25626465,
+          "sha256": "817bdf0f9488a1024f31b39ac361cbde522ea618aefe125fad3c3b1a906e08bf",
           "primary": false,
           "signed": false
         }
@@ -159,8 +159,8 @@
           "format": "appimage",
           "arch": "x64",
           "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-linux-x64.AppImage",
-          "size_bytes": 21060088,
-          "sha256": "4238923d8fdedca84b89d1b0e9b8326e7b1362c2307ecddce63955c006e84452",
+          "size_bytes": 21076472,
+          "sha256": "a63d639b6894b7035c5ae42562dbfa244fc6c1608a5b5c1ba93cc61bd1187c15",
           "primary": true,
           "signed": false
         },
@@ -170,8 +170,8 @@
           "format": "deb",
           "arch": "x64",
           "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-linux-x64.deb",
-          "size_bytes": 17056810,
-          "sha256": "72e776f2fde85eb2b36dfdf9d3d292a95d5bfe2f096e4e8da1c4fb7f41c80806",
+          "size_bytes": 17072876,
+          "sha256": "44482c14f2c0afd6567dc793e1b3037e208065c458212b6823f8239b10f6bada",
           "primary": false,
           "signed": false
         },
@@ -181,8 +181,8 @@
           "format": "rpm",
           "arch": "x64",
           "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-linux-x64.rpm",
-          "size_bytes": 17078787,
-          "sha256": "ade0b6460b30b1f745223a8a272c5c7b2a1f5efe55d5b344e83b728338e9a4ec",
+          "size_bytes": 17096454,
+          "sha256": "4dcc8c9d145a01368c4b4404eb5d4b7c4da4139eb8a0aa0b3f7142ca44551e8a",
           "primary": false,
           "signed": false
         },
@@ -192,8 +192,8 @@
           "format": "tar.gz",
           "arch": "x64",
           "url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-linux-x64.tar.gz",
-          "size_bytes": 22031469,
-          "sha256": "87adb9073144a927c111b8e1767352e096cd39d7aadc0fb75c18cf2e462f5907",
+          "size_bytes": 22046848,
+          "sha256": "eebf379c3af2757eb7e66f227cdbd800821c77229ebd6c4ab05c33d012ed9a4a",
           "primary": false,
           "signed": false
         }
