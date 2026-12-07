@@ -2986,7 +2986,7 @@ class CommunityRepository extends ChangeNotifier {
       'profiles!community_posts_author_id_fkey(id, handle, display_name, avatar_url, bio, role, experience_level, trading_style, location, website, avg_hold_duration, primary_market, top_strategy, risk_mantra, verified, win_rate, followers_count, following_count, posts_count, subscription_tier), '
       'community_post_trade_setups(ticker, side, entry, stop_loss, target1), '
       'community_post_attachments(kind, url, title, ref_id), '
-      'community_polls(id, question, expires_at, community_poll_options(id, option_text, votes_count))';
+      'community_polls(id, question, expires_at, community_poll_options!community_poll_options_poll_id_fkey(id, option_text, votes_count))';
 
   static const String _postSelectColumnsRich =
       'id, author_id, body, created_at, is_pinned, is_public, tickers, tags, topic, '
@@ -2998,7 +2998,7 @@ class CommunityRepository extends ChangeNotifier {
       'profiles!community_posts_author_id_fkey(id, handle, display_name, avatar_url, bio, role, experience_level, trading_style, location, website, avg_hold_duration, primary_market, top_strategy, risk_mantra, verified, win_rate, followers_count, following_count, posts_count, subscription_tier), '
       'community_post_trade_setups(ticker, side, entry, exit_price, stop_loss, target1, instrument_type, catalyst, timeframe, r_multiple), '
       'community_post_attachments(kind, url, title, ref_id, alt_text, sort_order), '
-      'community_polls(id, question, expires_at, allow_multiple, community_poll_options(id, option_text, votes_count))';
+      'community_polls(id, question, expires_at, allow_multiple, community_poll_options!community_poll_options_poll_id_fkey(id, option_text, votes_count))';
 
   bool _preferRichPostSelect = true;
 
@@ -8756,11 +8756,14 @@ class CommunityRepository extends ChangeNotifier {
             unawaited(
               client
                   .from('community_poll_votes')
-                  .upsert({
-                    'poll_id': targetPoll!.id,
-                    'option_id': chosenOption!.id,
-                    'user_id': currentUserId,
-                  })
+                  .upsert(
+                    {
+                      'poll_id': targetPoll!.id,
+                      'option_id': chosenOption!.id,
+                      'user_id': currentUserId,
+                    },
+                    onConflict: 'poll_id,option_id,user_id',
+                  )
                   .catchError((e) {
                     debugPrint('[CommunityRepository] votePoll error: $e');
                   }),
