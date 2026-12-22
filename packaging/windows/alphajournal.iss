@@ -3,10 +3,10 @@
 ;   iscc /DAppVersion=1.0.0-beta /DAppNumericVersion=1.0.0.1 /DBuildDir=... /DOutputDir=... /DOutputBaseFilename=... packaging\windows\alphajournal.iss
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0-beta.9"
+  #define AppVersion "1.0.0-beta.10"
 #endif
 #ifndef AppNumericVersion
-  #define AppNumericVersion "1.0.0.10"
+  #define AppNumericVersion "1.0.0.11"
 #endif
 #ifndef BuildDir
   #define BuildDir "..\..\build\windows\x64\runner\Release"
@@ -15,7 +15,7 @@
   #define OutputDir "..\..\dist"
 #endif
 #ifndef OutputBaseFilename
-  #define OutputBaseFilename "AlphaJournal-1.0.0-beta.9-windows-x64-setup"
+  #define OutputBaseFilename "AlphaJournal-1.0.0-beta.10-windows-x64-setup"
 #endif
 #ifndef RepoRoot
   #define RepoRoot "..\.."

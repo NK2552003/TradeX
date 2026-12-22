@@ -30,7 +30,12 @@ class CachedEnvelope<T> {
     return diff.isNegative ? Duration.zero : diff;
   }
 
-  bool isFresh(Duration ttl, {DateTime? now}) => age(now: now) <= ttl;
+  bool isFresh(Duration ttl, {DateTime? now}) {
+    if (StaleCacheStore.isInvalidatedByFreshLaunch(cachedAt)) {
+      return false;
+    }
+    return age(now: now) <= ttl;
+  }
 
   bool isUsableStale(Duration maxStale, {DateTime? now}) =>
       age(now: now) <= maxStale;
@@ -55,6 +60,37 @@ class StaleCacheStore {
   /// within the 5 MB origin quota across all cached namespaces while giving
   /// rich feed & thread snapshots headroom.
   static const int defaultMaxBytes = 640 * 1024;
+
+  static DateTime? _freshLaunchBoundary;
+
+  /// UTC timestamp recorded on a fresh app/web open (not a warm resume from
+  /// OS Recents / recent windows). Cached entries and read-sync throttles
+  /// stamped before this boundary are treated as stale so every page fetches
+  /// refreshed live data automatically while keeping cached data available for
+  /// instant first paint and offline fallback.
+  static DateTime? get freshLaunchBoundary => _freshLaunchBoundary;
+
+  /// Marks the start of a fresh app or web open.
+  static void markFreshLaunchBoundary({DateTime? at}) {
+    _freshLaunchBoundary = (at ?? DateTime.now()).toUtc();
+  }
+
+  /// Clears the fresh-launch boundary (for deterministic unit tests).
+  @visibleForTesting
+  static void clearFreshLaunchBoundaryForTest() {
+    _freshLaunchBoundary = null;
+  }
+
+  /// Returns `true` when a fresh-launch boundary is active and [timestamp]
+  /// predates it (or is null). Once fresh data is synced during the current
+  /// session (`timestamp >= _freshLaunchBoundary`), returns `false` so warm
+  /// resumes from Recents / recent windows stay fast and non-disruptive.
+  static bool isInvalidatedByFreshLaunch(DateTime? timestamp) {
+    final DateTime? boundary = _freshLaunchBoundary;
+    if (boundary == null) return false;
+    if (timestamp == null) return true;
+    return timestamp.toUtc().isBefore(boundary);
+  }
 
   /// Estimates the UTF-8 byte length of [data] once JSON-encoded.
   static int estimateEncodedBytes(Object? data) {
@@ -310,11 +346,16 @@ class StaleCacheStore {
   }
 
   /// Returns `true` when [throttleKey] was marked within [window].
+  ///
+  /// When [respectFreshLaunch] is `true` (the default), any throttle stamped
+  /// before [freshLaunchBoundary] expires automatically so fresh app/web opens
+  /// always sync live settings/data once while warm Recents resumes stay cached.
   static Future<bool> isThrottleWindowActive(
     String throttleKey,
     Duration window, {
     String actor = 'global',
     DateTime? now,
+    bool respectFreshLaunch = true,
   }) async {
     try {
       final SharedPreferences prefs = await SharedPreferences.getInstance();
@@ -324,6 +365,9 @@ class StaleCacheStore {
       if (raw == null || raw.isEmpty) return false;
       final DateTime? ts = DateTime.tryParse(raw)?.toUtc();
       if (ts == null) return false;
+      if (respectFreshLaunch && isInvalidatedByFreshLaunch(ts)) {
+        return false;
+      }
       final Duration elapsed = (now ?? DateTime.now()).toUtc().difference(ts);
       return !elapsed.isNegative && elapsed < window;
     } catch (_) {

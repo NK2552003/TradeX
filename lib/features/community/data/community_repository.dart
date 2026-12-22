@@ -65,6 +65,7 @@ class CommunityRepository extends ChangeNotifier {
   static const Duration _feedFreshTtl = Duration(minutes: 2);
   static const Duration _feedMaxStaleAge = Duration(days: 7);
   static const Duration _newPostsCheckCooldown = Duration(seconds: 12);
+  static const Duration _countersSyncCooldown = Duration(seconds: 30);
   static const Duration _bookmarksFreshTtl = Duration(minutes: 10);
   static const Duration _commentsFreshTtl = Duration(minutes: 2);
   static const String _feedCacheNamespace = 'community_feed';
@@ -82,11 +83,13 @@ class CommunityRepository extends ChangeNotifier {
   bool _isLoadingNewPosts = false;
   bool _isRefreshingIncremental = false;
   bool _checkingForNewPosts = false;
+  bool _syncingVisibleCounters = false;
   bool _hasLoadedFollows = false;
   String _followLoadedForUserId = '';
   bool _pendingFollowRefresh = false;
   DateTime? _lastFeedSyncedAt;
   DateTime? _lastNewPostsCheckAt;
+  DateTime? _lastCountersSyncAt;
   DateTime? _lastBookmarksSyncedAt;
   Future<void>? _bookmarksLoadFuture;
   final Map<String, DateTime> _commentsSyncedAtByPost = <String, DateTime>{};
@@ -1324,12 +1327,11 @@ class CommunityRepository extends ChangeNotifier {
       subscribeToRealtimeNotifications();
       unawaited(fetchTopicsFromSupabase());
       unawaited(fetchTagsFromSupabase());
-      if (hydrated && _forYouPosts.isNotEmpty) {
-        // Stale-while-revalidate: keep showing the cached feed immediately,
-        // surface any newly published posts via the "X new posts" pill instead
-        // of re-downloading the entire feed, refresh visible author avatars /
-        // profiles when stale or missing. Cached content and counters are
-        // always reconciled; delta notifications refresh when the cache ages.
+      final bool invalidatedByFreshLaunch =
+          StaleCacheStore.isInvalidatedByFreshLaunch(_lastFeedSyncedAt);
+      if (hydrated && _forYouPosts.isNotEmpty && !invalidatedByFreshLaunch) {
+        // Warm SWR path (not a fresh open): keep showing cached feed and
+        // surface any newly published posts via the "X new posts" pill.
         unawaited(checkForNewPostsNow());
         final bool isFresh =
             _lastFeedSyncedAt != null &&
@@ -1344,7 +1346,14 @@ class CommunityRepository extends ChangeNotifier {
           unawaited(fetchNewNotificationsFromSupabase());
         }
       } else {
+        // Fresh app/web open (or empty cache): automatically refresh the live
+        // feed, notifications, and author profiles while keeping hydrated
+        // cached posts visible as instant first paint / offline fallback.
         await fetchFromSupabase();
+        if (!_disposed) {
+          unawaited(fetchNewNotificationsFromSupabase());
+          unawaited(syncVisibleAuthorProfiles(force: true));
+        }
       }
     }
   }
@@ -2013,11 +2022,24 @@ class CommunityRepository extends ChangeNotifier {
   /// Refreshes live engagement counters (`likes`, `comments`, `reposts`,
   /// `views`, `is_pinned`, visibility) for cached feed posts in bounded
   /// batches using the compact `community_posts_counters_sync` RPC.
-  Future<bool> syncVisiblePostCounters({Set<String>? onlyIds}) async {
+  Future<bool> syncVisiblePostCounters({
+    Set<String>? onlyIds,
+    bool force = false,
+  }) async {
     if (_disposed ||
         !SupabaseConfig.isConfigured ||
         (_forYouPosts.isEmpty && _bookmarkedPosts.isEmpty)) {
       return false;
+    }
+    final bool isFullSync = onlyIds == null;
+    if (isFullSync) {
+      if (_syncingVisibleCounters) return false;
+      if (!force &&
+          _lastCountersSyncAt != null &&
+          DateTime.now().difference(_lastCountersSyncAt!) <
+              _countersSyncCooldown) {
+        return false;
+      }
     }
     final List<CommunityPost> cachedPosts = <CommunityPost>[
       ..._forYouPosts,
@@ -2030,6 +2052,10 @@ class CommunityRepository extends ChangeNotifier {
     final List<String> ids = requestedIds.toList(growable: false);
     if (ids.isEmpty) return false;
 
+    if (isFullSync) {
+      _syncingVisibleCounters = true;
+      _lastCountersSyncAt = DateTime.now();
+    }
     try {
       final client = SupabaseConfig.client;
       if (client == null) return false;
@@ -2238,6 +2264,10 @@ class CommunityRepository extends ChangeNotifier {
     } catch (e) {
       debugPrint('[CommunityRepository] syncVisiblePostCounters error: $e');
       return false;
+    } finally {
+      if (isFullSync) {
+        _syncingVisibleCounters = false;
+      }
     }
   }
 
@@ -2395,7 +2425,10 @@ class CommunityRepository extends ChangeNotifier {
     }
 
     final DateTime? lastSynced = _commentsSyncedAtByPost[postId];
+    final bool invalidatedByFreshLaunch =
+        StaleCacheStore.isInvalidatedByFreshLaunch(lastSynced);
     if (!forceDelta &&
+        !invalidatedByFreshLaunch &&
         lastSynced != null &&
         DateTime.now().toUtc().difference(lastSynced) <= _commentsFreshTtl) {
       return commentsForPost(postId);
@@ -2416,7 +2449,9 @@ class CommunityRepository extends ChangeNotifier {
     try {
       fetched = await _fetchCommentsQuery(
         postId: postId,
-        afterCreatedAt: existingFlat.isNotEmpty ? newestCommentAt : null,
+        afterCreatedAt: (!invalidatedByFreshLaunch && existingFlat.isNotEmpty)
+            ? newestCommentAt
+            : null,
         rethrowOnError: true,
       );
     } catch (e) {
@@ -2425,11 +2460,12 @@ class CommunityRepository extends ChangeNotifier {
     }
     if (_disposed) return commentsForPost(postId);
 
-    if (fetched.isNotEmpty || existingFlat.isEmpty) {
-      final Map<String, CommunityComment> mergedById =
-          <String, CommunityComment>{
-            for (final c in existingFlat) c.id: c.copyWith(replies: const []),
-          };
+    if (invalidatedByFreshLaunch || fetched.isNotEmpty || existingFlat.isEmpty) {
+      final Map<String, CommunityComment> mergedById = invalidatedByFreshLaunch
+          ? <String, CommunityComment>{}
+          : <String, CommunityComment>{
+              for (final c in existingFlat) c.id: c.copyWith(replies: const []),
+            };
       for (final c in fetched) {
         mergedById[c.id] = c.copyWith(replies: const []);
       }
@@ -4543,7 +4579,7 @@ class CommunityRepository extends ChangeNotifier {
       return;
     }
     _isLoading = true;
-    notifyListeners();
+    if (!_disposed) notifyListeners();
     try {
       final client = SupabaseConfig.client!;
       final targetUserId = _resolveUserId();

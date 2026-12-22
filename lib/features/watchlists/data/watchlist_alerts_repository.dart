@@ -80,6 +80,8 @@ class WatchlistAlertsRepository extends ChangeNotifier {
   List<WatchlistPriceAlert> _alerts = const <WatchlistPriceAlert>[];
   bool _loading = false;
   bool _loaded = false;
+  String? _loadedUserId;
+  Future<List<WatchlistPriceAlert>>? _inFlightFetch;
   String? _error;
 
   List<WatchlistPriceAlert> get alerts => _alerts;
@@ -97,40 +99,67 @@ class WatchlistAlertsRepository extends ChangeNotifier {
   }
 
   Future<List<WatchlistPriceAlert>> fetchAll({bool force = false}) async {
-    if (_loaded && !force) return _alerts;
     final client = SupabaseConfig.client;
     final user = client?.auth.currentUser;
     if (client == null || user == null) {
+      final bool hadState =
+          _alerts.isNotEmpty || _loaded || _loading || _error != null;
       _alerts = const <WatchlistPriceAlert>[];
-      _loaded = true;
+      _loaded = false;
+      _loadedUserId = null;
+      _inFlightFetch = null;
+      _loading = false;
       _error = null;
-      notifyListeners();
+      if (hadState) notifyListeners();
       return _alerts;
     }
-    _loading = true;
-    _error = null;
-    notifyListeners();
-    try {
-      final rows = await client
-          .from('price_alerts')
-          .select(
-            'id,symbol,exchange,condition,target_value,repeat,is_active,last_triggered_at,created_at',
-          )
-          .eq('user_id', user.id)
-          .order('created_at', ascending: false)
-          .limit(100);
-      _alerts = (rows as List<dynamic>)
-          .whereType<Map<String, dynamic>>()
-          .map(WatchlistPriceAlert.fromMap)
-          .toList(growable: false);
-      _loaded = true;
-    } catch (err) {
-      _error = 'Unable to load price alerts.';
-    } finally {
-      _loading = false;
-      notifyListeners();
+    if (_loaded && !force && _loadedUserId == user.id) return _alerts;
+    if (_inFlightFetch != null && !force && _loadedUserId == user.id) {
+      return _inFlightFetch!;
     }
-    return _alerts;
+
+    final String targetUserId = user.id;
+    _loadedUserId = targetUserId;
+    final Future<List<WatchlistPriceAlert>> request = () async {
+      _loading = true;
+      _error = null;
+      notifyListeners();
+      try {
+        final rows = await client
+            .from('price_alerts')
+            .select(
+              'id,symbol,exchange,condition,target_value,repeat,is_active,last_triggered_at,created_at',
+            )
+            .eq('user_id', targetUserId)
+            .order('created_at', ascending: false)
+            .limit(100);
+        if (SupabaseConfig.client?.auth.currentUser?.id != targetUserId) {
+          return _alerts;
+        }
+        _alerts = (rows as List<dynamic>)
+            .whereType<Map<String, dynamic>>()
+            .map(WatchlistPriceAlert.fromMap)
+            .toList(growable: false);
+        _loaded = true;
+        _loadedUserId = targetUserId;
+      } catch (err) {
+        if (SupabaseConfig.client?.auth.currentUser?.id == targetUserId) {
+          _error = 'Unable to load price alerts.';
+        }
+      } finally {
+        _loading = false;
+        notifyListeners();
+      }
+      return _alerts;
+    }();
+    _inFlightFetch = request;
+    try {
+      return await request;
+    } finally {
+      if (identical(_inFlightFetch, request)) {
+        _inFlightFetch = null;
+      }
+    }
   }
 
   Future<WatchlistPriceAlert> createAlert({
@@ -183,6 +212,7 @@ class WatchlistAlertsRepository extends ChangeNotifier {
     final created = WatchlistPriceAlert.fromMap(row);
     _alerts = <WatchlistPriceAlert>[created, ..._alerts];
     _loaded = true;
+    _loadedUserId = user.id;
     notifyListeners();
     return created;
   }
@@ -211,6 +241,8 @@ class WatchlistAlertsRepository extends ChangeNotifier {
     _alerts = const <WatchlistPriceAlert>[];
     _loading = false;
     _loaded = false;
+    _loadedUserId = null;
+    _inFlightFetch = null;
     _error = null;
     notifyListeners();
   }

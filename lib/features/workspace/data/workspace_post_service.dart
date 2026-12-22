@@ -83,18 +83,39 @@ class WorkspacePostService {
   final StreamController<List<AppPostLinkInfo>> _controller =
       StreamController<List<AppPostLinkInfo>>.broadcast();
 
+  static const Duration _freshTtl = Duration(minutes: 5);
+
   RealtimeChannel? _realtimeChannel;
   Timer? _realtimeDebounceTimer;
   Future<void>? _inFlightFetch;
   String? _boundUserId;
+  DateTime? _lastSyncedAt;
 
   void _onVisibilityChanged(bool isVisible) {
     if (!isVisible || !SupabaseConfig.isConfigured) return;
     final uid = _resolveUserId();
     if (uid.isEmpty) return;
-    _teardownRealtime();
-    _boundUserId = uid;
-    unawaited(_initSupabase());
+    final bool userChanged = _boundUserId != uid;
+    final bool needsRealtime = userChanged || _realtimeChannel == null;
+    final bool isStale =
+        userChanged ||
+        _lastSyncedAt == null ||
+        DateTime.now().toUtc().difference(_lastSyncedAt!) > _freshTtl;
+    if (!needsRealtime && !isStale) return;
+    if (userChanged) {
+      _teardownRealtime();
+      _links.clear();
+      _lastSyncedAt = null;
+      _boundUserId = uid;
+      unawaited(_initSupabase());
+      return;
+    }
+    if (isStale) {
+      unawaited(fetchFromSupabase());
+    }
+    if (needsRealtime) {
+      _subscribeRealtime();
+    }
   }
 
   void _teardownRealtime() {
@@ -114,6 +135,7 @@ class WorkspacePostService {
     _teardownRealtime();
     _boundUserId = null;
     _inFlightFetch = null;
+    _lastSyncedAt = null;
     _links.clear();
     if (!_controller.isClosed) {
       _controller.add(const <AppPostLinkInfo>[]);
@@ -131,6 +153,7 @@ class WorkspacePostService {
     if (_boundUserId == uid && _realtimeChannel != null) return;
     _teardownRealtime();
     _links.clear();
+    _lastSyncedAt = null;
     _boundUserId = uid;
     unawaited(_initSupabase());
   }
@@ -270,6 +293,7 @@ class WorkspacePostService {
       } else if (_links.isEmpty) {
         _seedDefaultMockData();
       }
+      _lastSyncedAt = DateTime.now().toUtc();
     } catch (e) {
       debugPrint('[WorkspacePostService] fetchFromSupabase error: $e');
       if (_links.isEmpty) {

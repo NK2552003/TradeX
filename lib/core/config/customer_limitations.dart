@@ -149,6 +149,7 @@ class CustomerTierQuota {
     if (!force && SupabaseConfig.isConfigured) {
       if (_published.isNotEmpty &&
           _catalogueFetchedAt != null &&
+          !StaleCacheStore.isInvalidatedByFreshLaunch(_catalogueFetchedAt) &&
           DateTime.now().difference(_catalogueFetchedAt!) <=
               _catalogueFreshTtl) {
         return;
@@ -171,17 +172,21 @@ class CustomerTierQuota {
         } catch (_) {}
       }
     }
-    final catalogue = await publicSiteRepository().pricing();
-    installPublishedCatalogue(catalogue);
-    _catalogueFetchedAt = DateTime.now().toUtc();
-    if (SupabaseConfig.isConfigured) {
-      unawaited(
-        StaleCacheStore.write(
-          _catalogueCacheNamespace,
-          actor: 'global',
-          data: catalogue,
-        ),
-      );
+    try {
+      final catalogue = await publicSiteRepository().pricing();
+      installPublishedCatalogue(catalogue);
+      _catalogueFetchedAt = DateTime.now().toUtc();
+      if (SupabaseConfig.isConfigured) {
+        unawaited(
+          StaleCacheStore.write(
+            _catalogueCacheNamespace,
+            actor: 'global',
+            data: catalogue,
+          ),
+        );
+      }
+    } catch (_) {
+      if (_published.isEmpty) rethrow;
     }
   }
 

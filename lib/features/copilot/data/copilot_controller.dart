@@ -14,6 +14,7 @@ import 'supabase_copilot_api.dart';
 
 class CopilotController extends ChangeNotifier {
   static const Duration _basePollInterval = Duration(minutes: 3);
+  static const Duration _resumeCooldown = Duration(minutes: 2);
   static const int _maxPollFailures = 3;
 
   CopilotController({
@@ -67,6 +68,7 @@ class CopilotController extends ChangeNotifier {
   int _epoch = 0;
   int _loadSequence = 0;
   int _pollFailures = 0;
+  DateTime? _lastReloadAt;
   bool _specialistManuallySelected = false;
   Future<String?>? _creatingThread;
   bool _disposed = false;
@@ -176,6 +178,7 @@ class CopilotController extends ChangeNotifier {
     streamingMessageId = null;
     activity.clear();
     connected = false;
+    _lastReloadAt = null;
     quotaExceeded = false;
     quotaUsed = null;
     quotaLimit = null;
@@ -211,7 +214,11 @@ class CopilotController extends ChangeNotifier {
       _poll = null;
     } else {
       _pollFailures = 0;
-      if (connected && !loading && !generating) {
+      final DateTime? lastReload = _lastReloadAt;
+      final bool withinCooldown =
+          lastReload != null &&
+          DateTime.now().difference(lastReload) < _resumeCooldown;
+      if (connected && !loading && !generating && !withinCooldown) {
         unawaited(reload(quiet: true));
       } else {
         _schedulePoll();
@@ -254,11 +261,13 @@ class CopilotController extends ChangeNotifier {
       if (state == null) {
         // Revision unchanged during quiet poll — skip decryption and quota RPC.
         _pollFailures = 0;
+        _lastReloadAt = DateTime.now();
         return;
       }
       workspace = CopilotWorkspace.fromJson(state);
       connected = true;
       _pollFailures = 0;
+      _lastReloadAt = DateTime.now();
       if (!quiet) error = null;
       if (activeThreadId != null && activeThread == null) activeThreadId = null;
       final defaultSpec = (workspace.settings['defaultSpecialistId'] ?? '')

@@ -229,12 +229,18 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
       if (_activeWatchers > 0) {
         _initRealtime();
       }
+      final bool invalidatedByFreshLaunch =
+          StaleCacheStore.isInvalidatedByFreshLaunch(_lastSyncedAt);
       final bool isFresh =
           hydrated &&
+          !invalidatedByFreshLaunch &&
           _lastSyncedAt != null &&
           DateTime.now().toUtc().difference(_lastSyncedAt!) <= _freshTtl;
       if (!isFresh) {
-        if (hydrated && _strategies.isNotEmpty && _watermarkUpdatedAt != null) {
+        if (!invalidatedByFreshLaunch &&
+            hydrated &&
+            _strategies.isNotEmpty &&
+            _watermarkUpdatedAt != null) {
           await _syncDeltaFromSupabase();
         } else {
           await _fetchFromSupabase();
@@ -471,9 +477,12 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
     if (!isVisible || _activeWatchers <= 0 || !SupabaseConfig.isConfigured) {
       return;
     }
-    _teardownRealtime();
-    _initRealtime();
-    if (_initialized) {
+    if (_realtimeChannel == null || !_subscribedToRealtime) {
+      _initRealtime();
+    }
+    if (_initialized &&
+        (_lastSyncedAt == null ||
+            DateTime.now().toUtc().difference(_lastSyncedAt!) > _freshTtl)) {
       unawaited(_syncDeltaFromSupabase());
     }
   }
@@ -914,11 +923,16 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
   Future<List<AppStrategy>> fetchAll() async {
     await _init();
     if (SupabaseConfig.isConfigured) {
+      final bool invalidatedByFreshLaunch =
+          StaleCacheStore.isInvalidatedByFreshLaunch(_lastSyncedAt);
       final bool isFresh =
+          !invalidatedByFreshLaunch &&
           _lastSyncedAt != null &&
           DateTime.now().toUtc().difference(_lastSyncedAt!) <= _freshTtl;
       if (!isFresh) {
-        if (_strategies.isNotEmpty && _watermarkUpdatedAt != null) {
+        if (!invalidatedByFreshLaunch &&
+            _strategies.isNotEmpty &&
+            _watermarkUpdatedAt != null) {
           await _syncDeltaFromSupabase();
         } else {
           await _fetchFromSupabase();

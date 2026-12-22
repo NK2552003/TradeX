@@ -9,6 +9,7 @@ import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:alphajournal/app.dart';
 import 'package:alphajournal/core/app-ui/theme/app_theme_controller.dart';
+import 'package:alphajournal/core/cache/fresh_launch_coordinator.dart';
 import 'package:alphajournal/core/config/env_config.dart';
 import 'package:alphajournal/core/config/legacy_brand_storage_migration.dart';
 import 'package:alphajournal/core/config/startup_ready.dart';
@@ -48,6 +49,9 @@ Future<void> main() async {
   runZonedGuarded(
     () async {
       WidgetsFlutterBinding.ensureInitialized();
+      // Mark a fresh-launch boundary only on cold/fresh opens (never on warm
+      // resumes from OS Recents, recent windows, or browser back/forward).
+      FreshLaunchCoordinator.instance.initializeForCurrentLaunch();
 
       // Suppress framework/app debugPrint output in release builds so
       // diagnostic logs and internal state never leak to device/browser logs.

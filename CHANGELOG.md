@@ -6,6 +6,29 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [1.0.0-beta.10] - 2026-12-22
+
+### Added
+
+- **Automatic Fresh-Open Live Refresh (`FreshLaunchCoordinator` & `StaleCacheStore` Launch Boundary):** Added `lib/core/cache/fresh_launch_coordinator.dart` (`_stub.dart` / `_web.dart`) and launch-boundary freshness tracking in `StaleCacheStore` so every cold/fresh app open (when not already alive in OS Recents / recent windows) and every fresh browser tab/window open (not restored via `back_forward` history or an already-open tab) automatically fetches live refreshed data across **Community**, **Notes**, **Journal**, **Strategies**, **Market Intelligence / Community Preview**, **Watchlists**, **Private Messages**, **Pricing / Entitlements**, and **Settings**, while keeping persisted caches intact for instant first paint and offline fallback.
+- **One-Shot Web Fresh-Open Auto-Update:** `AppUpdateCoordinator` now force-checks `app-update.json` on fresh launches and, on Web fresh opens only, automatically applies a newly deployed web build once per version (guarded via `sessionStorage` to prevent reload loops) while keeping warm OS Recents / recent-window resumes passive and non-disruptive.
+- **Fresh-Launch & Cache Regression Tests:** Extended `test/core/cache/stale_cache_store_test.dart` to verify pre-launch cache invalidation, offline fallback preservation, post-launch warm-resume freshness, read vs. write-heartbeat throttle separation, and Web navigation classification (`navigate`, `reload`, `back_forward`, active window).
+
+### Changed
+
+- **Unified Single-Line Live Editor Toolbar & Dark-Mode Rendering:** Merged `H1`, `H2`, `H3`, `To-do`, `Inline code`, `Divider`, `Undo`, and `Redo` into one cohesive single-line `UiEditorToolbar` pill across `NotionLiveEditor` and `VisualPageEditor`, with explicit theme-aware `DefaultStyles` colors fixing black text in dark mode, true `<hr>` ↔ `---` horizontal divider round-tripping, and full-body Post Live Preview rendering.
+- **Version Sync (`1.0.0-beta.10+11`):** Bumped application version to `1.0.0-beta.10+11` (Android Google Play `versionCode: 11`) and synchronized `pubspec.yaml`, `web/app-update.json` (including release `changes` across all 6 platforms), `packaging/windows/alphajournal.iss`, `assets/legal/publication_library.json`, and `scripts/verify_beta8_audit.py`.
+
+### Fixed
+
+- **Journal Remotely Deleted Entries Resurrecting from Local Cache:** Fixed `JournalRepositoryImpl._fetchFromSupabase()` to preserve only unsynced non-UUID local drafts (`!_isUuid(t.id)`) so trades hard-deleted remotely are never re-added as zombie records from disk cache.
+- **Warm OS Recents / Tab Switch Realtime Thrashing:** Fixed `NotesRepositoryImpl`, `JournalRepositoryImpl`, `StrategiesRepositoryImpl`, `WorkspacePostService`, `CopilotController`, `MessagesRepository`, and `CommunityRepository` visibility-resume paths so returning from OS Recents or switching browser tabs no longer tears down active Realtime channels or spams redundant workspace/message/counter syncs within the freshness cooldown window.
+- **Watchlist Price Alerts Permanently Empty After Cold Start:** Fixed `WatchlistAlertsRepository.fetchAll()` never to lock `_loaded = true` when invoked before authentication finishes restoring, scoped alert caches by `user.id`, and deduplicated concurrent in-flight fetches (covered by `test/features/watchlists/watchlist_alerts_repository_test.dart`).
+- **Cross-Account Local AI Settings Leakage:** Fixed `AiSettingsRepositoryImpl._hydrateLocal()` so signed-in users only read their user-scoped preference key and never inherit pre-login or prior-account values from the unscoped fallback key.
+- **Offline Cold-Start Crash in Pricing Catalogue Refresh:** Guarded `CustomerLimitations.refreshPublishedCatalogue()` so an offline fresh launch cleanly retains the hydrated cached pricing catalogue instead of throwing an uncaught network exception.
+- **Stale Community Comments & Market Preview on Fresh Open:** Reconciled full comment trees (`afterCreatedAt: null`) on fresh opens in `CommunityRepository._loadCommentsForPostInternal()`, guarded `notifyListeners()` against disposed state in `fetchFromSupabase()`, and updated `AssetMarketRepository` to prioritize live network quotes/news on fresh opens before falling back to cached snapshots if offline.
+- **Stale `web/app-update.json` Changes Feed:** Replaced outdated `1.0.0-beta.7+8` notes inside `web/app-update.json` with accurate `1.0.0-beta.10+11` release notes and automated cross-file version drift verification in `scripts/verify_beta8_audit.py`.
+
 ## [1.0.0-beta.9] - 2026-12-22
 
 ### Added

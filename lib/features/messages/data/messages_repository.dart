@@ -58,19 +58,29 @@ class MessagesRepository extends ChangeNotifier {
     super.notifyListeners();
   }
 
+  static const Duration _resumeSyncCooldown = Duration(seconds: 45);
+
   void _onVisibilityChanged(bool isVisible) {
     if (_disposed || !isVisible) return;
     if (!_canUseSupabase || _resolveUserId().isEmpty) return;
     _realtimeRetryAttempt = 0;
     _realtimeRetryTimer?.cancel();
     _realtimeRetryTimer = null;
-    if (!_isRealtimeSubscribed || _realtimeChannel == null) {
+    final bool neededReconnect =
+        !_isRealtimeSubscribed || _realtimeChannel == null;
+    if (neededReconnect) {
       _subscribeRealtime();
     }
     if (_activeThreadId != null && _activeThreadChannelId != _activeThreadId) {
       _subscribeActiveThreadChannel(_activeThreadId);
     }
-    unawaited(syncIncremental());
+    final DateTime? lastSync = _lastSyncedAt;
+    final bool isStale =
+        lastSync == null ||
+        DateTime.now().toUtc().difference(lastSync) >= _resumeSyncCooldown;
+    if (neededReconnect || isStale) {
+      unawaited(syncIncremental());
+    }
   }
 
   bool _accessEnabled;
@@ -466,7 +476,10 @@ class MessagesRepository extends ChangeNotifier {
     final bool hydrated = await hydrateFromPersistentCache();
     _subscribeRealtime();
     final bool hasCachedMessages = _messages.values.any((list) => list.isNotEmpty);
-    if (hydrated &&
+    final bool invalidatedByFreshLaunch =
+        StaleCacheStore.isInvalidatedByFreshLaunch(_lastSyncedAt);
+    if (!invalidatedByFreshLaunch &&
+        hydrated &&
         (_threads.isNotEmpty || _requests.isNotEmpty) &&
         hasCachedMessages &&
         _lockedRawPayloads.isEmpty) {

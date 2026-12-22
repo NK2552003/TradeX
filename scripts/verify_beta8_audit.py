@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Automated verification suite for AlphaJournal 1.0.0-beta.9 changes.
+"""Automated verification suite for AlphaJournal 1.0.0-beta.10 changes.
 
 Runs static integrity, import resolution, SQL security policy verification,
-branding hygiene, and secret/credential leak checks across all touched files.
+cross-file version sync verification, branding hygiene, and secret/credential
+leak checks across all touched files.
 """
 
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 import sys
@@ -14,9 +16,27 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 TOUCHED_DART_FILES = [
+    "lib/main.dart",
+    "lib/core/cache/stale_cache_store.dart",
+    "lib/core/cache/fresh_launch_coordinator.dart",
+    "lib/core/cache/fresh_launch_coordinator_stub.dart",
+    "lib/core/cache/fresh_launch_coordinator_web.dart",
+    "lib/core/update/app_update_coordinator.dart",
+    "lib/core/config/customer_limitations.dart",
     "lib/core/network/request_throttler.dart",
     "lib/core/app-ui/blocks/discussion_blocks.dart",
+    "lib/features/community/data/community_repository.dart",
     "lib/features/community/presentation/views/community_discussion_detail_view.dart",
+    "lib/features/notes/data/notes_repository.dart",
+    "lib/features/journal/data/journal_repository.dart",
+    "lib/features/strategies/data/strategies_repository.dart",
+    "lib/features/market_data/data/asset_market_repository.dart",
+    "lib/features/messages/data/messages_repository.dart",
+    "lib/features/watchlists/data/watchlist_alerts_repository.dart",
+    "lib/features/workspace/data/workspace_post_service.dart",
+    "lib/features/copilot/data/copilot_controller.dart",
+    "lib/features/settings/data/repositories/profile_settings_repository.dart",
+    "lib/features/settings/data/repositories/ai_settings_repository.dart",
     "lib/features/auth/data/services/auth_email_policy.dart",
     "lib/features/auth/data/services/supabase_auth_backend_service.dart",
     "lib/features/auth/data/services/auth_backend_service.dart",
@@ -38,8 +58,10 @@ TOUCHED_DART_FILES = [
     "lib/features/community/presentation/widgets/community_highlighted_text.dart",
     "lib/features/auth/presentation/pages/get_started_page.dart",
     "lib/features/public_site/data/public_site_repository.dart",
+    "test/core/cache/stale_cache_store_test.dart",
     "test/features/auth/gmail_only_and_throttling_test.dart",
     "test/core/markdown_kit/notion_live_editor_and_discussion_stats_test.dart",
+    "test/features/watchlists/watchlist_alerts_repository_test.dart",
 ]
 
 MIGRATION_SQL = (
@@ -222,6 +244,48 @@ def check_security_hygiene(paths: list[pathlib.Path]) -> list[str]:
     return errors
 
 
+def check_version_sync() -> list[str]:
+    errors: list[str] = []
+    pubspec = (ROOT / "pubspec.yaml").read_text(encoding="utf-8")
+    m = re.search(r"^version:\s*([^\s+]+)\+(\d+)\s*$", pubspec, re.MULTILINE)
+    if not m:
+        return ["pubspec.yaml missing canonical version: X.Y.Z+BUILD"]
+    semver, build_str = m.group(1), m.group(2)
+    build_num = int(build_str)
+    full_version = f"{semver}+{build_num}"
+
+    # Verify web/app-update.json
+    manifest_path = ROOT / "web" / "app-update.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("release_tag") != f"v{semver}":
+        errors.append(
+            f"web/app-update.json release_tag={manifest.get('release_tag')} != v{semver}"
+        )
+    for platform, entry in (manifest.get("platforms") or {}).items():
+        if entry.get("latest_version") != semver or entry.get("latest_build_number") != build_num:
+            errors.append(
+                f"web/app-update.json platform '{platform}' mismatch: "
+                f"{entry.get('latest_version')}+{entry.get('latest_build_number')} != {full_version}"
+            )
+
+    # Verify Windows installer script
+    iss = (ROOT / "packaging" / "windows" / "alphajournal.iss").read_text(encoding="utf-8")
+    if f'#define AppVersion "{semver}"' not in iss:
+        errors.append(f"packaging/windows/alphajournal.iss missing AppVersion {semver}")
+
+    # Verify Help Centre release notes
+    pub_lib = (ROOT / "assets" / "legal" / "publication_library.json").read_text(encoding="utf-8")
+    if full_version not in pub_lib:
+        errors.append(f"assets/legal/publication_library.json missing {full_version}")
+
+    # Verify CHANGELOG.md has top section for semver
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    if f"## [{semver}]" not in changelog:
+        errors.append(f"CHANGELOG.md missing section ## [{semver}]")
+
+    return errors
+
+
 def main() -> int:
     errors: list[str] = []
     checked_paths: list[pathlib.Path] = []
@@ -239,6 +303,7 @@ def main() -> int:
     sql_path = ROOT / MIGRATION_SQL
     checked_paths.append(sql_path)
     errors.extend(check_sql_migration(sql_path))
+    errors.extend(check_version_sync())
     errors.extend(check_security_hygiene(checked_paths))
 
     if errors:
@@ -249,7 +314,7 @@ def main() -> int:
 
     print(
         f"AUDIT PASSED: Verified {len(TOUCHED_DART_FILES)} Dart files "
-        f"(delimiters + local imports + hygiene) and 1 SQL migration."
+        f"(delimiters + local imports + hygiene), version sync, and 1 SQL migration."
     )
     return 0
 

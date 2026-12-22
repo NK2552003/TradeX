@@ -1,5 +1,9 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
+import 'package:alphajournal/core/cache/fresh_launch_coordinator.dart';
+
+import 'app_update_launcher.dart';
 import 'app_update_models.dart';
 import 'app_update_preferences.dart';
 import 'app_update_prompt.dart';
@@ -27,6 +31,7 @@ class _AppUpdateCoordinatorState extends State<AppUpdateCoordinator>
     with WidgetsBindingObserver {
   bool _isChecking = false;
   bool _isShowingPrompt = false;
+  bool _hasCompletedFreshLaunchCheck = false;
 
   AppUpdateService get _service => widget.service ?? AppUpdateService.instance;
 
@@ -35,33 +40,68 @@ class _AppUpdateCoordinatorState extends State<AppUpdateCoordinator>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if (widget.enabled) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _check());
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _check(isInitialLaunch: true),
+      );
     }
   }
 
   @override
   void didUpdateWidget(covariant AppUpdateCoordinator oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!oldWidget.enabled && widget.enabled) _check();
+    if (!oldWidget.enabled && widget.enabled) {
+      _check(isInitialLaunch: !_hasCompletedFreshLaunchCheck);
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (widget.enabled && state == AppLifecycleState.resumed) _check();
+    // Resuming from OS Recents / recent windows uses the passive TTL check and
+    // never triggers an unexpected auto-reload.
+    if (widget.enabled && state == AppLifecycleState.resumed) {
+      _check(isInitialLaunch: false);
+    }
   }
 
-  Future<void> _check() async {
+  Future<void> _check({required bool isInitialLaunch}) async {
     if (!mounted || _isChecking || _isShowingPrompt) return;
+    final bool isFreshLaunchCheck =
+        isInitialLaunch &&
+        !_hasCompletedFreshLaunchCheck &&
+        FreshLaunchCoordinator.instance.isFreshLaunch;
     _isChecking = true;
     late final AppUpdateStatus status;
     try {
-      status = await _service.check();
+      status = await _service.check(force: isFreshLaunchCheck);
+      if (isInitialLaunch) {
+        _hasCompletedFreshLaunchCheck = true;
+      }
     } finally {
       _isChecking = false;
     }
     if (!mounted || !status.checkedSuccessfully || !status.hasUpdate) {
       return;
     }
+
+    // On Web fresh opens (not returning from recent windows / back-forward),
+    // automatically refresh into the newly deployed web build once per version
+    // so users always land on the latest UI without manual hard-refreshing.
+    final String? latestDisplay = status.release?.latestDisplay;
+    if (kIsWeb &&
+        isFreshLaunchCheck &&
+        latestDisplay != null &&
+        FreshLaunchCoordinator.instance.shouldAutoReloadWebForVersion(
+          latestDisplay,
+        )) {
+      FreshLaunchCoordinator.instance.markAutoReloadedWebForVersion(
+        latestDisplay,
+      );
+      final bool reloaded = await installAppUpdate(
+        status.release?.resolvedUpdateUri,
+      );
+      if (reloaded || !mounted) return;
+    }
+
     final shouldPrompt = await AppUpdatePreferences.shouldPrompt(status);
     if (!mounted || !shouldPrompt) return;
     final promptContext = widget.navigatorKey.currentContext;

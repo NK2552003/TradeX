@@ -209,12 +209,18 @@ class JournalRepositoryImpl implements JournalRepository {
       if (_activeWatchers > 0) {
         _initRealtime();
       }
+      final bool invalidatedByFreshLaunch =
+          StaleCacheStore.isInvalidatedByFreshLaunch(_lastSyncedAt);
       final bool isFresh =
           hydrated &&
+          !invalidatedByFreshLaunch &&
           _lastSyncedAt != null &&
           DateTime.now().toUtc().difference(_lastSyncedAt!) <= _freshTtl;
       if (!isFresh) {
-        if (hydrated && _entries.isNotEmpty && _watermarkUpdatedAt != null) {
+        if (!invalidatedByFreshLaunch &&
+            hydrated &&
+            _entries.isNotEmpty &&
+            _watermarkUpdatedAt != null) {
           await _syncDeltaFromSupabase();
         } else {
           await _fetchFromSupabase();
@@ -486,9 +492,12 @@ class JournalRepositoryImpl implements JournalRepository {
     if (!isVisible || _activeWatchers <= 0 || !SupabaseConfig.isConfigured) {
       return;
     }
-    _teardownRealtime();
-    _initRealtime();
-    if (_initialized) {
+    if (_realtimeChannel == null || !_subscribedToRealtime) {
+      _initRealtime();
+    }
+    if (_initialized &&
+        (_lastSyncedAt == null ||
+            DateTime.now().toUtc().difference(_lastSyncedAt!) > _freshTtl)) {
       unawaited(_syncDeltaFromSupabase());
     }
   }
@@ -620,8 +629,11 @@ class JournalRepositoryImpl implements JournalRepository {
           .toList();
 
       final remoteIds = list.map((t) => t.id).toSet();
+      // Preserve only truly unsynced local-only drafts (non-UUID IDs). Remote
+      // UUID entries absent from the live server response were hard-deleted and
+      // must never be resurrected from persistent cache.
       final localUnsynced = _entries
-          .where((t) => !remoteIds.contains(t.id))
+          .where((t) => !_isUuid(t.id) && !remoteIds.contains(t.id))
           .toList();
 
       _entries
@@ -875,11 +887,16 @@ class JournalRepositoryImpl implements JournalRepository {
   Future<List<AppTrade>> fetchAll() async {
     await _init();
     if (SupabaseConfig.isConfigured) {
+      final bool invalidatedByFreshLaunch =
+          StaleCacheStore.isInvalidatedByFreshLaunch(_lastSyncedAt);
       final bool isFresh =
+          !invalidatedByFreshLaunch &&
           _lastSyncedAt != null &&
           DateTime.now().toUtc().difference(_lastSyncedAt!) <= _freshTtl;
       if (!isFresh) {
-        if (_entries.isNotEmpty && _watermarkUpdatedAt != null) {
+        if (!invalidatedByFreshLaunch &&
+            _entries.isNotEmpty &&
+            _watermarkUpdatedAt != null) {
           await _syncDeltaFromSupabase();
         } else {
           await _fetchFromSupabase();

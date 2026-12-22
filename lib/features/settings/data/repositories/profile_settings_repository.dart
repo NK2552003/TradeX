@@ -1437,6 +1437,7 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
       throttleKey,
       const Duration(hours: 6),
       actor: user.id,
+      respectFreshLaunch: false,
     )) {
       return current;
     }

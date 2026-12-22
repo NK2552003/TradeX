@@ -1166,7 +1166,10 @@ class AssetMarketRepository {
       );
     }
 
-    // Stale-while-revalidate from persistent cache on cold start.
+    // Stale-while-revalidate from persistent cache on warm sessions; on a fresh
+    // app/web open, prefer live refreshed data first and keep the cached
+    // snapshot as an offline fallback so users never land on stale quotes/news.
+    MarketSnapshot? offlineCachedPreview;
     if (!forceNetwork && _enableDiskCache) {
       final cached = await StaleCacheStore.read<Map<String, dynamic>>(
         _communityPreviewCacheNamespace,
@@ -1179,21 +1182,25 @@ class AssetMarketRepository {
       if (cached != null && cached.data.isNotEmpty) {
         final parsed = _parseCommunityPreviewPayload(cached.data);
         if (parsed.instruments.isNotEmpty || parsed.articles.isNotEmpty) {
-          if (!cached.isFresh(_communityPreviewTtl)) {
-            unawaited(
-              _fetchCommunityPreviewFromRpc()
-                  .then((fresh) {
-                    _communityPreviewSnapshot = Future<MarketSnapshot>.value(
-                      fresh,
-                    );
-                    _communityPreviewExpiresAt = DateTime.now().add(
-                      _communityPreviewTtl,
-                    );
-                  })
-                  .catchError((_) {}),
-            );
+          if (StaleCacheStore.isInvalidatedByFreshLaunch(cached.cachedAt)) {
+            offlineCachedPreview = parsed;
+          } else {
+            if (!cached.isFresh(_communityPreviewTtl)) {
+              unawaited(
+                _fetchCommunityPreviewFromRpc()
+                    .then((fresh) {
+                      _communityPreviewSnapshot = Future<MarketSnapshot>.value(
+                        fresh,
+                      );
+                      _communityPreviewExpiresAt = DateTime.now().add(
+                        _communityPreviewTtl,
+                      );
+                    })
+                    .catchError((_) {}),
+              );
+            }
+            return parsed;
           }
-          return parsed;
         }
       }
     }
@@ -1204,6 +1211,9 @@ class AssetMarketRepository {
       debugPrint(
         '[AssetMarketRepository] Community preview unavailable: $error',
       );
+      if (offlineCachedPreview != null) {
+        return offlineCachedPreview;
+      }
       return const MarketSnapshot(
         manifest: <String, dynamic>{
           'data_source': 'community_preview',
@@ -1527,6 +1537,7 @@ class AssetMarketRepository {
   Future<MarketSnapshot> _loadDatabaseSnapshot({
     bool forceNetwork = false,
   }) async {
+    MarketSnapshot? offlineCachedOverview;
     if (!forceNetwork && _enableDiskCache) {
       final cached = await StaleCacheStore.read<Map<String, dynamic>>(
         _paidOverviewCacheNamespace,
@@ -1539,25 +1550,32 @@ class AssetMarketRepository {
       if (cached != null && cached.data.isNotEmpty) {
         final parsed = _parseOverviewPayload(cached.data);
         if (parsed.instruments.isNotEmpty || parsed.articles.isNotEmpty) {
-          if (!cached.isFresh(_snapshotTtl)) {
-            unawaited(
-              _loadDatabaseOverviewPayload()
-                  .then((fresh) {
-                    _snapshot = Future<MarketSnapshot>.value(fresh);
-                    _snapshotExpiresAt = DateTime.now().add(_snapshotTtl);
-                    _liveSnapshotNotifier.value = fresh;
-                  })
-                  .catchError((_) {}),
-            );
+          if (StaleCacheStore.isInvalidatedByFreshLaunch(cached.cachedAt)) {
+            offlineCachedOverview = parsed;
+          } else {
+            if (!cached.isFresh(_snapshotTtl)) {
+              unawaited(
+                _loadDatabaseOverviewPayload()
+                    .then((fresh) {
+                      _snapshot = Future<MarketSnapshot>.value(fresh);
+                      _snapshotExpiresAt = DateTime.now().add(_snapshotTtl);
+                      _liveSnapshotNotifier.value = fresh;
+                    })
+                    .catchError((_) {}),
+              );
+            }
+            return parsed;
           }
-          return parsed;
         }
       }
     }
     try {
       return await _loadDatabaseOverviewPayload();
     } on PostgrestException catch (error) {
-      if (error.code != 'PGRST202' && error.code != '42883') rethrow;
+      if (error.code != 'PGRST202' && error.code != '42883') {
+        if (offlineCachedOverview != null) return offlineCachedOverview;
+        rethrow;
+      }
       debugPrint(
         '[AssetMarketRepository] Aggregated market RPC is not deployed; using compatibility queries.',
       );
@@ -1565,6 +1583,9 @@ class AssetMarketRepository {
       debugPrint(
         '[AssetMarketRepository] Aggregated market RPC returned an invalid payload; using compatibility queries: $error',
       );
+    } catch (_) {
+      if (offlineCachedOverview != null) return offlineCachedOverview;
+      rethrow;
     }
     final client = _database;
     final values = await Future.wait<dynamic>([

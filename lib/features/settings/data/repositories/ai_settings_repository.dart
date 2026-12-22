@@ -87,7 +87,9 @@ class AiSettingsRepositoryImpl extends AiSettingsRepository {
       final uid = _activeUserId();
       _ensureAccountScope(uid);
       final sp = await SharedPreferences.getInstance();
-      final raw = sp.getString(_storageKeyFor(uid)) ?? sp.getString(_prefsKey);
+      final raw = (uid != null && uid.isNotEmpty)
+          ? sp.getString(_storageKeyFor(uid))
+          : sp.getString(_prefsKey);
       if (raw != null && raw.trim().isNotEmpty) {
         final decoded = jsonDecode(raw);
         if (decoded is Map) {

@@ -1,20 +1,20 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-22T10:09:43+00:00",
-  "release_notes_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.9",
+  "generated_at": "2026-12-22T12:00:00+00:00",
+  "release_notes_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10",
   "platforms": {
     "web": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.9",
-      "latest_build_number": 10,
+      "latest_version": "1.0.0-beta.10",
+      "latest_build_number": 11,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://app.alphajournal.in",
-      "summary": "AlphaJournal web updates are applied by securely reloading the latest deployed build.",
+      "summary": "AlphaJournal web updates are applied automatically on fresh opens by securely reloading the latest deployed build.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.9",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.9",
+      "release_tag": "v1.0.0-beta.10",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10",
       "downloads": [
         {
           "filename": "AlphaJournal-1.0.0-beta.5-web.tar.gz",
@@ -42,42 +42,42 @@
     },
     "android": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.9",
-      "latest_build_number": 10,
+      "latest_version": "1.0.0-beta.10",
+      "latest_build_number": 11,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://play.google.com/store/apps/details?id=com.nk2552003.alphajournal",
       "summary": "Update AlphaJournal through Google Play for the latest features and fixes.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.9",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.9"
+      "release_tag": "v1.0.0-beta.10",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10"
     },
     "ios": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.9",
-      "latest_build_number": 10,
+      "latest_version": "1.0.0-beta.10",
+      "latest_build_number": 11,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.5",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10",
       "summary": "Download the latest AlphaJournal iOS beta archive (.ipa) or release notes from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.9",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.9"
+      "release_tag": "v1.0.0-beta.10",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10"
     },
     "macos": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.9",
-      "latest_build_number": 10,
+      "latest_version": "1.0.0-beta.10",
+      "latest_build_number": 11,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-macos-universal.dmg",
       "summary": "Download the latest AlphaJournal macOS beta disk image (.dmg) or portable .zip from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.9",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.9",
+      "release_tag": "v1.0.0-beta.10",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10",
       "downloads": [
         {
           "filename": "AlphaJournal-1.0.0-beta.5-macos-universal.dmg",
@@ -105,16 +105,16 @@
     },
     "windows": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.9",
-      "latest_build_number": 10,
+      "latest_version": "1.0.0-beta.10",
+      "latest_build_number": 11,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-windows-x64-portable.zip",
       "summary": "Download the latest AlphaJournal Windows beta installer (.exe), portable .zip, or .msix from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.9",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.9",
+      "release_tag": "v1.0.0-beta.10",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10",
       "downloads": [
         {
           "filename": "AlphaJournal-1.0.0-beta.5-windows-x64-portable.zip",
@@ -142,16 +142,16 @@
     },
     "linux": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.9",
-      "latest_build_number": 10,
+      "latest_version": "1.0.0-beta.10",
+      "latest_build_number": 11,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-linux-x64.AppImage",
       "summary": "Download the latest AlphaJournal Linux beta package (.AppImage, .deb, .rpm, or .tar.gz) from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.9",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.9",
+      "release_tag": "v1.0.0-beta.10",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10",
       "downloads": [
         {
           "filename": "AlphaJournal-1.0.0-beta.5-linux-x64.AppImage",
@@ -200,17 +200,15 @@
       ]
     }
   },
-  "release_tag": "v1.0.0-beta.9",
+  "release_tag": "v1.0.0-beta.10",
   "channel": "beta",
   "prerelease": true,
   "web_release_notes_url": "https://alphajournal.in/help/release-notes",
-  "checksums_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.9/SHA256SUMS.txt",
+  "checksums_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.10/SHA256SUMS.txt",
   "changes": [
-    "Lightweight Public Registration Capacity RPC (get_signup_capacity_status()): Added forward-only Supabase migration 20261208070000_raise_user_cap_1000_and_status_rpc.sql...",
-    "Bounded Batch Hydration for Linked Discussions: Added CommunityDiscussionsRepository.fetchDiscussionsByIds() and fetchRepliesByIds() (single .inFilter queries with in-flight...",
-    "Registration Capacity Raised (100 → 1,000): Raised the non-admin registration cap from 100 to 1,000 users across both public.enforce_user_registration_cap() (BEFORE INSERT on...",
-    "Discussion Detail Stats Bar (AppDiscussionStatsBar): Balanced 5-metric desktop/side-sheet wrapping into an even 3:2 two-row layout (eliminating the orphaned 4:1 share row)...",
-    "Linked Discussion Post Preview Card (AppDiscussionShareCard): Anchored Join Discussion → and the #N badge pill flush to the right edge (with overflow-safe right-aligned...",
-    "Bumped application version to 1.0.0-beta.7+8 (Android Google Play versionCode: 8) and synchronized web/app-update.json across all target platforms."
+    "Automatic Fresh-Open Live Refresh: Every page automatically loads live refreshed data on cold/fresh Web and app opens (and auto-reloads new Web builds once per version) while preserving warm OS Recents, recent windows, and back/forward browser tabs without disruption.",
+    "Live Editor & Preview Polish: Fixed dark-mode text legibility across NotionLiveEditor and VisualPageEditor, consolidated H1/H2/H3/To-do/Code/Divider into one unified single-line toolbar pill, added horizontal divider round-trip, and completed full post Live Preview rendering.",
+    "Critical Sync & Cache Bug Fixes: Stopped remotely deleted Journal entries from being resurrected out of local cache, prevented Notes/Journal/Strategies from dropping Realtime on Recents switches, added offline fallback protection to pricing catalogue refresh, and reconciled post comments on fresh open.",
+    "Bumped application version to 1.0.0-beta.10+11 (Android Google Play versionCode: 11) and synchronized release metadata across all target platforms."
   ]
 }
