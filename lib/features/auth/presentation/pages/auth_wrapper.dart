@@ -1070,6 +1070,7 @@ class _AuthWrapperState extends State<AuthWrapper> {
                 onVerified: (token) async {
                   await SupabaseAuthBackendService.instance
                       .completePendingSignupEncryption(_sessionState.email);
+                  if (!mounted) return;
                   _navigateToStage(
                     _sessionState.role == UserRole.affiliate
                         ? AuthStage.affiliateApplication

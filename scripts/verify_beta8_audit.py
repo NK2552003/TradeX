@@ -25,6 +25,8 @@ TOUCHED_DART_FILES = [
     "lib/features/auth/presentation/pages/signup_page.dart",
     "lib/features/auth/presentation/pages/login_page.dart",
     "lib/features/auth/presentation/pages/forgot_password_page.dart",
+    "lib/features/auth/presentation/pages/otp_verification_page.dart",
+    "lib/features/auth/presentation/pages/auth_wrapper.dart",
     "lib/core/markdown_kit/notion_live_editor.dart",
     "lib/core/markdown_kit/markdown_kit.dart",
     "lib/features/notes/ui/note_editor_screen.dart",

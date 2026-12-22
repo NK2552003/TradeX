@@ -5,6 +5,9 @@
 -keep class io.flutter.view.** { *; }
 -keep class io.flutter.embedding.** { *; }
 -keep class com.nk2552003.alphajournal.** { *; }
+-keep class com.google.android.play.core.review.** { *; }
+-keep class com.google.android.gms.tasks.** { *; }
+-keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
 # Flutter embedding includes optional Play Store deferred-component hooks that

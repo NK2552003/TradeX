@@ -2,8 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
+import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:alphajournal/features/auth/data/repositories/auth_otp_repository.dart';
 import 'package:alphajournal/features/auth/data/repositories/supabase_auth_otp_repository.dart';
+import 'package:alphajournal/features/auth/data/services/auth_email_policy.dart';
 import 'package:alphajournal/features/auth/models/otp_purpose.dart';
 import 'package:alphajournal/features/auth/widgets/auth_step_icon.dart';
 
@@ -97,8 +99,8 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
     super.dispose();
   }
 
-  void _startResendTimer() {
-    _timerSeconds.value = widget.resendCooldownSeconds;
+  void _startResendTimer([int? customSeconds]) {
+    _timerSeconds.value = customSeconds ?? widget.resendCooldownSeconds;
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
       if (!mounted) return;
@@ -111,6 +113,18 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
   }
 
   Future<void> _handleVerify([String? autoSubmittedCode]) async {
+    if (_isVerifying) return;
+    final AuthEmailValidationResult emailCheck = AuthEmailPolicy.validateGmail(
+      widget.identifier,
+    );
+    if (!emailCheck.isValid) {
+      setState(
+        () => _errorText =
+            emailCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage,
+      );
+      return;
+    }
+
     final String code = autoSubmittedCode ?? _codeController.value;
     if (code.length < widget.codeLength) {
       setState(
@@ -124,28 +138,64 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
       _errorText = null;
     });
 
-    final OtpVerifyResult result = await _repository.verifyOtp(
-      identifier: widget.identifier,
-      purpose: widget.purpose,
-      code: code,
-    );
+    try {
+      final OtpVerifyResult result = await ActionThrottleGuard.shared
+          .run<OtpVerifyResult>(
+            'auth:otp_verify:${emailCheck.normalizedValue}:${widget.purpose.name}',
+            () => _repository.verifyOtp(
+              identifier: emailCheck.normalizedValue,
+              purpose: widget.purpose,
+              code: code,
+            ),
+            maxRequests: 6,
+            window: const Duration(minutes: 2),
+            minInterval: const Duration(seconds: 1),
+            actionLabel: 'verifying your code',
+          );
 
-    if (!mounted) return;
-    setState(() => _isVerifying = false);
+      if (!mounted) return;
+      setState(() => _isVerifying = false);
 
-    if (!result.success) {
-      setState(
-        () => _errorText = result.errorMessage ?? 'Invalid or expired code.',
-      );
+      if (!result.success) {
+        setState(
+          () => _errorText = result.errorMessage ?? 'Invalid or expired code.',
+        );
+        _codeController.clear();
+        return;
+      }
+
+      widget.onVerified(result.token ?? '');
+    } on ThrottledRequestException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isVerifying = false;
+        _errorText = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isVerifying = false;
+        _errorText = e
+            .toString()
+            .replaceFirst('AuthException: ', '')
+            .replaceFirst('Exception: ', '');
+      });
       _codeController.clear();
-      return;
     }
-
-    widget.onVerified(result.token ?? '');
   }
 
   Future<void> _handleResend() async {
     if (_timerSeconds.value > 0 || _isResending) return;
+    final AuthEmailValidationResult emailCheck = AuthEmailPolicy.validateGmail(
+      widget.identifier,
+    );
+    if (!emailCheck.isValid) {
+      setState(
+        () => _errorText =
+            emailCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage,
+      );
+      return;
+    }
 
     setState(() {
       _isResending = true;
@@ -153,9 +203,16 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
     });
 
     try {
-      await _repository.resendOtp(
-        identifier: widget.identifier,
-        purpose: widget.purpose,
+      await ActionThrottleGuard.shared.run<void>(
+        'auth:otp_resend:${emailCheck.normalizedValue}:${widget.purpose.name}',
+        () => _repository.resendOtp(
+          identifier: emailCheck.normalizedValue,
+          purpose: widget.purpose,
+        ),
+        maxRequests: 3,
+        window: const Duration(minutes: 5),
+        minInterval: const Duration(seconds: 30),
+        actionLabel: 'resending a verification code',
       );
       if (!mounted) return;
 
@@ -169,9 +226,18 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
       UiToast.show(
         context,
         title: 'Code Sent',
-        message: 'A new verification code was sent to ${widget.identifier}',
+        message: 'A new verification code was sent to ${emailCheck.normalizedValue}',
         intent: UiIntent.info,
       );
+    } on ThrottledRequestException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isResending = false;
+        _errorText = e.message;
+      });
+      if (e.retryAfterSeconds > _timerSeconds.value) {
+        _startResendTimer(e.retryAfterSeconds);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
-import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:alphajournal/features/auth/data/repositories/auth_otp_repository.dart';
 import 'package:alphajournal/features/auth/data/services/auth_backend_service.dart';
@@ -172,14 +171,14 @@ void main() {
         email: 'trader@yahoo.com',
         password: 'SamplePassword!9',
       );
-      expect(badSignup.success, isFalse);
+      expect(badSignup.isSuccess, isFalse);
       expect(badSignup.errorCode, AuthEmailPolicy.gmailOnlyErrorCode);
       expect(await service.getRegisteredUserCount(), beforeCount);
 
       final missingReset = await service.resetPassword(
         'nonexistent.trader.account@gmail.com',
       );
-      expect(missingReset.success, isFalse);
+      expect(missingReset.isSuccess, isFalse);
       expect(missingReset.errorCode, AuthEmailPolicy.accountNotFoundErrorCode);
     });
   });

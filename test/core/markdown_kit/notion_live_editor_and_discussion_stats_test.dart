@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
-import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/core/markdown_kit/markdown_kit.dart';
 
 void main() {

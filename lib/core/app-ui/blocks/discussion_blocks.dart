@@ -2021,37 +2021,49 @@ class AppDiscussionStatsBar extends StatelessWidget {
     };
 
     if (compactMobile) {
-      return Align(
-        alignment: blockAlign,
-        widthFactor: alignment == WrapAlignment.end ? null : 1.0,
-        child: Wrap(
-          key: const ValueKey<String>('discussion-stats-mobile-compact'),
-          alignment: alignment,
-          runAlignment: alignment,
-          spacing: spacing,
-          runSpacing: runSpacing,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: entries
-              .map((e) => buildStat(e, compact: true))
-              .toList(growable: false),
-        ),
+      return LayoutBuilder(
+        builder: (BuildContext ctx, BoxConstraints constraints) {
+          final bool expandToRight =
+              constraints.maxWidth.isFinite && alignment == WrapAlignment.end;
+          return Align(
+            alignment: blockAlign,
+            widthFactor: expandToRight ? null : 1.0,
+            child: Wrap(
+              key: const ValueKey<String>('discussion-stats-mobile-compact'),
+              alignment: alignment,
+              runAlignment: alignment,
+              spacing: spacing,
+              runSpacing: runSpacing,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: entries
+                  .map((e) => buildStat(e, compact: true))
+                  .toList(growable: false),
+            ),
+          );
+        },
       );
     }
 
     if (entries.length != 5) {
-      return Align(
-        alignment: blockAlign,
-        widthFactor: alignment == WrapAlignment.end ? null : 1.0,
-        child: Wrap(
-          alignment: alignment,
-          runAlignment: alignment,
-          spacing: spacing,
-          runSpacing: runSpacing,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: entries
-              .map((e) => buildStat(e, compact: false))
-              .toList(growable: false),
-        ),
+      return LayoutBuilder(
+        builder: (BuildContext ctx, BoxConstraints constraints) {
+          final bool expandToRight =
+              constraints.maxWidth.isFinite && alignment == WrapAlignment.end;
+          return Align(
+            alignment: blockAlign,
+            widthFactor: expandToRight ? null : 1.0,
+            child: Wrap(
+              alignment: alignment,
+              runAlignment: alignment,
+              spacing: spacing,
+              runSpacing: runSpacing,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: entries
+                  .map((e) => buildStat(e, compact: false))
+                  .toList(growable: false),
+            ),
+          );
+        },
       );
     }
 

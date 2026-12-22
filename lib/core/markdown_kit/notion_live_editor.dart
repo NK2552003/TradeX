@@ -431,12 +431,14 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
     }
   }
 
+  int get _maxInsertOffset {
+    final int len = _quill.document.length;
+    return len > 0 ? len - 1 : 0;
+  }
+
   void _insertDivider() {
     if (!widget.canEdit) return;
-    final int pos = _quill.selection.baseOffset.clamp(
-      0,
-      _quill.document.length - 1,
-    );
+    final int pos = _quill.selection.baseOffset.clamp(0, _maxInsertOffset);
     _quill.replaceText(
       pos,
       0,
@@ -448,10 +450,7 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
 
   void _insertStructuredTemplate(String markdownSnippet) {
     if (!widget.canEdit) return;
-    final int pos = _quill.selection.baseOffset.clamp(
-      0,
-      _quill.document.length - 1,
-    );
+    final int pos = _quill.selection.baseOffset.clamp(0, _maxInsertOffset);
     _quill.replaceText(
       pos,
       0,
@@ -464,10 +463,7 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
   void _applySlashBlock(_NotionSlashBlock block) {
     if (!widget.canEdit) return;
     final int queryLen = (_slashQuery?.length ?? 0) + 1;
-    final int end = _quill.selection.baseOffset.clamp(
-      0,
-      _quill.document.length - 1,
-    );
+    final int end = _quill.selection.baseOffset.clamp(0, _maxInsertOffset);
     final int start = (end - queryLen).clamp(0, end);
     _quill.replaceText(
       start,
@@ -709,10 +705,8 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
             ),
             const quill.VerticalSpacing(0, 0),
             BoxDecoration(
-              color: colors.surfaceSubtle,
-              borderRadius: BorderRadius.circular(
-                context.radius(theme.radii.sm),
-              ),
+              color: colors.surfaceMuted,
+              borderRadius: context.radius(theme.radii.sm),
               border: Border.all(
                 color: colors.border,
                 width: theme.borders.hairline,
@@ -723,7 +717,7 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
             style: context.uiText.mono.copyWith(
               fontSize: 12.5,
               color: colors.primary,
-              backgroundColor: colors.surfaceSubtle,
+              backgroundColor: colors.surfaceMuted,
             ),
           ),
           placeHolder: blockStyle(
@@ -794,9 +788,7 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
                         itemBuilder: (BuildContext context, int index) {
                           final _NotionSlashBlock item = matchingSlash[index];
                           return InkWell(
-                            borderRadius: BorderRadius.circular(
-                              context.radius(theme.radii.sm),
-                            ),
+                            borderRadius: context.radius(theme.radii.sm),
                             onTap: () => _applySlashBlock(item),
                             child: Padding(
                               padding: EdgeInsets.symmetric(

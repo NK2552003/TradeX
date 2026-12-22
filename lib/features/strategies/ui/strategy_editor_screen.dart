@@ -11,9 +11,9 @@ import 'package:path/path.dart' as p;
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/config/record_access.dart';
 // Required unified UI surfaces for feature pages.
 // ignore: unnecessary_import
-import 'package:alphajournal/core/config/record_access.dart';
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/core/linking/link_graph.dart';
 import 'package:alphajournal/core/network/request_throttler.dart';

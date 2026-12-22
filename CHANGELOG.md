@@ -24,8 +24,9 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Fixed
 
-- **Topic Discussion Overlay Right-Side Spacing & Reply Count Mismatch:** Fixed `AppDiscussionStatsBar` and `CommunityDiscussionDetailView` flex alignment so right-side discussion metrics (`view`, `participant`, `replies`, `saved`, `share`) sit flush against the right edge with no irregular trailing space, and aligned the top reply count with total visible replies (including nested replies).
-- **Login Repository Default Fallback:** Fixed `LoginPage` to default to `SupabaseAuthBackendService.instance` when Supabase is configured instead of falling back to the in-memory mock service.
+- **Topic Discussion Overlay Right-Side Spacing & Reply Count Mismatch:** Fixed `AppDiscussionStatsBar` and `CommunityDiscussionDetailView` flex alignment so right-side discussion metrics (`view`, `participant`, `replies`, `saved`, `share`) sit flush against the right edge with no irregular trailing space (with unbounded-constraint `LayoutBuilder` guards), and aligned the top reply count with total visible replies (including nested replies).
+- **Login & OTP Resilience:** Fixed `LoginPage` to default to `SupabaseAuthBackendService.instance` when Supabase is configured; added `try`/`catch`, strict `@gmail.com` validation, and `ActionThrottleGuard` cooldown syncing to `OtpVerificationPage` so network or rate-limit errors never leave verification stuck loading; guarded `AuthWrapper` post-encryption navigation with `mounted`.
+- **Android Google Play Release & Device Compatibility:** Marked `android.hardware.microphone` as `required="false"` in `AndroidManifest.xml` so tablets/devices without microphones remain eligible on Google Play, declared `ACCESS_NETWORK_STATE`, added `android:fullBackupContent="false"` for Android 6–11 parity, and added R8 keep rules for Google Play In-App Review (`com.google.android.play.core.review.**`) in `proguard-rules.pro`.
 
 ## [1.0.0-beta.7] - 2026-12-07
 

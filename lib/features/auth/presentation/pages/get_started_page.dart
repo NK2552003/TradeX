@@ -2937,7 +2937,7 @@ class _HeroSelectionFrameState extends State<_HeroSelectionFrame> {
     _scheduleNextStep(_holdDuration);
     _caretTimer = Timer.periodic(const Duration(milliseconds: 520), (_) {
       if (!mounted) return;
-      if (!TickerMode.of(context)) return;
+      if (!TickerMode.valuesOf(context).enabled) return;
       if (MediaQuery.disableAnimationsOf(context)) {
         if (!_caretVisible) setState(() => _caretVisible = true);
         return;
@@ -2954,7 +2954,8 @@ class _HeroSelectionFrameState extends State<_HeroSelectionFrame> {
 
   void _tick() {
     if (!mounted) return;
-    if (!TickerMode.of(context) || MediaQuery.disableAnimationsOf(context)) {
+    if (!TickerMode.valuesOf(context).enabled ||
+        MediaQuery.disableAnimationsOf(context)) {
       _scheduleNextStep(_holdDuration);
       return;
     }
