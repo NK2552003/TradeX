@@ -48,7 +48,7 @@ void main() {
     );
 
     testWidgets(
-      'mounts live formatting toolbar and quick block chips for authorized owners',
+      'mounts unified single-line toolbar with H1-H3 and themed dark-mode text styles',
       (tester) async {
         tester.view.physicalSize = const Size(1100, 760);
         tester.view.devicePixelRatio = 1.0;
@@ -56,22 +56,27 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
 
         final controller = TextEditingController(
-          text: '## Morning Prep\n\nWatch opening range liquidity.',
+          text: '### **HI**\n\n- [ ] Check dark-mode contrast',
         );
         addTearDown(controller.dispose);
 
+        final UiTheme darkTheme = UiTheme.dark();
+
         await tester.pumpWidget(
           MaterialApp(
-            theme: ThemeData.dark(),
-            home: Scaffold(
-              body: SizedBox(
-                width: 900,
-                height: 600,
-                child: NotionLiveEditor(
-                  controller: controller,
-                  canEdit: true,
-                  compact: true,
-                  expands: false,
+            theme: darkTheme.toThemeData(),
+            home: UiThemeScope(
+              theme: darkTheme,
+              child: Scaffold(
+                body: SizedBox(
+                  width: 900,
+                  height: 600,
+                  child: NotionLiveEditor(
+                    controller: controller,
+                    canEdit: true,
+                    compact: true,
+                    expands: false,
+                  ),
                 ),
               ),
             ),
@@ -80,11 +85,52 @@ void main() {
 
         await tester.pumpAndSettle();
 
-        expect(find.byType(UiEditorToolbar), findsOneWidget);
-        expect(find.text('H1'), findsOneWidget);
-        expect(find.text('H2'), findsOneWidget);
-        expect(find.text('To-do'), findsOneWidget);
-        expect(find.text('Code'), findsOneWidget);
+        final Finder toolbarFinder = find.byType(UiEditorToolbar);
+        expect(toolbarFinder, findsOneWidget);
+        expect(
+          find.descendant(of: toolbarFinder, matching: find.text('H1')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: toolbarFinder, matching: find.text('H2')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: toolbarFinder, matching: find.text('H3')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: toolbarFinder,
+            matching: find.byTooltip('To-do checklist'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: toolbarFinder,
+            matching: find.byTooltip('Inline code'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: toolbarFinder,
+            matching: find.byTooltip('Insert divider'),
+          ),
+          findsOneWidget,
+        );
+
+        // Verify dark-mode text is never rendered as black.
+        final DefaultTextStyle defaultTextStyle = tester.widget<DefaultTextStyle>(
+          find
+              .ancestor(
+                of: find.byType(EditableText).first,
+                matching: find.byType(DefaultTextStyle),
+              )
+              .first,
+        );
+        expect(defaultTextStyle.style.color, isNot(Colors.black));
       },
     );
   });

@@ -82,13 +82,25 @@ class UiEditorToolbar extends StatelessWidget {
       UiEditorAction.chart,
     ],
     this.activeActions = const <UiEditorAction>{},
+    this.leading,
     this.trailing,
   });
 
   final ValueChanged<UiEditorAction>? onAction;
   final List<UiEditorAction> actions;
   final Set<UiEditorAction> activeActions;
+  final Widget? leading;
   final Widget? trailing;
+
+  static List<Widget> _flattenSlot(Widget slot) {
+    if (slot is Row) {
+      return <Widget>[
+        for (final Widget child in slot.children)
+          if (child is! SizedBox || child.child != null) child,
+      ];
+    }
+    return <Widget>[slot];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -109,6 +121,11 @@ class UiEditorToolbar extends StatelessWidget {
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
           final List<Widget> items = <Widget>[
+            if (leading != null) ...<Widget>[
+              ..._flattenSlot(leading!),
+              if (actions.isNotEmpty || trailing != null)
+                const UiDivider(vertical: true, spacing: 4),
+            ],
             for (final UiEditorAction action in actions)
               UiIconButton(
                 icon: action.icon,
@@ -117,18 +134,15 @@ class UiEditorToolbar extends StatelessWidget {
                 variant: activeActions.contains(action)
                     ? UiVariant.soft
                     : UiVariant.ghost,
+                intent: activeActions.contains(action)
+                    ? UiIntent.primary
+                    : null,
                 onPressed: onAction != null ? () => onAction!(action) : null,
               ),
             if (trailing != null) ...<Widget>[
-              const UiDivider(vertical: true, spacing: 4),
-              if (trailing is Row)
-                for (final Widget child in (trailing! as Row).children)
-                  if (child is! SizedBox)
-                    child
-                  else if (child.child != null)
-                    child
-                  else
-                    trailing!,
+              if (actions.isNotEmpty)
+                const UiDivider(vertical: true, spacing: 4),
+              ..._flattenSlot(trailing!),
             ],
           ];
           final Row row = Row(

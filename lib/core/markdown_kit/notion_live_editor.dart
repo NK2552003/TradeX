@@ -188,7 +188,6 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
         UiEditorAction.bold: quill.Attribute.bold,
         UiEditorAction.italic: quill.Attribute.italic,
         UiEditorAction.strikethrough: quill.Attribute.strikeThrough,
-        UiEditorAction.heading: quill.Attribute.h2,
         UiEditorAction.quote: quill.Attribute.blockQuote,
         UiEditorAction.bulletList: quill.Attribute.ul,
         UiEditorAction.numberedList: quill.Attribute.ol,
@@ -197,17 +196,22 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
 
   late final MarkdownToDelta _fromMarkdown = MarkdownToDelta(
     markdownDocument: md.Document(
+      encodeHtml: false,
       extensionSet: md.ExtensionSet.gitHubFlavored,
       blockSyntaxes: const <md.BlockSyntax>[EmbeddableTableSyntax()],
     ),
     customElementToEmbeddable: {
       EmbeddableTable.tableType: EmbeddableTable.fromMdSyntax,
+      'hr': (Map<String, String> _) => quill.BlockEmbed('divider', '---'),
     },
   );
 
   late final DeltaToMarkdown _toMarkdown = DeltaToMarkdown(
     customEmbedHandlers: {
       EmbeddableTable.tableType: EmbeddableTable.toMdSyntax,
+      'divider': (embed, out) {
+        out.write('\n---\n');
+      },
     },
   );
 
@@ -353,6 +357,35 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
     final int lineStart = plain.lastIndexOf('\n', offset - 1) + 1;
     final String prefix = plain.substring(lineStart, offset);
 
+    if (prefix == '--- ') {
+      _syncing = true;
+      try {
+        _quill.replaceText(
+          lineStart,
+          prefix.length,
+          quill.BlockEmbed('divider', '---'),
+          TextSelection.collapsed(offset: lineStart + 1),
+        );
+        _quill.replaceText(
+          lineStart + 1,
+          0,
+          '\n',
+          TextSelection.collapsed(offset: lineStart + 2),
+        );
+        _lastDeltaJson = jsonEncode(_quill.document.toDelta().toJson());
+        final String mdText = _safeMarkdownFromDocument();
+        widget.controller.value = TextEditingValue(
+          text: mdText,
+          selection: TextSelection.collapsed(offset: mdText.length),
+        );
+      } finally {
+        _syncing = false;
+      }
+      widget.onChanged?.call();
+      if (mounted) setState(() => _slashQuery = null);
+      return true;
+    }
+
     quill.Attribute? targetAttr;
     switch (prefix) {
       case '# ':
@@ -371,6 +404,11 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
       case '[] ':
       case '[ ] ':
         targetAttr = quill.Attribute.unchecked;
+      case '[x] ':
+      case '[X] ':
+        targetAttr = quill.Attribute.checked;
+      case '``` ':
+        targetAttr = quill.Attribute.codeBlock;
       default:
         return false;
     }
@@ -407,6 +445,7 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
       isActive ? quill.Attribute.clone(attribute, null) : attribute,
     );
     _focus.requestFocus();
+    if (mounted) setState(() {});
   }
 
   void _handleToolbarAction(UiEditorAction action) {
@@ -414,11 +453,13 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
     if (action == UiEditorAction.undo) {
       _quill.undo();
       _focus.requestFocus();
+      if (mounted) setState(() {});
       return;
     }
     if (action == UiEditorAction.redo) {
       _quill.redo();
       _focus.requestFocus();
+      if (mounted) setState(() {});
       return;
     }
     if (action == UiEditorAction.link) {
@@ -442,8 +483,14 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
     _quill.replaceText(
       pos,
       0,
-      '\n---\n',
-      TextSelection.collapsed(offset: pos + 5),
+      quill.BlockEmbed('divider', '---'),
+      TextSelection.collapsed(offset: pos + 1),
+    );
+    _quill.replaceText(
+      pos + 1,
+      0,
+      '\n',
+      TextSelection.collapsed(offset: pos + 2),
     );
     _focus.requestFocus();
   }
@@ -624,111 +671,209 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
               .where((_NotionSlashBlock b) => b.matches(_slashQuery!))
               .toList(growable: false);
 
-    final Widget editorCanvas = quill.QuillEditor(
-      controller: _quill,
-      focusNode: _focus,
-      scrollController: _scroll,
-      config: quill.QuillEditorConfig(
-        expands: widget.expands,
-        padding:
-            widget.padding ??
-            EdgeInsets.symmetric(
-              horizontal: context.sp(
-                widget.compact ? theme.spacing.sm : theme.spacing.md,
+    final TextStyle bodyStyle = context.uiText.body.copyWith(
+      color: colors.foreground,
+      height: 1.6,
+    );
+
+    final ThemeData baseMaterialTheme = Theme.of(context);
+    final ThemeData editorTheme = baseMaterialTheme.copyWith(
+      brightness: theme.brightness,
+      colorScheme: baseMaterialTheme.colorScheme.copyWith(
+        brightness: theme.brightness,
+        primary: colors.primary,
+        onPrimary: colors.onPrimary,
+        surface: colors.surface,
+        onSurface: colors.foreground,
+      ),
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: colors.primary,
+        selectionColor: colors.primary.withValues(alpha: 0.24),
+        selectionHandleColor: colors.primary,
+      ),
+      checkboxTheme: CheckboxThemeData(
+        fillColor: WidgetStateProperty.resolveWith<Color?>(
+          (Set<WidgetState> states) => states.contains(WidgetState.selected)
+              ? colors.primary
+              : Colors.transparent,
+        ),
+        checkColor: WidgetStatePropertyAll<Color>(colors.onPrimary),
+        side: BorderSide(color: colors.borderStrong, width: 1.5),
+      ),
+    );
+
+    final Widget editorCanvas = Theme(
+      data: editorTheme,
+      child: DefaultTextStyle(
+        style: bodyStyle,
+        child: quill.QuillEditor(
+          controller: _quill,
+          focusNode: _focus,
+          scrollController: _scroll,
+          config: quill.QuillEditorConfig(
+            expands: widget.expands,
+            padding:
+                widget.padding ??
+                EdgeInsets.symmetric(
+                  horizontal: context.sp(
+                    widget.compact ? theme.spacing.sm : theme.spacing.md,
+                  ),
+                  vertical: context.sp(
+                    widget.compact ? theme.spacing.sm : theme.spacing.md,
+                  ),
+                ),
+            placeholder: widget.placeholder,
+            embedBuilders: const <quill.EmbedBuilder>[
+              _NotionEmbedBuilder('image'),
+              _NotionEmbedBuilder(EmbeddableTable.tableType),
+              _NotionEmbedBuilder('divider'),
+            ],
+            unknownEmbedBuilder: const _NotionEmbedBuilder('unknown'),
+            customStyles: quill.DefaultStyles(
+              paragraph: blockStyle(bodyStyle, gap: theme.spacing.sm),
+              h1: blockStyle(
+                context.uiText.display.copyWith(
+                  color: colors.foreground,
+                  fontSize: widget.compact ? 22 : 26,
+                  fontWeight: FontWeight.w700,
+                  height: 1.25,
+                  letterSpacing: -0.4,
+                ),
+                gap: theme.spacing.sm,
               ),
-              vertical: context.sp(
-                widget.compact ? theme.spacing.sm : theme.spacing.md,
+              h2: blockStyle(
+                context.uiText.heading.copyWith(
+                  color: colors.foreground,
+                  fontSize: widget.compact ? 18 : 21,
+                  fontWeight: FontWeight.w700,
+                  height: 1.3,
+                  letterSpacing: -0.2,
+                ),
+                gap: theme.spacing.xs,
+              ),
+              h3: blockStyle(
+                context.uiText.title.copyWith(
+                  color: colors.foreground,
+                  fontSize: widget.compact ? 15.5 : 17,
+                  fontWeight: FontWeight.w600,
+                  height: 1.35,
+                ),
+                gap: theme.spacing.xs,
+              ),
+              h4: blockStyle(
+                context.uiText.subheading.copyWith(
+                  color: colors.foreground,
+                  fontSize: widget.compact ? 14.5 : 15.5,
+                  fontWeight: FontWeight.w600,
+                  height: 1.4,
+                ),
+                gap: theme.spacing.xs,
+              ),
+              h5: blockStyle(
+                context.uiText.bodyStrong.copyWith(
+                  color: colors.foreground,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  height: 1.45,
+                ),
+                gap: theme.spacing.xxs,
+              ),
+              h6: blockStyle(
+                context.uiText.bodyStrong.copyWith(
+                  color: colors.foregroundMuted,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  height: 1.45,
+                ),
+                gap: theme.spacing.xxs,
+              ),
+              lists: quill.DefaultListBlockStyle(
+                bodyStyle,
+                const quill.HorizontalSpacing(0, 0),
+                quill.VerticalSpacing(
+                  context.sp(theme.spacing.xxs),
+                  context.sp(theme.spacing.xs),
+                ),
+                const quill.VerticalSpacing(0, 0),
+                null,
+                null,
+              ),
+              leading: blockStyle(
+                context.uiText.body.copyWith(
+                  color: colors.foregroundMuted,
+                  height: 1.6,
+                ),
+                gap: 0,
+              ),
+              bold: const TextStyle(fontWeight: FontWeight.w700),
+              italic: const TextStyle(fontStyle: FontStyle.italic),
+              strikeThrough: TextStyle(
+                decoration: TextDecoration.lineThrough,
+                decorationColor: colors.foregroundMuted,
+              ),
+              underline: TextStyle(
+                decoration: TextDecoration.underline,
+                decorationColor: colors.foreground,
+              ),
+              quote: quill.DefaultTextBlockStyle(
+                context.uiText.body.copyWith(
+                  color: colors.foregroundMuted,
+                  fontStyle: FontStyle.italic,
+                  height: 1.55,
+                ),
+                const quill.HorizontalSpacing(14, 10),
+                quill.VerticalSpacing(
+                  context.sp(theme.spacing.xs),
+                  context.sp(theme.spacing.xs),
+                ),
+                const quill.VerticalSpacing(0, 0),
+                BoxDecoration(
+                  color: colors.surfaceMuted.withValues(alpha: 0.45),
+                  border: Border(
+                    left: BorderSide(color: colors.primary, width: 3),
+                  ),
+                ),
+              ),
+              code: quill.DefaultTextBlockStyle(
+                context.uiText.mono.copyWith(
+                  fontSize: 13,
+                  color: colors.foreground,
+                  height: 1.5,
+                ),
+                const quill.HorizontalSpacing(12, 12),
+                quill.VerticalSpacing(
+                  context.sp(theme.spacing.xs),
+                  context.sp(theme.spacing.xs),
+                ),
+                const quill.VerticalSpacing(0, 0),
+                BoxDecoration(
+                  color: colors.surfaceMuted,
+                  borderRadius: context.radius(theme.radii.sm),
+                  border: Border.all(
+                    color: colors.border,
+                    width: theme.borders.hairline,
+                  ),
+                ),
+              ),
+              inlineCode: quill.InlineCodeStyle(
+                style: context.uiText.mono.copyWith(
+                  fontSize: 12.5,
+                  color: colors.primary,
+                  backgroundColor: colors.surfaceMuted,
+                ),
+              ),
+              placeHolder: blockStyle(
+                context.uiText.body.copyWith(
+                  color: colors.foregroundSubtle,
+                  height: 1.6,
+                ),
+              ),
+              link: context.uiText.body.copyWith(
+                color: colors.primary,
+                decoration: TextDecoration.underline,
+                decorationColor: colors.primary,
               ),
             ),
-        placeholder: widget.placeholder,
-        embedBuilders: const <quill.EmbedBuilder>[
-          _NotionEmbedBuilder('image'),
-          _NotionEmbedBuilder(EmbeddableTable.tableType),
-          _NotionEmbedBuilder('divider'),
-        ],
-        unknownEmbedBuilder: const _NotionEmbedBuilder('unknown'),
-        customStyles: quill.DefaultStyles(
-          paragraph: blockStyle(
-            context.uiText.body.copyWith(height: 1.6),
-            gap: theme.spacing.sm,
-          ),
-          h1: blockStyle(
-            context.uiText.display.copyWith(
-              fontSize: widget.compact ? 22 : 26,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.4,
-            ),
-            gap: theme.spacing.sm,
-          ),
-          h2: blockStyle(
-            context.uiText.heading.copyWith(
-              fontSize: widget.compact ? 18 : 21,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.2,
-            ),
-            gap: theme.spacing.xs,
-          ),
-          h3: blockStyle(
-            context.uiText.title.copyWith(
-              fontSize: widget.compact ? 15.5 : 17,
-              fontWeight: FontWeight.w600,
-            ),
-            gap: theme.spacing.xs,
-          ),
-          quote: quill.DefaultTextBlockStyle(
-            context.uiText.body.copyWith(
-              color: colors.foregroundMuted,
-              fontStyle: FontStyle.italic,
-              height: 1.55,
-            ),
-            const quill.HorizontalSpacing(14, 0),
-            quill.VerticalSpacing(
-              context.sp(theme.spacing.xs),
-              context.sp(theme.spacing.xs),
-            ),
-            const quill.VerticalSpacing(0, 0),
-            BoxDecoration(
-              border: Border(
-                left: BorderSide(color: colors.primary, width: 3),
-              ),
-            ),
-          ),
-          code: quill.DefaultTextBlockStyle(
-            context.uiText.mono.copyWith(
-              fontSize: 13,
-              color: colors.foreground,
-            ),
-            const quill.HorizontalSpacing(12, 12),
-            quill.VerticalSpacing(
-              context.sp(theme.spacing.xs),
-              context.sp(theme.spacing.xs),
-            ),
-            const quill.VerticalSpacing(0, 0),
-            BoxDecoration(
-              color: colors.surfaceMuted,
-              borderRadius: context.radius(theme.radii.sm),
-              border: Border.all(
-                color: colors.border,
-                width: theme.borders.hairline,
-              ),
-            ),
-          ),
-          inlineCode: quill.InlineCodeStyle(
-            style: context.uiText.mono.copyWith(
-              fontSize: 12.5,
-              color: colors.primary,
-              backgroundColor: colors.surfaceMuted,
-            ),
-          ),
-          placeHolder: blockStyle(
-            context.uiText.body.copyWith(
-              color: colors.foregroundSubtle,
-              height: 1.6,
-            ),
-          ),
-          link: context.uiText.body.copyWith(
-            color: colors.primary,
-            decoration: TextDecoration.underline,
           ),
         ),
       ),
@@ -840,83 +985,96 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
             ),
           );
 
+    final bool h1Active =
+        activeAttrs[quill.Attribute.h1.key]?.value == quill.Attribute.h1.value;
+    final bool h2Active =
+        activeAttrs[quill.Attribute.h2.key]?.value == quill.Attribute.h2.value;
+    final bool h3Active =
+        activeAttrs[quill.Attribute.h3.key]?.value == quill.Attribute.h3.value;
+    final bool todoActive =
+        activeAttrs[quill.Attribute.unchecked.key]?.value ==
+            quill.Attribute.unchecked.value ||
+        activeAttrs[quill.Attribute.checked.key]?.value ==
+            quill.Attribute.checked.value;
+    final bool inlineCodeActive =
+        activeAttrs[quill.Attribute.inlineCode.key]?.value ==
+        quill.Attribute.inlineCode.value;
+
     final Widget toolbar = !widget.showToolbar
         ? const SizedBox.shrink()
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: <Widget>[
-                    _BlockChip(
-                      label: 'H1',
-                      active:
-                          activeAttrs[quill.Attribute.h1.key]?.value ==
-                          quill.Attribute.h1.value,
-                      onPressed: () => _toggleAttribute(quill.Attribute.h1),
-                    ),
-                    SizedBox(width: context.sp(theme.spacing.xxs)),
-                    _BlockChip(
-                      label: 'H2',
-                      active:
-                          activeAttrs[quill.Attribute.h2.key]?.value ==
-                          quill.Attribute.h2.value,
-                      onPressed: () => _toggleAttribute(quill.Attribute.h2),
-                    ),
-                    SizedBox(width: context.sp(theme.spacing.xxs)),
-                    _BlockChip(
-                      label: 'H3',
-                      active:
-                          activeAttrs[quill.Attribute.h3.key]?.value ==
-                          quill.Attribute.h3.value,
-                      onPressed: () => _toggleAttribute(quill.Attribute.h3),
-                    ),
-                    SizedBox(width: context.sp(theme.spacing.xs)),
-                    _BlockChip(
-                      label: 'To-do',
-                      icon: Icons.check_box_outlined,
-                      active:
-                          activeAttrs[quill.Attribute.unchecked.key]?.value ==
-                              quill.Attribute.unchecked.value ||
-                          activeAttrs[quill.Attribute.checked.key]?.value ==
-                              quill.Attribute.checked.value,
-                      onPressed: () =>
-                          _toggleAttribute(quill.Attribute.unchecked),
-                    ),
-                    SizedBox(width: context.sp(theme.spacing.xxs)),
-                    _BlockChip(
-                      label: 'Code',
-                      icon: Icons.data_object_rounded,
-                      active:
-                          activeAttrs[quill.Attribute.inlineCode.key]?.value ==
-                          quill.Attribute.inlineCode.value,
-                      onPressed: () =>
-                          _toggleAttribute(quill.Attribute.inlineCode),
-                    ),
-                    SizedBox(width: context.sp(theme.spacing.xxs)),
-                    _BlockChip(
-                      label: 'Divider',
-                      icon: Icons.horizontal_rule_rounded,
-                      active: false,
-                      onPressed: _insertDivider,
-                    ),
-                  ],
+        : UiEditorToolbar(
+            leading: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                _HeadingToggleButton(
+                  label: 'H1',
+                  tooltip: 'Heading 1',
+                  active: h1Active,
+                  onPressed: () => _toggleAttribute(quill.Attribute.h1),
                 ),
-              ),
-              SizedBox(height: context.sp(theme.spacing.xxs)),
-              UiEditorToolbar(
-                actions: <UiEditorAction>[
-                  ..._toolbarFormats.keys,
-                  UiEditorAction.link,
-                  UiEditorAction.undo,
-                  UiEditorAction.redo,
-                ],
-                activeActions: activeActions,
-                onAction: _handleToolbarAction,
-              ),
+                _HeadingToggleButton(
+                  label: 'H2',
+                  tooltip: 'Heading 2',
+                  active: h2Active,
+                  onPressed: () => _toggleAttribute(quill.Attribute.h2),
+                ),
+                _HeadingToggleButton(
+                  label: 'H3',
+                  tooltip: 'Heading 3',
+                  active: h3Active,
+                  onPressed: () => _toggleAttribute(quill.Attribute.h3),
+                ),
+              ],
+            ),
+            actions: <UiEditorAction>[
+              ..._toolbarFormats.keys,
+              UiEditorAction.link,
             ],
+            activeActions: activeActions,
+            onAction: _handleToolbarAction,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                UiIconButton(
+                  icon: Icons.check_box_outlined,
+                  tooltip: 'To-do checklist',
+                  size: UiSize.sm,
+                  variant: todoActive ? UiVariant.soft : UiVariant.ghost,
+                  intent: todoActive ? UiIntent.primary : null,
+                  onPressed: () => _toggleAttribute(quill.Attribute.unchecked),
+                ),
+                UiIconButton(
+                  icon: Icons.data_object_rounded,
+                  tooltip: 'Inline code',
+                  size: UiSize.sm,
+                  variant: inlineCodeActive ? UiVariant.soft : UiVariant.ghost,
+                  intent: inlineCodeActive ? UiIntent.primary : null,
+                  onPressed: () => _toggleAttribute(quill.Attribute.inlineCode),
+                ),
+                UiIconButton(
+                  icon: Icons.horizontal_rule_rounded,
+                  tooltip: 'Insert divider',
+                  size: UiSize.sm,
+                  variant: UiVariant.ghost,
+                  onPressed: _insertDivider,
+                ),
+                const UiDivider(vertical: true, spacing: 4),
+                UiIconButton(
+                  icon: UiEditorAction.undo.icon,
+                  tooltip: UiEditorAction.undo.label,
+                  size: UiSize.sm,
+                  variant: UiVariant.ghost,
+                  onPressed: () => _handleToolbarAction(UiEditorAction.undo),
+                ),
+                UiIconButton(
+                  icon: UiEditorAction.redo.icon,
+                  tooltip: UiEditorAction.redo.label,
+                  size: UiSize.sm,
+                  variant: UiVariant.ghost,
+                  onPressed: () => _handleToolbarAction(UiEditorAction.redo),
+                ),
+              ],
+            ),
           );
 
     return Localizations.override(
@@ -949,28 +1107,38 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
   }
 }
 
-class _BlockChip extends StatelessWidget {
-  const _BlockChip({
+class _HeadingToggleButton extends StatelessWidget {
+  const _HeadingToggleButton({
     required this.label,
+    required this.tooltip,
     required this.active,
     required this.onPressed,
-    this.icon,
   });
 
   final String label;
-  final IconData? icon;
+  final String tooltip;
   final bool active;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
-    return UiButton(
-      label: label,
-      icon: icon,
-      size: UiSize.xs,
+    final colors = context.ui.colors;
+    return UiIconButton(
+      tooltip: tooltip,
+      size: UiSize.sm,
       variant: active ? UiVariant.soft : UiVariant.ghost,
-      intent: active ? UiIntent.primary : UiIntent.neutral,
+      intent: active ? UiIntent.primary : null,
       onPressed: onPressed,
+      iconWidget: Text(
+        label,
+        style: context.uiText.caption.copyWith(
+          color: active ? colors.primary : colors.foreground,
+          fontWeight: FontWeight.w700,
+          fontSize: 12,
+          letterSpacing: -0.2,
+          height: 1,
+        ),
+      ),
     );
   }
 }
@@ -985,7 +1153,14 @@ class _NotionEmbedBuilder extends quill.EmbedBuilder {
   Widget build(BuildContext context, quill.EmbedContext embedContext) {
     final String type = embedContext.node.value.type;
     final String data = embedContext.node.value.data.toString();
-    if (type == 'divider') return const UiDivider();
+    if (type == 'divider') {
+      return Padding(
+        padding: EdgeInsets.symmetric(
+          vertical: context.sp(context.ui.spacing.sm),
+        ),
+        child: const UiDivider(),
+      );
+    }
     if (type == EmbeddableTable.tableType) {
       return RichMarkdownPreview(data: data);
     }

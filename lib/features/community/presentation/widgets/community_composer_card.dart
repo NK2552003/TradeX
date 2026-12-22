@@ -2151,7 +2151,10 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
               : Icons.visibility_outlined,
           variant: UiVariant.ghost,
           size: UiSize.sm,
-          onPressed: () => setState(() => _isPreviewMode = !_isPreviewMode),
+          onPressed: () => setState(() {
+            _body = _bodyCtrl.text;
+            _isPreviewMode = !_isPreviewMode;
+          }),
         ),
         if (widget.onClose != null && !widget.isDrawerTile)
           UiIconButton(
@@ -2503,12 +2506,19 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
                 size: UiSize.xs,
                 allowEmpty: false,
               ),
-              const Spacer(),
-              Text(
-                _useVisualEditor ? 'Type / for blocks' : 'Markdown active',
-                style: context.uiText.caption.copyWith(
-                  color: theme.colors.foregroundSubtle,
-                  fontSize: 11,
+              SizedBox(width: spacingXs),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    _useVisualEditor ? 'Type / for blocks' : 'Markdown active',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.uiText.caption.copyWith(
+                      color: theme.colors.foregroundSubtle,
+                      fontSize: 11,
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -2835,6 +2845,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
           post: previewPost,
           variant: CommunityPostCardVariant.boxed,
           repository: widget.repository,
+          expandBody: true,
           localAudioBytes: _pendingAudioBytes,
           localAudioCoverBytes: _pendingAudioCoverBytes,
         ),
