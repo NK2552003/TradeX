@@ -13,8 +13,10 @@ import 'package:speech_to_text/speech_to_text.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 // Required unified UI surfaces for feature pages.
 // ignore: unnecessary_import
+import 'package:alphajournal/core/config/record_access.dart';
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/core/linking/link_graph.dart';
+import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:alphajournal/features/linking/record_link_picker.dart';
 import 'package:alphajournal/core/markdown_kit/markdown_kit.dart';
 import 'package:alphajournal/features/linking/link_graph_service.dart';
@@ -26,17 +28,20 @@ import '../data/strategy_attachments.dart';
 import 'revision_note_prompt.dart';
 
 enum StrategyEditorMode {
+  visual,
   write,
   read,
   split;
 
   String get label => switch (this) {
-    StrategyEditorMode.write => 'Write',
+    StrategyEditorMode.visual => 'Live',
+    StrategyEditorMode.write => 'Markdown',
     StrategyEditorMode.read => 'Read',
     StrategyEditorMode.split => 'Split',
   };
 
   IconData get icon => switch (this) {
+    StrategyEditorMode.visual => Icons.auto_awesome_mosaic_outlined,
     StrategyEditorMode.write => Icons.edit_outlined,
     StrategyEditorMode.read => Icons.menu_book_outlined,
     StrategyEditorMode.split => Icons.vertical_split_rounded,
@@ -146,11 +151,14 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
   final Set<String> _sessionUploadedRefs = <String>{};
   bool _createdAsSilentDraftForAttachment = false;
 
+  bool get _canEdit =>
+      _strategy.id.isEmpty || RecordAccess.owns(_strategy.userId);
+
   @override
   void initState() {
     super.initState();
     _strategy = widget.strategy;
-    _mode = widget.initialMode;
+    _mode = _canEdit ? widget.initialMode : StrategyEditorMode.read;
     _name.text = _strategy.name;
     _body.text = _strategy.content;
     _preview.value = _strategy.content;
@@ -342,6 +350,34 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
     bool forAttachmentBootstrap = false,
   }) async {
     if (_saving) return null;
+    if (!_canEdit) {
+      if (!silent && mounted) {
+        UiToast.error(
+          context,
+          title: 'Owner only',
+          message: 'Only the owner of this strategy can save changes.',
+        );
+      }
+      return null;
+    }
+    if (!silent && !forAttachmentBootstrap) {
+      final ThrottleDecision decision = ActionThrottleGuard.shared.check(
+        'strategy:save:${_strategy.id}',
+        maxRequests: 8,
+        window: const Duration(seconds: 30),
+        minInterval: const Duration(milliseconds: 900),
+      );
+      if (!decision.allowed) {
+        if (mounted) {
+          UiToast.warning(
+            context,
+            title: 'Please wait',
+            message: decision.formatMessage('saving this playbook'),
+          );
+        }
+        return null;
+      }
+    }
     if (_name.text.trim().isEmpty) {
       if (!silent && mounted) {
         UiToast.info(
@@ -358,9 +394,16 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
     setState(() => _saving = true);
     try {
       final StrategiesRepository repo = StrategiesRepositoryScope.repository;
-      AppStrategy saved = draft.id.isEmpty
-          ? await repo.create(draft)
-          : await repo.update(draft, versionNote: versionNote);
+      AppStrategy saved = await ActionThrottleGuard.shared.run(
+        'strategy:save:${_strategy.id}',
+        () => draft.id.isEmpty
+            ? repo.create(draft)
+            : repo.update(draft, versionNote: versionNote),
+        maxRequests: 12,
+        window: const Duration(seconds: 30),
+        minInterval: silent ? Duration.zero : const Duration(milliseconds: 800),
+        actionLabel: 'saving this playbook',
+      );
       saved = await _reconcileLinks(saved, before: before);
       if (!forAttachmentBootstrap) {
         _createdAsSilentDraftForAttachment = false;
@@ -406,6 +449,14 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
   /// The line is asked for here rather than inferred because only the trader
   /// knows *why* a rule moved, and that is the whole value of the history.
   Future<void> _saveRevision() async {
+    if (!_canEdit) {
+      UiToast.error(
+        context,
+        title: 'Owner only',
+        message: 'Only the owner can save revisions of this playbook.',
+      );
+      return;
+    }
     if (_name.text.trim().isEmpty) {
       UiToast.info(
         context,
@@ -559,6 +610,14 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
   /// deleting a note: the trades filed under it lose the plan that explains them.
   /// The confirm says so, with the count.
   Future<void> _delete() async {
+    if (!_canEdit) {
+      UiToast.error(
+        context,
+        title: 'Owner only',
+        message: 'Only the owner can delete this playbook.',
+      );
+      return;
+    }
     final int trades = _linkedJournalIds.length;
     final bool confirmed = await UiDialog.confirm(
       context,
@@ -594,6 +653,14 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
   // ── Composing ──────────────────────────────────────────────────────────────
 
   void _setMode(StrategyEditorMode next) {
+    if (!_canEdit && next != StrategyEditorMode.read) {
+      UiToast.info(
+        context,
+        title: 'Read-only playbook',
+        message: 'Only the owner can edit this strategy playbook.',
+      );
+      return;
+    }
     // The preview is debounced, so entering a mode that shows it has to pull the
     // current text across immediately or the first frame renders stale markdown.
     _previewDebounce?.cancel();
@@ -1212,7 +1279,8 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
       valueListenable: _revision,
       builder: (BuildContext ctx, int _, Widget? _) {
         final bool isMobile = context.uiRes.isMobile;
-        final bool savable = !_saving && (_dirty || _strategy.id.isEmpty);
+        final bool savable =
+            _canEdit && !_saving && (_dirty || _strategy.id.isEmpty);
         final Widget? back = isMobile
             ? null
             : UiIconButton(
@@ -1224,7 +1292,8 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
         final Widget modes = UiToggleGroup<StrategyEditorMode>(
           options: <UiToggleOption<StrategyEditorMode>>[
             for (final StrategyEditorMode mode in StrategyEditorMode.values)
-              if (mode != StrategyEditorMode.split || wide)
+              if ((mode != StrategyEditorMode.split || wide) &&
+                  (_canEdit || mode == StrategyEditorMode.read))
                 UiToggleOption<StrategyEditorMode>(
                   value: mode,
                   label: mode.label,
@@ -1232,9 +1301,11 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
                   tooltip: mode.label,
                 ),
           ],
-          value: !wide && _mode == StrategyEditorMode.split
-              ? StrategyEditorMode.write
-              : _mode,
+          value: !_canEdit
+              ? StrategyEditorMode.read
+              : (!wide && _mode == StrategyEditorMode.split
+                    ? StrategyEditorMode.write
+                    : _mode),
           onChanged: _setMode,
           size: UiSize.sm,
           expand: !wide,
@@ -1243,53 +1314,62 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
         // Cutting a revision, publishing and deleting are all rare and all
         // consequential, so they share one menu instead of three buttons a
         // thumb can hit by accident.
-        final Widget more = UiDropdownMenu(
-          alignRight: true,
-          width: 280,
-          items: <UiMenuItem>[
-            UiMenuItem(
-              label: 'Save as revision…',
-              icon: Icons.history_rounded,
-              description: 'Cut a numbered version with a changelog line',
-              enabled: !_saving,
-              onTap: _saveRevision,
-            ),
-            UiMenuItem(
-              label: _isPublic ? 'Make private' : 'Share to the feed',
-              icon: _isPublic
-                  ? Icons.lock_outline_rounded
-                  : Icons.public_rounded,
-              description: _isPublic
-                  ? 'Only you can read it'
-                  : 'Rules only — your trades and P/L stay private',
-              enabled: !_saving,
-              onTap: () => _setPublicVisibility(!_isPublic),
-            ),
-            const UiMenuItem.divider(),
-            UiMenuItem(
-              label: 'Delete playbook',
-              icon: Icons.delete_outline_rounded,
-              destructive: true,
-              enabled: !_saving,
-              onTap: _delete,
-            ),
-          ],
-          child: UiIconButton(
-            icon: Icons.more_horiz_rounded,
-            variant: UiVariant.ghost,
-            tooltip: 'More',
-            onPressed: null,
-          ),
-        );
-        final Widget save = UiButton(
-          label: 'Save',
-          leadingIcon: Icons.check_rounded,
-          size: UiSize.sm,
-          loading: _saving,
-          loadingLabel: 'Saving',
-          expandOnMobile: false,
-          onPressed: savable ? () => _save() : null,
-        );
+        final Widget more = !_canEdit
+            ? const SizedBox.shrink()
+            : UiDropdownMenu(
+                alignRight: true,
+                width: 280,
+                items: <UiMenuItem>[
+                  UiMenuItem(
+                    label: 'Save as revision…',
+                    icon: Icons.history_rounded,
+                    description: 'Cut a numbered version with a changelog line',
+                    enabled: !_saving,
+                    onTap: _saveRevision,
+                  ),
+                  UiMenuItem(
+                    label: _isPublic ? 'Make private' : 'Share to the feed',
+                    icon: _isPublic
+                        ? Icons.lock_outline_rounded
+                        : Icons.public_rounded,
+                    description: _isPublic
+                        ? 'Only you can read it'
+                        : 'Rules only — your trades and P/L stay private',
+                    enabled: !_saving,
+                    onTap: () => _setPublicVisibility(!_isPublic),
+                  ),
+                  const UiMenuItem.divider(),
+                  UiMenuItem(
+                    label: 'Delete playbook',
+                    icon: Icons.delete_outline_rounded,
+                    destructive: true,
+                    enabled: !_saving,
+                    onTap: _delete,
+                  ),
+                ],
+                child: UiIconButton(
+                  icon: Icons.more_horiz_rounded,
+                  variant: UiVariant.ghost,
+                  tooltip: 'More',
+                  onPressed: null,
+                ),
+              );
+        final Widget save = !_canEdit
+            ? const UiBadge(
+                label: 'Owner only',
+                intent: UiIntent.neutral,
+                variant: UiBadgeVariant.soft,
+                size: UiSize.sm,
+              )
+            : UiButton(
+                label: 'Save',
+                leadingIcon: Icons.check_rounded,
+                size: UiSize.sm,
+                loading: _saving,
+                loadingLabel: 'Saving',
+                expandOnMobile: false,
+                onPressed: savable ? () => _save() : null,
+              );
         final Widget identity = Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1375,12 +1455,19 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
         SizedBox(height: context.sp(theme.spacing.sm)),
         _contractPanel(context),
         SizedBox(height: context.sp(theme.spacing.sm)),
-        if (_mode == StrategyEditorMode.read)
+        if (_mode == StrategyEditorMode.read || !_canEdit)
           _pane(
             context,
             label: 'Reading preview',
             icon: Icons.menu_book_outlined,
             child: _previewPane(context, scrollable: false),
+          )
+        else if (_mode == StrategyEditorMode.visual)
+          _pane(
+            context,
+            label: 'Live Notion editor',
+            icon: Icons.auto_awesome_mosaic_outlined,
+            child: _visualEditorPane(context, expands: false),
           )
         else
           _pane(
@@ -1405,7 +1492,9 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
         _nameField(context),
         SizedBox(height: context.sp(theme.spacing.sm)),
         _contractPanel(context),
-        if (_mode != StrategyEditorMode.read) ...<Widget>[
+        if (_canEdit &&
+            (_mode == StrategyEditorMode.write ||
+                _mode == StrategyEditorMode.split)) ...<Widget>[
           SizedBox(height: context.sp(theme.spacing.sm)),
           MarkdownFormatRibbon(
             editorKey: _editorKey,
@@ -1465,6 +1554,13 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
   }
 
   Widget _wideArea(BuildContext context) => switch (_mode) {
+    StrategyEditorMode.visual => _pane(
+      context,
+      label: 'Live Notion editor',
+      icon: Icons.auto_awesome_mosaic_outlined,
+      expands: true,
+      child: _visualEditorPane(context, expands: true),
+    ),
     StrategyEditorMode.write => _pane(
       context,
       label: 'Writing canvas',
@@ -1514,7 +1610,7 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
     hintText: 'Name this playbook — "Opening range break", "Gap fill fade"',
     variant: UiInputVariant.ghost,
     size: UiSize.lg,
-    readOnly: _mode == StrategyEditorMode.read,
+    readOnly: !_canEdit || _mode == StrategyEditorMode.read,
     textInputAction: TextInputAction.next,
   );
 
@@ -1862,6 +1958,20 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
     );
   }
 
+  Widget _visualEditorPane(
+    BuildContext context, {
+    required bool expands,
+  }) => NotionLiveEditor(
+    controller: _body,
+    canEdit: _canEdit,
+    readOnlyNotice: 'Only the playbook owner can edit these strategy rules.',
+    placeholder:
+        'Write your entry rules, invalidation, and risk checklist visually — no Markdown required. Type / to insert blocks.',
+    expands: expands,
+    minHeight: expands ? 240 : 320,
+    onChanged: _onBodyChanged,
+  );
+
   /// No card frame: the rules are the page. The hint names the four questions a
   /// playbook has to answer, because "write your strategy" is the prompt that
   /// produces a blank document.
@@ -1894,7 +2004,7 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
             data: source,
             outlineController: _outline,
             imageResolver: StrategyAttachments.resolve,
-            emptyPlaceholder: 'No rules written yet — switch to Write.',
+            emptyPlaceholder: 'No rules written yet — switch to Live or Markdown.',
             onOpenRef: widget.onOpenLink,
           ),
     );
@@ -1918,7 +2028,10 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
     final double inset = rawKeyboard > viewInset ? rawKeyboard : viewInset;
     final double safeBottom = MediaQuery.paddingOf(context).bottom;
     final double gutter = context.sp(theme.spacing.md);
-    final bool editing = _mode != StrategyEditorMode.read;
+    final bool editing =
+        _canEdit &&
+        (_mode == StrategyEditorMode.write ||
+            _mode == StrategyEditorMode.split);
     // The mobile toolbar is docked at the bottom, so anything else that floats
     // has to clear it.
     final double toolbarClearance = wide || !editing ? 0 : context.sz(64);
@@ -1926,7 +2039,8 @@ class StrategyEditorScreenState extends State<StrategyEditorScreen> {
         inset > 0 ? 0.0 : safeBottom + dockInset;
 
     return <Widget>[
-      if (_mode != StrategyEditorMode.write)
+      if (_mode != StrategyEditorMode.write &&
+          _mode != StrategyEditorMode.visual)
         AppDockChromeBuilder(
           child: MarkdownOutlineFab(controller: _outline),
           builder: (_, dockInset, duration, curve, child) => AnimatedPositioned(

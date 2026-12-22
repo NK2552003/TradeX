@@ -4,6 +4,7 @@ import 'package:alphajournal/core/privacy/legal_consent_repository.dart';
 import 'package:alphajournal/features/affiliate_program/data/affiliate_application_repository.dart';
 import 'package:alphajournal/features/affiliate_program/models/affiliate_application_model.dart';
 import 'package:alphajournal/features/auth/data/repositories/auth_repository.dart';
+import 'package:alphajournal/features/auth/data/services/auth_email_policy.dart';
 import 'package:alphajournal/features/auth/data/services/auth_session_storage.dart';
 import 'package:alphajournal/features/auth/models/affiliate_profile_model.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
@@ -94,24 +95,39 @@ class AuthBackendService implements AuthRepository {
     final cleanEmail = email.trim().toLowerCase();
     final rawHandle = cleanHandle.replaceAll('@', '').toLowerCase();
 
-    // 2. Input Validation Rules
+    // 2. Input Validation Rules — strict @gmail.com-only policy
     if (rawHandle.isEmpty || rawHandle.length < 3) {
       return AuthResult.failure(
         'Handler ID must be at least 3 characters long.',
       );
     }
-    if (cleanEmail.isEmpty ||
-        !cleanEmail.contains('@') ||
-        !cleanEmail.contains('.')) {
-      return AuthResult.failure('Please enter a valid email address.');
+    final AuthEmailValidationResult emailCheck = AuthEmailPolicy.validateGmail(
+      cleanEmail,
+    );
+    if (!emailCheck.isValid) {
+      return AuthResult.failure(
+        emailCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage,
+        errorCode: emailCheck.errorCode ?? AuthEmailPolicy.gmailOnlyErrorCode,
+      );
     }
     if (password.length < 8) {
       return AuthResult.failure('Password must be at least 8 characters long.');
     }
 
-    // 3. Uniqueness Check
-    if (_profilesByEmail.containsKey(cleanEmail)) {
-      return AuthResult.failure('An account with this email already exists.');
+    // 3. Uniqueness Check (exact + canonical dot-insensitive Gmail match)
+    final String canonicalGmail = emailCheck.canonicalGmail ?? cleanEmail;
+    final bool duplicateEmail =
+        _profilesByEmail.containsKey(cleanEmail) ||
+        _profilesByEmail.keys.any(
+          (String existing) =>
+              AuthEmailPolicy.validateGmail(existing).canonicalGmail ==
+              canonicalGmail,
+        );
+    if (duplicateEmail) {
+      return AuthResult.failure(
+        AuthEmailPolicy.alreadyRegisteredMessage,
+        errorCode: AuthEmailPolicy.emailAlreadyExistsErrorCode,
+      );
     }
     if (_profilesByHandle.containsKey(cleanHandle.toLowerCase())) {
       return AuthResult.failure(
@@ -228,8 +244,13 @@ class AuthBackendService implements AuthRepository {
   }) async {
     final query = emailOrHandle.trim().toLowerCase();
 
-    if (query.isEmpty) {
-      return AuthResult.failure('Please enter your email or Handler ID.');
+    final AuthEmailValidationResult idCheck =
+        AuthEmailPolicy.validateLoginIdentifier(emailOrHandle);
+    if (!idCheck.isValid) {
+      return AuthResult.failure(
+        idCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage,
+        errorCode: idCheck.errorCode,
+      );
     }
     if (password.isEmpty) {
       return AuthResult.failure('Please enter your password.');
@@ -262,7 +283,7 @@ class AuthBackendService implements AuthRepository {
       profile = UserProfileModel(
         id: 'usr_demo_active',
         handle: query.startsWith('@') ? query : '@$query',
-        email: query.contains('@') ? query : '$query@alphajournal.in',
+        email: idCheck.isHandle ? '${query.replaceFirst('@', '')}@gmail.com' : query,
         displayName: _deriveDisplayName(query, query),
         role: role,
         subscriptionTier: 'free',
@@ -359,14 +380,27 @@ class AuthBackendService implements AuthRepository {
   @override
   Future<AuthResult> resetPassword(String email) async {
     final cleanEmail = email.trim().toLowerCase();
-    if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
-      return AuthResult.failure('Please enter a valid email address.');
+    final AuthEmailValidationResult emailCheck = AuthEmailPolicy.validateGmail(
+      cleanEmail,
+    );
+    if (!emailCheck.isValid) {
+      return AuthResult.failure(
+        emailCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage,
+        errorCode: emailCheck.errorCode ?? AuthEmailPolicy.gmailOnlyErrorCode,
+      );
+    }
+    final UserProfileModel? existing = _profilesByEmail[cleanEmail];
+    if (_profilesByEmail.isNotEmpty && existing == null) {
+      return AuthResult.failure(
+        AuthEmailPolicy.nonExistentAccountMessage,
+        errorCode: AuthEmailPolicy.accountNotFoundErrorCode,
+      );
     }
     await Future.delayed(const Duration(milliseconds: 400));
     return AuthResult.success(
       message: 'Password reset link sent to $cleanEmail',
       profile:
-          _profilesByEmail[cleanEmail] ??
+          existing ??
           UserProfileModel(
             id: 'usr_reset',
             handle: '@trader',

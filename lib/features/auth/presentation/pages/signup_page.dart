@@ -1,6 +1,9 @@
+import 'dart:async';
+import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:alphajournal/core/privacy/legal_consent_record.dart';
 import 'package:alphajournal/core/privacy/legal_consent_repository.dart';
 import 'package:alphajournal/features/affiliate_program/data/affiliate_attribution.dart';
+import 'package:alphajournal/features/auth/data/services/auth_email_policy.dart';
 import 'package:alphajournal/features/auth/data/services/google_direct_oauth_service.dart';
 import 'package:alphajournal/features/auth/data/services/supabase_auth_backend_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -55,6 +58,9 @@ class _SignupPageState extends State<SignupPage> {
   bool _acceptedPrivacyPolicy = false;
   bool _consentValidationTriggered = false;
   String? _errorText;
+  String? _emailInlineError;
+  int _throttleSecondsRemaining = 0;
+  Timer? _throttleTimer;
 
   @override
   void initState() {
@@ -96,6 +102,7 @@ class _SignupPageState extends State<SignupPage> {
 
   @override
   void dispose() {
+    _throttleTimer?.cancel();
     _handlerIdController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
@@ -104,6 +111,56 @@ class _SignupPageState extends State<SignupPage> {
     _referralCodeController.dispose();
     _leftScrollController.dispose();
     super.dispose();
+  }
+
+  void _startThrottleCooldown(int seconds) {
+    final int clamped = seconds.clamp(1, 300);
+    _throttleTimer?.cancel();
+    setState(() => _throttleSecondsRemaining = clamped);
+    _throttleTimer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_throttleSecondsRemaining <= 1) {
+        t.cancel();
+        setState(() => _throttleSecondsRemaining = 0);
+      } else {
+        setState(() => _throttleSecondsRemaining--);
+      }
+    });
+  }
+
+  bool get _hasDisallowedEmailInput {
+    final String raw = _emailController.text.trim();
+    if (raw.isEmpty) return false;
+    return AuthEmailPolicy.hasDisallowedDomain(raw) ||
+        (raw.contains('@') && !AuthEmailPolicy.validateGmail(raw).isValid);
+  }
+
+  void _onEmailChanged(String value) {
+    _emailController.text = value;
+    final String trimmed = value.trim();
+    String? inlineError;
+    if (trimmed.isNotEmpty) {
+      if (AuthEmailPolicy.hasDisallowedDomain(trimmed)) {
+        inlineError =
+            'Only @gmail.com addresses are accepted. Other email providers are disabled.';
+      } else if (trimmed.contains('@') &&
+          trimmed.endsWith('@gmail.com') &&
+          !AuthEmailPolicy.validateGmail(trimmed).isValid) {
+        inlineError = AuthEmailPolicy.validateGmail(trimmed).errorMessage;
+      } else if (trimmed.contains('+') && trimmed.contains('@')) {
+        inlineError =
+            'Gmail "+" aliases are not allowed. Use your primary @gmail.com address.';
+      }
+    }
+    setState(() {
+      _emailInlineError = inlineError;
+      if (_errorText != null && inlineError == null) {
+        _errorText = null;
+      }
+    });
   }
 
   Future<void> _pickDateOfBirth() async {
@@ -138,6 +195,7 @@ class _SignupPageState extends State<SignupPage> {
   }
 
   void _handleSubmit() async {
+    if (_isLoading || _throttleSecondsRemaining > 0) return;
     if (!_isSignupOpen) {
       setState(
         () => _errorText = AuthRepository.capacityReachedMessage(_signupCap),
@@ -153,8 +211,15 @@ class _SignupPageState extends State<SignupPage> {
       setState(() => _errorText = 'Please enter a valid Handler ID');
       return;
     }
-    if (email.isEmpty || !email.contains('@')) {
-      setState(() => _errorText = 'Please enter a valid email address');
+    final AuthEmailValidationResult emailCheck = AuthEmailPolicy.validateGmail(
+      email,
+    );
+    if (!emailCheck.isValid) {
+      setState(() {
+        _emailInlineError =
+            emailCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage;
+        _errorText = _emailInlineError;
+      });
       return;
     }
     if (password.length < 8) {
@@ -226,6 +291,15 @@ class _SignupPageState extends State<SignupPage> {
     setState(() => _isLoading = false);
 
     if (!result.isSuccess) {
+      if (result.errorCode == 'rate_limited') {
+        final Duration cooldown =
+            ActionThrottleGuard.detectRateLimitDuration(
+              result.message,
+              fallback: const Duration(seconds: 30),
+            ) ??
+            const Duration(seconds: 30);
+        _startThrottleCooldown(cooldown.inSeconds);
+      }
       setState(() {
         if (result.errorCode == AuthRepository.signupCapacityErrorCode ||
             AuthRepository.isExplicitCapacityErrorMessage(result.message)) {
@@ -404,7 +478,21 @@ class _SignupPageState extends State<SignupPage> {
                                                 ),
                                               ),
 
-                                              if (_errorText != null) ...[
+                                              if (_throttleSecondsRemaining >
+                                                  0) ...[
+                                                UiCallout(
+                                                  title:
+                                                      'Too Many Attempts — Cooldown Active',
+                                                  message:
+                                                      'Please wait ${_throttleSecondsRemaining}s before submitting again.',
+                                                  intent: UiIntent.warning,
+                                                ),
+                                                SizedBox(
+                                                  height: context.sp(
+                                                    theme.spacing.md,
+                                                  ),
+                                                ),
+                                              ] else if (_errorText != null) ...[
                                                 UiCallout(
                                                   title: 'Registration Error',
                                                   message: _errorText!,
@@ -439,19 +527,23 @@ class _SignupPageState extends State<SignupPage> {
                                                 ),
                                               ),
 
-                                              // Email Field with Description
+                                              // Email Field with strict @gmail.com policy
                                               UiField(
-                                                label: 'Email',
+                                                label: 'Gmail Address',
                                                 required: true,
-                                                helper:
-                                                    "We'll use this to contact you. We will not share your email with anyone else.",
+                                                error: _emailInlineError,
+                                                helper: _emailInlineError == null
+                                                    ? 'Only valid existing @gmail.com accounts are supported. Other domains are disabled.'
+                                                    : null,
                                                 child: UiInput(
+                                                  key: const ValueKey<String>(
+                                                    'signup-email-input',
+                                                  ),
                                                   value: _emailController.text,
-                                                  hintText: 'm@example.com',
+                                                  hintText: 'you@gmail.com',
                                                   keyboardType: TextInputType
                                                       .emailAddress,
-                                                  onChanged: (v) =>
-                                                      _emailController.text = v,
+                                                  onChanged: _onEmailChanged,
                                                 ),
                                               ),
                                               SizedBox(
@@ -711,9 +803,12 @@ class _SignupPageState extends State<SignupPage> {
                                                           .closedRegistrationButtonLabel(
                                                             _signupCap,
                                                           )
-                                                    : (_isLoading
-                                                          ? 'Creating Account…'
-                                                          : 'Create Account'),
+                                                    : (_throttleSecondsRemaining >
+                                                            0
+                                                          ? 'Wait ${_throttleSecondsRemaining}s…'
+                                                          : (_isLoading
+                                                                ? 'Creating Account…'
+                                                                : 'Create Account')),
                                                 variant: UiVariant.primary,
                                                 intent:
                                                     _selectedRole.badgeIntent,
@@ -721,7 +816,10 @@ class _SignupPageState extends State<SignupPage> {
                                                 expand: true,
                                                 onPressed:
                                                     (_isLoading ||
-                                                        !_isSignupOpen)
+                                                        !_isSignupOpen ||
+                                                        _throttleSecondsRemaining >
+                                                            0 ||
+                                                        _hasDisallowedEmailInput)
                                                     ? null
                                                     : _handleSubmit,
                                               ),

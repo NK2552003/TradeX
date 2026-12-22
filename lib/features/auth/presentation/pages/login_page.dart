@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
+import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/features/auth/data/repositories/auth_repository.dart';
 import 'package:alphajournal/features/auth/data/services/auth_backend_service.dart';
+import 'package:alphajournal/features/auth/data/services/auth_email_policy.dart';
 import 'package:alphajournal/features/auth/data/services/google_direct_oauth_service.dart';
 import 'package:alphajournal/features/auth/data/services/supabase_auth_backend_service.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
@@ -61,12 +64,19 @@ class _LoginPageState extends State<LoginPage> {
   bool _isSignupOpen = true;
   int _signupCap = AuthRepository.maxRegisteredUsersCap;
   String? _errorText;
+  String? _identifierInlineError;
+  int _throttleSecondsRemaining = 0;
+  Timer? _throttleTimer;
 
   @override
   void initState() {
     super.initState();
     _selectedRole = widget.initialRole;
-    _repository = widget.authRepository ?? AuthBackendService.instance;
+    _repository =
+        widget.authRepository ??
+        (SupabaseConfig.isConfigured
+            ? SupabaseAuthBackendService.instance
+            : AuthBackendService.instance);
     _checkSignupCapacity();
   }
 
@@ -82,22 +92,76 @@ class _LoginPageState extends State<LoginPage> {
 
   @override
   void dispose() {
+    _throttleTimer?.cancel();
     _emailController.dispose();
     _passwordController.dispose();
     _adminKeyController.dispose();
     super.dispose();
   }
 
+  void _startThrottleCooldown(int seconds) {
+    final int clamped = seconds.clamp(1, 300);
+    _throttleTimer?.cancel();
+    setState(() => _throttleSecondsRemaining = clamped);
+    _throttleTimer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_throttleSecondsRemaining <= 1) {
+        t.cancel();
+        setState(() => _throttleSecondsRemaining = 0);
+      } else {
+        setState(() => _throttleSecondsRemaining--);
+      }
+    });
+  }
+
+  bool get _hasDisallowedIdentifier {
+    final String raw = _emailController.text.trim();
+    if (raw.isEmpty || raw.startsWith('@') || !raw.contains('@')) return false;
+    return AuthEmailPolicy.hasDisallowedDomain(raw) ||
+        !AuthEmailPolicy.validateGmail(raw).isValid;
+  }
+
+  void _onIdentifierChanged(String value) {
+    _emailController.text = value;
+    final String trimmed = value.trim();
+    String? inlineError;
+    if (trimmed.isNotEmpty && !trimmed.startsWith('@') && trimmed.contains('@')) {
+      if (AuthEmailPolicy.hasDisallowedDomain(trimmed)) {
+        inlineError =
+            'Only @gmail.com addresses or @handles are allowed. Other email domains are disabled.';
+      } else if (trimmed.contains('+')) {
+        inlineError =
+            'Gmail "+" aliases are not allowed. Use your primary @gmail.com address.';
+      } else if (trimmed.endsWith('@gmail.com') &&
+          !AuthEmailPolicy.validateGmail(trimmed).isValid) {
+        inlineError = AuthEmailPolicy.validateGmail(trimmed).errorMessage;
+      }
+    }
+    setState(() {
+      _identifierInlineError = inlineError;
+      if (_errorText != null && inlineError == null) {
+        _errorText = null;
+      }
+    });
+  }
+
   Future<void> _handleSubmit() async {
-    if (_isLoading) return;
+    if (_isLoading || _throttleSecondsRemaining > 0) return;
     final email = _emailController.text.trim();
     final password = _passwordController.text;
     final submittedRole = _selectedRole;
 
-    if (email.isEmpty) {
-      setState(
-        () => _errorText = 'Please enter a valid email address or Handler ID',
-      );
+    final AuthEmailValidationResult idCheck =
+        AuthEmailPolicy.validateLoginIdentifier(email);
+    if (!idCheck.isValid) {
+      setState(() {
+        _identifierInlineError =
+            idCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage;
+        _errorText = _identifierInlineError;
+      });
       return;
     }
     if (password.isEmpty) {
@@ -161,6 +225,16 @@ class _LoginPageState extends State<LoginPage> {
           result.profile?.email ?? email,
         );
         return;
+      }
+
+      if (result.errorCode == 'rate_limited') {
+        final Duration cooldown =
+            ActionThrottleGuard.detectRateLimitDuration(
+              result.message,
+              fallback: const Duration(seconds: 30),
+            ) ??
+            const Duration(seconds: 30);
+        _startThrottleCooldown(cooldown.inSeconds);
       }
 
       setState(() => _errorText = result.message);
@@ -392,7 +466,21 @@ class _LoginPageState extends State<LoginPage> {
                                                 ),
                                               ),
 
-                                              if (_errorText != null) ...[
+                                              if (_throttleSecondsRemaining >
+                                                  0) ...[
+                                                UiCallout(
+                                                  title:
+                                                      'Too Many Attempts — Cooldown Active',
+                                                  message:
+                                                      'Please wait ${_throttleSecondsRemaining}s before trying again.',
+                                                  intent: UiIntent.warning,
+                                                ),
+                                                SizedBox(
+                                                  height: context.sp(
+                                                    theme.spacing.md,
+                                                  ),
+                                                ),
+                                              ] else if (_errorText != null) ...[
                                                 UiCallout(
                                                   title: 'Authentication Error',
                                                   message: _errorText!,
@@ -407,16 +495,25 @@ class _LoginPageState extends State<LoginPage> {
 
                                               // Email or Handler ID Field
                                               UiField(
-                                                label: 'Email or Handler ID',
+                                                label: 'Gmail or Handler ID',
                                                 required: true,
+                                                error: _identifierInlineError,
+                                                helper:
+                                                    _identifierInlineError ==
+                                                        null
+                                                    ? 'Use your registered @gmail.com address or @username.'
+                                                    : null,
                                                 child: UiInput(
+                                                  key: const ValueKey<String>(
+                                                    'login-identifier-input',
+                                                  ),
                                                   value: _emailController.text,
                                                   hintText:
-                                                      'm@example.com or @username',
+                                                      'you@gmail.com or @username',
                                                   keyboardType: TextInputType
                                                       .emailAddress,
-                                                  onChanged: (v) =>
-                                                      _emailController.text = v,
+                                                  onChanged:
+                                                      _onIdentifierChanged,
                                                 ),
                                               ),
                                               SizedBox(
@@ -500,15 +597,26 @@ class _LoginPageState extends State<LoginPage> {
 
                                               // Submit Button
                                               UiButton(
-                                                label: _isLoading
-                                                    ? 'Logging in…'
-                                                    : 'Login',
+                                                key: const ValueKey<String>(
+                                                  'login-submit-button',
+                                                ),
+                                                label:
+                                                    _throttleSecondsRemaining >
+                                                        0
+                                                    ? 'Wait ${_throttleSecondsRemaining}s…'
+                                                    : (_isLoading
+                                                          ? 'Logging in…'
+                                                          : 'Login'),
                                                 variant: UiVariant.primary,
                                                 intent:
                                                     _selectedRole.badgeIntent,
                                                 size: UiSize.lg,
                                                 expand: true,
-                                                onPressed: _isLoading
+                                                onPressed:
+                                                    (_isLoading ||
+                                                        _throttleSecondsRemaining >
+                                                            0 ||
+                                                        _hasDisallowedIdentifier)
                                                     ? null
                                                     : _handleSubmit,
                                               ),

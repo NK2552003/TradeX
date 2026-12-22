@@ -16,6 +16,7 @@ export 'markdown_slash_palette.dart';
 export 'markdown_snippets.dart';
 export 'math_syntax.dart';
 export 'mention_syntax.dart';
+export 'notion_live_editor.dart';
 export 'perplexity_card_block.dart';
 export 'perplexity_domain_cards.dart';
 export 'perplexity_extended_cards.dart';

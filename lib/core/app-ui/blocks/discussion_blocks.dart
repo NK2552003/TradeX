@@ -2014,28 +2014,44 @@ class AppDiscussionStatsBar extends StatelessWidget {
       );
     }
 
+    final AlignmentGeometry blockAlign = switch (alignment) {
+      WrapAlignment.end => Alignment.centerRight,
+      WrapAlignment.center => Alignment.center,
+      _ => Alignment.centerLeft,
+    };
+
     if (compactMobile) {
-      return Wrap(
-        key: const ValueKey<String>('discussion-stats-mobile-compact'),
-        alignment: alignment,
-        spacing: spacing,
-        runSpacing: runSpacing,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: entries
-            .map((e) => buildStat(e, compact: true))
-            .toList(growable: false),
+      return Align(
+        alignment: blockAlign,
+        widthFactor: alignment == WrapAlignment.end ? null : 1.0,
+        child: Wrap(
+          key: const ValueKey<String>('discussion-stats-mobile-compact'),
+          alignment: alignment,
+          runAlignment: alignment,
+          spacing: spacing,
+          runSpacing: runSpacing,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: entries
+              .map((e) => buildStat(e, compact: true))
+              .toList(growable: false),
+        ),
       );
     }
 
     if (entries.length != 5) {
-      return Wrap(
-        alignment: alignment,
-        spacing: spacing,
-        runSpacing: runSpacing,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: entries
-            .map((e) => buildStat(e, compact: false))
-            .toList(growable: false),
+      return Align(
+        alignment: blockAlign,
+        widthFactor: alignment == WrapAlignment.end ? null : 1.0,
+        child: Wrap(
+          alignment: alignment,
+          runAlignment: alignment,
+          spacing: spacing,
+          runSpacing: runSpacing,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: entries
+              .map((e) => buildStat(e, compact: false))
+              .toList(growable: false),
+        ),
       );
     }
 
@@ -2059,13 +2075,14 @@ class AppDiscussionStatsBar extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (BuildContext ctx, BoxConstraints constraints) {
+        final bool hasBoundedWidth = constraints.maxWidth.isFinite;
         final bool fitsSingleRow =
-            !constraints.maxWidth.isFinite ||
-            singleLineWidth <= constraints.maxWidth - 2;
+            !hasBoundedWidth || singleLineWidth <= constraints.maxWidth - 2;
         if (fitsSingleRow) {
-          return Wrap(
+          final Widget rowWrap = Wrap(
             key: const ValueKey<String>('discussion-stats-single-row'),
             alignment: alignment,
+            runAlignment: alignment,
             spacing: spacing,
             runSpacing: runSpacing,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -2073,9 +2090,15 @@ class AppDiscussionStatsBar extends StatelessWidget {
                 .map((e) => buildStat(e, compact: false))
                 .toList(growable: false),
           );
+          if (!hasBoundedWidth) return rowWrap;
+          return SizedBox(
+            width: constraints.maxWidth,
+            child: Align(alignment: blockAlign, child: rowWrap),
+          );
         }
-        // Balanced 3:2 split so 5 telemetry items never orphan into 4:1.
-        return Column(
+        // Balanced 3:2 split so 5 telemetry items never orphan into 4:1,
+        // pinned flush to the requested horizontal edge across the full slot.
+        final Widget balanced = Column(
           key: const ValueKey<String>('discussion-stats-balanced-3-2'),
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: columnAlign,
@@ -2083,6 +2106,7 @@ class AppDiscussionStatsBar extends StatelessWidget {
             Wrap(
               key: const ValueKey<String>('discussion-stats-row-top'),
               alignment: alignment,
+              runAlignment: alignment,
               spacing: spacing,
               runSpacing: runSpacing,
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -2095,6 +2119,7 @@ class AppDiscussionStatsBar extends StatelessWidget {
             Wrap(
               key: const ValueKey<String>('discussion-stats-row-bottom'),
               alignment: alignment,
+              runAlignment: alignment,
               spacing: spacing,
               runSpacing: runSpacing,
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -2104,6 +2129,11 @@ class AppDiscussionStatsBar extends StatelessWidget {
                   .toList(growable: false),
             ),
           ],
+        );
+        if (!hasBoundedWidth) return balanced;
+        return SizedBox(
+          width: constraints.maxWidth,
+          child: Align(alignment: blockAlign, child: balanced),
         );
       },
     );

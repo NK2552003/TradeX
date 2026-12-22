@@ -15,7 +15,9 @@ import 'package:alphajournal/core/app-ui/app_ui.dart';
 // Required unified UI surfaces for feature pages.
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
+import 'package:alphajournal/core/config/record_access.dart';
 import 'package:alphajournal/core/linking/link_graph.dart';
+import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:alphajournal/features/linking/record_link_picker.dart';
 import 'package:alphajournal/core/markdown_kit/markdown_kit.dart';
 import 'package:alphajournal/features/linking/link_graph_service.dart';
@@ -28,17 +30,20 @@ import '../data/notes_repository.dart';
 /// Which surface the writer is looking at. Named for what the writer is doing,
 /// not for the widget behind it.
 enum NoteEditorMode {
+  visual,
   write,
   read,
   split;
 
   String get label => switch (this) {
-    NoteEditorMode.write => 'Write',
+    NoteEditorMode.visual => 'Live',
+    NoteEditorMode.write => 'Markdown',
     NoteEditorMode.read => 'Read',
     NoteEditorMode.split => 'Split',
   };
 
   IconData get icon => switch (this) {
+    NoteEditorMode.visual => Icons.auto_awesome_mosaic_outlined,
     NoteEditorMode.write => Icons.edit_outlined,
     NoteEditorMode.read => Icons.menu_book_outlined,
     NoteEditorMode.split => Icons.vertical_split_rounded,
@@ -142,11 +147,13 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
   final Set<String> _sessionUploadedRefs = <String>{};
   bool _createdAsSilentDraftForAttachment = false;
 
+  bool get _canEdit => _note.id.isEmpty || RecordAccess.owns(_note.userId);
+
   @override
   void initState() {
     super.initState();
     _note = widget.note;
-    _mode = widget.initialMode;
+    _mode = _canEdit ? widget.initialMode : NoteEditorMode.read;
     _title.text = _note.title;
     _body.text = _note.content;
     _preview.value = _note.content;
@@ -294,6 +301,34 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
     bool forAttachmentBootstrap = false,
   }) async {
     if (_saving) return null;
+    if (!_canEdit) {
+      if (!silent && mounted) {
+        UiToast.error(
+          context,
+          title: 'Owner only',
+          message: 'Only the owner of this note can save changes.',
+        );
+      }
+      return null;
+    }
+    if (!silent && !forAttachmentBootstrap) {
+      final ThrottleDecision decision = ActionThrottleGuard.shared.check(
+        'note:save:${_note.id}',
+        maxRequests: 8,
+        window: const Duration(seconds: 30),
+        minInterval: const Duration(milliseconds: 900),
+      );
+      if (!decision.allowed) {
+        if (mounted) {
+          UiToast.warning(
+            context,
+            title: 'Please wait',
+            message: decision.formatMessage('saving this note'),
+          );
+        }
+        return null;
+      }
+    }
     if (_isBlank && !forAttachmentBootstrap) {
       if (!silent) {
         UiToast.info(
@@ -330,11 +365,19 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
     setState(() => _saving = true);
     try {
       final NotesRepository repo = NotesRepositoryScope.repository;
-      AppNote saved = widget.sourceDocument != null
-          ? await widget.sourceDocument!.save(draft)
-          : _note.id.isEmpty
-          ? await repo.create(draft)
-          : await repo.update(draft);
+      final String throttleKey = 'note:save:${_note.id}';
+      AppNote saved = await ActionThrottleGuard.shared.run(
+        throttleKey,
+        () => widget.sourceDocument != null
+            ? widget.sourceDocument!.save(draft)
+            : _note.id.isEmpty
+            ? repo.create(draft)
+            : repo.update(draft),
+        maxRequests: 12,
+        window: const Duration(seconds: 30),
+        minInterval: silent ? Duration.zero : const Duration(milliseconds: 800),
+        actionLabel: 'saving this note',
+      );
       if (widget.sourceDocument == null) {
         saved = await _reconcileLinks(saved, before: before);
       }
@@ -476,6 +519,14 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
   }
 
   Future<void> _delete() async {
+    if (!_canEdit) {
+      UiToast.error(
+        context,
+        title: 'Owner only',
+        message: 'Only the owner can delete this note.',
+      );
+      return;
+    }
     final bool confirmed = await UiDialog.confirm(
       context,
       title: 'Delete this note?',
@@ -504,6 +555,14 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
   }
 
   void _setMode(NoteEditorMode next) {
+    if (!_canEdit && next != NoteEditorMode.read) {
+      UiToast.info(
+        context,
+        title: 'Read-only note',
+        message: 'Only the owner can edit this note.',
+      );
+      return;
+    }
     // The preview is debounced, so entering a mode that shows it has to pull the
     // current text across immediately or the first frame renders stale markdown.
     _previewDebounce?.cancel();
@@ -988,7 +1047,8 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
         final Widget modes = UiToggleGroup<NoteEditorMode>(
           options: <UiToggleOption<NoteEditorMode>>[
             for (final NoteEditorMode mode in NoteEditorMode.values)
-              if (mode != NoteEditorMode.split || wide)
+              if ((mode != NoteEditorMode.split || wide) &&
+                  (_canEdit || mode == NoteEditorMode.read))
                 UiToggleOption<NoteEditorMode>(
                   value: mode,
                   label: mode.label,
@@ -996,13 +1056,13 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
                   tooltip: mode.label,
                 ),
           ],
-          value: _mode,
+          value: _canEdit ? _mode : NoteEditorMode.read,
           onChanged: _setMode,
           size: UiSize.sm,
           expand: !wide,
           allowEmpty: false,
         );
-        final Widget remove = widget.sourceDocument != null
+        final Widget remove = (widget.sourceDocument != null || !_canEdit)
             ? const SizedBox.shrink()
             : UiIconButton(
                 icon: Icons.delete_outline_rounded,
@@ -1010,17 +1070,24 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
                 tooltip: 'Delete note',
                 onPressed: _delete,
               );
-        final Widget save = UiButton(
-          label: 'Save',
-          leadingIcon: Icons.check_rounded,
-          size: UiSize.sm,
-          loading: _saving,
-          loadingLabel: 'Saving',
-          expandOnMobile: false,
-          onPressed: _saving || (!_dirty && _note.id.isNotEmpty)
-              ? null
-              : () => _save(),
-        );
+        final Widget save = !_canEdit
+            ? const UiBadge(
+                label: 'Owner only',
+                intent: UiIntent.neutral,
+                variant: UiBadgeVariant.soft,
+                size: UiSize.sm,
+              )
+            : UiButton(
+                label: 'Save',
+                leadingIcon: Icons.check_rounded,
+                size: UiSize.sm,
+                loading: _saving,
+                loadingLabel: 'Saving',
+                expandOnMobile: false,
+                onPressed: _saving || (!_dirty && _note.id.isNotEmpty)
+                    ? null
+                    : () => _save(),
+              );
         final Widget identity = Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1093,12 +1160,19 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
         SizedBox(height: context.sp(theme.spacing.sm)),
         _detailsPanel(context, twoColumn: false),
         SizedBox(height: context.sp(theme.spacing.md)),
-        if (_mode == NoteEditorMode.read)
+        if (_mode == NoteEditorMode.read || !_canEdit)
           _pane(
             context,
             label: 'Reading preview',
             icon: Icons.menu_book_outlined,
             child: _previewPane(context, scrollable: false),
+          )
+        else if (_mode == NoteEditorMode.visual)
+          _pane(
+            context,
+            label: 'Live Notion editor',
+            icon: Icons.auto_awesome_mosaic_outlined,
+            child: _visualEditorPane(context, expands: false),
           )
         else
           _pane(
@@ -1125,7 +1199,9 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
         _titleField(context),
         SizedBox(height: context.sp(theme.spacing.sm)),
         _detailsPanel(context, twoColumn: true, maxHeight: accordionMaxHeight),
-        if (_mode != NoteEditorMode.read) ...<Widget>[
+        if (_canEdit &&
+            (_mode == NoteEditorMode.write ||
+                _mode == NoteEditorMode.split)) ...<Widget>[
           SizedBox(height: context.sp(theme.spacing.sm)),
           MarkdownFormatRibbon(
             editorKey: _editorKey,
@@ -1187,6 +1263,13 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
   }
 
   Widget _wideArea(BuildContext context) => switch (_mode) {
+    NoteEditorMode.visual => _pane(
+      context,
+      label: 'Live Notion editor',
+      icon: Icons.auto_awesome_mosaic_outlined,
+      expands: true,
+      child: _visualEditorPane(context, expands: true),
+    ),
     NoteEditorMode.write => _pane(
       context,
       label: 'Writing canvas',
@@ -1235,7 +1318,7 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
     hintText: 'Untitled note',
     variant: UiInputVariant.ghost,
     size: UiSize.lg,
-    readOnly: _mode == NoteEditorMode.read,
+    readOnly: !_canEdit || _mode == NoteEditorMode.read,
     textInputAction: TextInputAction.next,
   );
 
@@ -1526,6 +1609,20 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
     return parts.join(' · ');
   }
 
+  Widget _visualEditorPane(
+    BuildContext context, {
+    required bool expands,
+  }) => NotionLiveEditor(
+    controller: _body,
+    canEdit: _canEdit,
+    readOnlyNotice: 'Only the note owner can edit this document.',
+    placeholder:
+        'Start writing visually — no Markdown required. Type / to insert headings, checklists, quotes, or setup blocks.',
+    expands: expands,
+    minHeight: expands ? 240 : 320,
+    onChanged: _onBodyChanged,
+  );
+
   /// No card frame: the writing surface is the page. [expands] is true only when
   /// an ancestor gives it a bounded height (the wide layout's [Expanded]).
   Widget _editorPane(
@@ -1560,7 +1657,7 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
               uri,
               using: widget.sourceDocument?.resolveImage,
             ),
-            emptyPlaceholder: 'Nothing to read yet — switch to Write.',
+            emptyPlaceholder: 'Nothing to read yet — switch to Live or Markdown.',
             onOpenRef: widget.onOpenLink,
           ),
     );
@@ -1584,7 +1681,9 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
     final double inset = rawKeyboard > viewInset ? rawKeyboard : viewInset;
     final double safeBottom = MediaQuery.paddingOf(context).bottom;
     final double gutter = context.sp(theme.spacing.md);
-    final bool editing = _mode != NoteEditorMode.read;
+    final bool editing =
+        _canEdit &&
+        (_mode == NoteEditorMode.write || _mode == NoteEditorMode.split);
     // The mobile toolbar is docked at the bottom, so anything else that floats
     // has to clear it.
     final double toolbarClearance = wide || !editing ? 0 : context.sz(64);
@@ -1592,7 +1691,7 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
         inset > 0 ? 0.0 : safeBottom + dockInset;
 
     return <Widget>[
-      if (_mode != NoteEditorMode.write)
+      if (_mode != NoteEditorMode.write && _mode != NoteEditorMode.visual)
         AppDockChromeBuilder(
           child: MarkdownOutlineFab(controller: _outline),
           builder: (_, dockInset, duration, curve, child) => AnimatedPositioned(

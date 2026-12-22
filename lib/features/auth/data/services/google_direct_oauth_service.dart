@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:alphajournal/core/config/app_constants.dart';
 import 'package:alphajournal/core/config/env_config.dart';
 import 'package:alphajournal/features/auth/data/repositories/auth_repository.dart';
+import 'package:alphajournal/features/auth/data/services/auth_email_policy.dart';
 import 'package:alphajournal/features/auth/data/services/google_direct_oauth_browser.dart';
 import 'package:alphajournal/features/auth/data/services/supabase_auth_backend_service.dart';
 
@@ -358,6 +359,29 @@ class GoogleDirectOAuthService {
       );
     }
 
+    // Enforce strict verified @gmail.com-only policy before exchanging the ID
+    // token so non-Gmail Google Workspace / hosted-domain accounts never create
+    // a row in auth.users or public.profiles.
+    final Map<String, dynamic>? jwtClaims = _tryDecodeJwtPayload(idToken);
+    if (jwtClaims != null) {
+      final String claimEmail = (jwtClaims['email'] as String?)?.trim() ?? '';
+      final Object? verifiedRaw = jwtClaims['email_verified'];
+      final bool emailVerified =
+          verifiedRaw == null || verifiedRaw == true || verifiedRaw == 'true';
+      if (claimEmail.isNotEmpty) {
+        final AuthEmailValidationResult emailCheck =
+            AuthEmailPolicy.validateGmail(claimEmail);
+        if (!emailCheck.isValid || !emailVerified) {
+          debugPrint('[GoogleDirectOAuth] Rejected non-Gmail or unverified account.');
+          return _recordFailure(
+            emailVerified
+                ? AuthEmailPolicy.gmailOnlyMessage
+                : 'Your @gmail.com address must be verified with Google before signing in.',
+          );
+        }
+      }
+    }
+
     if (exchangeIdToken == null && client == null) {
       return _recordFailure(
         'Authentication service is unavailable. Please retry in a moment.',
@@ -378,6 +402,12 @@ class GoogleDirectOAuthService {
       return const GoogleDirectOAuthCallbackResult.success();
     } on AuthException catch (e) {
       debugPrint('[GoogleDirectOAuth] Supabase token exchange rejected.');
+      if (AuthEmailPolicy.isGmailPolicyTriggerError(
+        e.message,
+        errorCode: e.code,
+      )) {
+        return _recordFailure(AuthEmailPolicy.gmailOnlyMessage);
+      }
       final String? directCapacity = AuthRepository.mapCapacityErrorMessage(
         rawMessage: e.message,
         errorCode: e.code,
@@ -418,5 +448,17 @@ class GoogleDirectOAuthService {
     } catch (_) {
       return const <String, String>{};
     }
+  }
+
+  static Map<String, dynamic>? _tryDecodeJwtPayload(String jwt) {
+    final List<String> parts = jwt.split('.');
+    if (parts.length < 2) return null;
+    try {
+      final String normalized = base64Url.normalize(parts[1]);
+      final String decoded = utf8.decode(base64Url.decode(normalized));
+      final Object? jsonObj = jsonDecode(decoded);
+      if (jsonObj is Map<String, dynamic>) return jsonObj;
+    } catch (_) {}
+    return null;
   }
 }

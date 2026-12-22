@@ -7,6 +7,7 @@ import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/config/customer_limitations.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
+import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:alphajournal/features/public_site/data/public_site_repository.dart';
 import 'package:alphajournal/features/public_site/models/public_site_content.dart';
 import 'package:alphajournal/features/auth/data/repositories/subscription_pricing_repository.dart';
@@ -67,6 +68,9 @@ class _GetStartedPageState extends State<GetStartedPage> {
   String? _pinnedScrollTarget;
   Timer? _pinnedScrollResetTimer;
   ThemeMode? _fallbackThemeMode;
+  final TrailingThrottle _sectionScrollThrottle = TrailingThrottle(
+    const Duration(milliseconds: 80),
+  );
 
   @override
   void initState() {
@@ -85,6 +89,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
   @override
   void dispose() {
     _pinnedScrollResetTimer?.cancel();
+    _sectionScrollThrottle.dispose();
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _isScrolledNotifier.dispose();
@@ -115,7 +120,11 @@ class _GetStartedPageState extends State<GetStartedPage> {
     if (_showHeaderCtaNotifier.value != showHeaderCta) {
       _showHeaderCtaNotifier.value = showHeaderCta;
     }
-    _updateActiveSection(offset);
+    _sectionScrollThrottle.call(() {
+      if (mounted && _scrollController.hasClients) {
+        _updateActiveSection(_scrollController.offset);
+      }
+    });
   }
 
   void _updateActiveSection(double offset) {
@@ -2928,6 +2937,7 @@ class _HeroSelectionFrameState extends State<_HeroSelectionFrame> {
     _scheduleNextStep(_holdDuration);
     _caretTimer = Timer.periodic(const Duration(milliseconds: 520), (_) {
       if (!mounted) return;
+      if (!TickerMode.of(context)) return;
       if (MediaQuery.disableAnimationsOf(context)) {
         if (!_caretVisible) setState(() => _caretVisible = true);
         return;
@@ -2944,7 +2954,7 @@ class _HeroSelectionFrameState extends State<_HeroSelectionFrame> {
 
   void _tick() {
     if (!mounted) return;
-    if (MediaQuery.disableAnimationsOf(context)) {
+    if (!TickerMode.of(context) || MediaQuery.disableAnimationsOf(context)) {
       _scheduleNextStep(_holdDuration);
       return;
     }

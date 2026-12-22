@@ -11,9 +11,11 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:alphajournal/core/config/app_constants.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
+import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:alphajournal/core/security/private_message_service.dart';
 import 'package:alphajournal/features/auth/data/repositories/auth_repository.dart';
 import 'package:alphajournal/features/auth/data/services/auth_backend_service.dart';
+import 'package:alphajournal/features/auth/data/services/auth_email_policy.dart';
 import 'package:alphajournal/features/auth/data/services/auth_session_storage.dart';
 import 'package:alphajournal/features/auth/models/affiliate_profile_model.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
@@ -185,6 +187,12 @@ class SupabaseAuthBackendService implements AuthRepository {
     Future<SignupCapacityStatus> Function()? statusLoader,
   }) async {
     final String trimmed = (rawMessage ?? '').trim();
+    if (AuthEmailPolicy.isGmailPolicyTriggerError(
+      trimmed,
+      errorCode: errorCode,
+    )) {
+      return (message: AuthEmailPolicy.gmailOnlyMessage, isCapacityError: false);
+    }
     final String? immediate = AuthRepository.mapCapacityErrorMessage(
       rawMessage: trimmed,
       errorCode: errorCode,
@@ -237,16 +245,22 @@ class SupabaseAuthBackendService implements AuthRepository {
     final cleanEmail = email.trim().toLowerCase();
     final rawHandle = cleanHandle.replaceAll('@', '').toLowerCase();
 
-    // 2. Input Validation Rules
+    // 2. Input Validation Rules — strict @gmail.com-only policy runs BEFORE any
+    //    network, OTP, or database write so non-Gmail addresses are blocked with
+    //    zero outbound traffic and zero DB rows created.
     if (rawHandle.isEmpty || rawHandle.length < 3) {
       return AuthResult.failure(
         'Handler ID must be at least 3 characters long.',
       );
     }
-    if (cleanEmail.isEmpty ||
-        !cleanEmail.contains('@') ||
-        !cleanEmail.contains('.')) {
-      return AuthResult.failure('Please enter a valid email address.');
+    final AuthEmailValidationResult emailCheck = AuthEmailPolicy.validateGmail(
+      cleanEmail,
+    );
+    if (!emailCheck.isValid) {
+      return AuthResult.failure(
+        emailCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage,
+        errorCode: emailCheck.errorCode ?? AuthEmailPolicy.gmailOnlyErrorCode,
+      );
     }
     if (password.length < 8) {
       return AuthResult.failure('Password must be at least 8 characters long.');
@@ -326,30 +340,63 @@ class SupabaseAuthBackendService implements AuthRepository {
         : attribution?['code'] as String?;
     final client = SupabaseConfig.client!;
 
+    const String throttleKey = 'auth:signup';
+    final ThrottleDecision throttleDecision = ActionThrottleGuard.shared.check(
+      throttleKey,
+      maxRequests: 4,
+      window: const Duration(minutes: 2),
+      minInterval: const Duration(seconds: 3),
+    );
+    if (!throttleDecision.allowed) {
+      return AuthResult.failure(
+        throttleDecision.formatMessage('creating an account'),
+        errorCode: 'rate_limited',
+      );
+    }
+
+    // 4b. Pre-flight server eligibility check (when deployed): rejects
+    //     disallowed domains, canonical dot-duplicates, or rate-limited
+    //     attempts BEFORE Supabase dispatches any signup email or creates a row.
+    final AuthResult? preflightFailure = await _checkGmailSignupEligibility(
+      client,
+      cleanEmail,
+    );
+    if (preflightFailure != null) {
+      return preflightFailure;
+    }
+
     try {
       // 5. Perform Real Supabase Auth SignUp with User Metadata (including DPDP consent proof)
-      final authResponse = await client.auth.signUp(
-        email: cleanEmail,
-        password: password,
-        emailRedirectTo: kIsWeb
-            ? Uri.base.origin
-            : AppConstants.nativeAuthCallbackUrl,
-        data: {
-          'handle': cleanHandle,
-          'role': UserRole.customer.id,
-          'affiliate_application_requested': role == UserRole.affiliate,
-          'display_name': cleanHandle.replaceAll('@', ''),
-          'referred_by_code': effectiveReferral,
-          'utm_campaign': attribution?['campaign'],
-          'terms_accepted_at': consentTimestamp.toIso8601String(),
-          'terms_version': resolvedTermsVersion,
-          'privacy_policy_accepted_at': consentTimestamp.toIso8601String(),
-          'privacy_policy_version': resolvedPrivacyVersion,
-          'legal_consent_framework': LegalConsentConstants.legalFramework,
-          'legal_consent_source': 'signup',
-          if (dateOfBirth != null)
-            'date_of_birth': LegalConsentConstants.formatIsoDate(dateOfBirth),
-        },
+      final authResponse = await ActionThrottleGuard.shared.run(
+        throttleKey,
+        () => client.auth.signUp(
+          email: cleanEmail,
+          password: password,
+          emailRedirectTo: kIsWeb
+              ? Uri.base.origin
+              : AppConstants.nativeAuthCallbackUrl,
+          data: {
+            'handle': cleanHandle,
+            'role': UserRole.customer.id,
+            'affiliate_application_requested': role == UserRole.affiliate,
+            'display_name': cleanHandle.replaceAll('@', ''),
+            'referred_by_code': effectiveReferral,
+            'utm_campaign': attribution?['campaign'],
+            'terms_accepted_at': consentTimestamp.toIso8601String(),
+            'terms_version': resolvedTermsVersion,
+            'privacy_policy_accepted_at': consentTimestamp.toIso8601String(),
+            'privacy_policy_version': resolvedPrivacyVersion,
+            'legal_consent_framework': LegalConsentConstants.legalFramework,
+            'legal_consent_source': 'signup',
+            if (dateOfBirth != null)
+              'date_of_birth': LegalConsentConstants.formatIsoDate(dateOfBirth),
+          },
+        ),
+        maxRequests: 4,
+        window: const Duration(minutes: 2),
+        minInterval: const Duration(seconds: 3),
+        actionLabel: 'creating an account',
+        serverRateLimitCooldown: const Duration(seconds: 60),
       );
 
       final user = authResponse.user;
@@ -456,7 +503,23 @@ class SupabaseAuthBackendService implements AuthRepository {
                   ? 'Verification code dispatched to your email.'
                   : 'Successfully registered account with Supabase authentication!'),
       );
+    } on ThrottledRequestException catch (e) {
+      return AuthResult.failure(e.message, errorCode: 'rate_limited');
     } on AuthException catch (e) {
+      final Duration? rateLimit = ActionThrottleGuard.detectRateLimitDuration(
+        e.message,
+        fallback: const Duration(seconds: 60),
+      );
+      if (rateLimit != null) {
+        ActionThrottleGuard.shared.recordServerRateLimit(
+          throttleKey,
+          retryAfter: rateLimit,
+        );
+        return AuthResult.failure(
+          'Too many sign-up attempts. Please wait ${rateLimit.inSeconds}s before trying again.',
+          errorCode: 'rate_limited',
+        );
+      }
       final resolved = await resolveSignupOrOAuthError(
         e.message,
         errorCode: e.code,
@@ -503,9 +566,12 @@ class SupabaseAuthBackendService implements AuthRepository {
   }) async {
     final cleanInput = emailOrHandle.trim();
 
-    if (cleanInput.isEmpty) {
+    final AuthEmailValidationResult identifierCheck =
+        AuthEmailPolicy.validateLoginIdentifier(cleanInput);
+    if (!identifierCheck.isValid) {
       return AuthResult.failure(
-        'Please enter your email address or Handler ID (@handle).',
+        identifierCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage,
+        errorCode: identifierCheck.errorCode,
       );
     }
     if (password.isEmpty) {
@@ -544,6 +610,19 @@ class SupabaseAuthBackendService implements AuthRepository {
       return AuthResult.failure(
         'Admin Security Clearance Key is required for User Admin sign in.',
         errorCode: 'invalid_admin_key',
+      );
+    }
+    const String signInThrottleKey = 'auth:signin';
+    final ThrottleDecision signInDecision = ActionThrottleGuard.shared.check(
+      signInThrottleKey,
+      maxRequests: 6,
+      window: const Duration(minutes: 1),
+      minInterval: const Duration(milliseconds: 1200),
+    );
+    if (!signInDecision.allowed) {
+      return AuthResult.failure(
+        signInDecision.formatMessage('signing in'),
+        errorCode: 'rate_limited',
       );
     }
     if (_passwordSignInPending) {
@@ -658,10 +737,24 @@ class SupabaseAuthBackendService implements AuthRepository {
           return AuthResult.failure('Invalid login credentials.');
         }
       } else {
-        // 2. Standard Email + Password SignIn
-        authResponse = await client.auth.signInWithPassword(
-          email: targetEmail,
-          password: password,
+        // 2. Standard Email + Password SignIn — verify existing @gmail.com
+        //    account via server RPC (when deployed) before attempting sign-in.
+        final AuthResult? existingFailure =
+            await _requireRegisteredGmailAccount(client, targetEmail);
+        if (existingFailure != null) {
+          return existingFailure;
+        }
+        authResponse = await ActionThrottleGuard.shared.run(
+          signInThrottleKey,
+          () => client.auth.signInWithPassword(
+            email: targetEmail,
+            password: password,
+          ),
+          maxRequests: 6,
+          window: const Duration(minutes: 1),
+          minInterval: const Duration(milliseconds: 1200),
+          actionLabel: 'signing in',
+          serverRateLimitCooldown: const Duration(seconds: 30),
         );
       }
 
@@ -787,17 +880,55 @@ class SupabaseAuthBackendService implements AuthRepository {
         workspaceRole: role,
         message: 'Successfully signed in with Supabase backend!',
       );
+    } on ThrottledRequestException catch (e) {
+      return AuthResult.failure(e.message, errorCode: 'rate_limited');
     } on AuthException catch (e) {
+      final Duration? rateLimit = ActionThrottleGuard.detectRateLimitDuration(
+        e.message,
+        fallback: const Duration(seconds: 30),
+      );
+      if (rateLimit != null) {
+        ActionThrottleGuard.shared.recordServerRateLimit(
+          signInThrottleKey,
+          retryAfter: rateLimit,
+        );
+        return AuthResult.failure(
+          'Too many sign-in attempts. Please wait ${rateLimit.inSeconds}s before trying again.',
+          errorCode: 'rate_limited',
+        );
+      }
       final String msg = e.message.toLowerCase();
       final bool isUnconfirmed =
           msg.contains('email not confirmed') ||
           e.code == 'email_not_confirmed';
       if (isUnconfirmed) {
-        try {
-          await client.auth.resend(type: OtpType.signup, email: targetEmail);
-        } catch (_) {}
+        if (AuthEmailPolicy.isAllowedGmail(targetEmail)) {
+          final String resendKey = 'auth:resend:$targetEmail';
+          if (ActionThrottleGuard.shared
+              .check(
+                resendKey,
+                maxRequests: 2,
+                window: const Duration(minutes: 5),
+                minInterval: const Duration(seconds: 45),
+              )
+              .allowed) {
+            try {
+              await ActionThrottleGuard.shared.run(
+                resendKey,
+                () => client.auth.resend(
+                  type: OtpType.signup,
+                  email: targetEmail,
+                ),
+                maxRequests: 2,
+                window: const Duration(minutes: 5),
+                minInterval: const Duration(seconds: 45),
+                actionLabel: 'resending verification code',
+              );
+            } catch (_) {}
+          }
+        }
         return AuthResult.failure(
-          'Email not confirmed. A new verification code has been dispatched to your email.',
+          'Email not confirmed. Please verify your @gmail.com address before signing in.',
           errorCode: 'email_not_confirmed',
         );
       }
@@ -843,8 +974,14 @@ class SupabaseAuthBackendService implements AuthRepository {
   @override
   Future<AuthResult> resetPassword(String email) async {
     final cleanEmail = email.trim().toLowerCase();
-    if (cleanEmail.isEmpty || !cleanEmail.contains('@')) {
-      return AuthResult.failure('Please enter a valid email address.');
+    final AuthEmailValidationResult emailCheck = AuthEmailPolicy.validateGmail(
+      cleanEmail,
+    );
+    if (!emailCheck.isValid) {
+      return AuthResult.failure(
+        emailCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage,
+        errorCode: emailCheck.errorCode ?? AuthEmailPolicy.gmailOnlyErrorCode,
+      );
     }
 
     if (!SupabaseConfig.isConfigured) {
@@ -856,12 +993,44 @@ class SupabaseAuthBackendService implements AuthRepository {
       return AuthBackendService.instance.resetPassword(cleanEmail);
     }
 
+    final client = SupabaseConfig.client!;
+    final String resetKey = 'auth:reset:$cleanEmail';
+    final ThrottleDecision decision = ActionThrottleGuard.shared.check(
+      resetKey,
+      maxRequests: 3,
+      window: const Duration(minutes: 5),
+      minInterval: const Duration(seconds: 30),
+    );
+    if (!decision.allowed) {
+      return AuthResult.failure(
+        decision.formatMessage('requesting a password reset'),
+        errorCode: 'rate_limited',
+      );
+    }
+
+    // Do not send reset emails for non-existent @gmail.com accounts.
+    final AuthResult? existingFailure = await _requireRegisteredGmailAccount(
+      client,
+      cleanEmail,
+    );
+    if (existingFailure != null) {
+      return existingFailure;
+    }
+
     try {
-      await SupabaseConfig.client!.auth.resetPasswordForEmail(
-        cleanEmail,
-        redirectTo: kIsWeb
-            ? '${Uri.base.origin}/auth/forgot-password'
-            : AppConstants.nativePasswordResetCallbackUrl,
+      await ActionThrottleGuard.shared.run(
+        resetKey,
+        () => client.auth.resetPasswordForEmail(
+          cleanEmail,
+          redirectTo: kIsWeb
+              ? '${Uri.base.origin}/auth/forgot-password'
+              : AppConstants.nativePasswordResetCallbackUrl,
+        ),
+        maxRequests: 3,
+        window: const Duration(minutes: 5),
+        minInterval: const Duration(seconds: 30),
+        actionLabel: 'requesting a password reset',
+        serverRateLimitCooldown: const Duration(seconds: 60),
       );
       return AuthResult.success(
         profile:
@@ -878,9 +1047,116 @@ class SupabaseAuthBackendService implements AuthRepository {
         message:
             'Password reset link has been dispatched via Supabase to $cleanEmail.',
       );
-    } catch (e) {
-      return AuthResult.failure('Password reset error: $e');
+    } on ThrottledRequestException catch (e) {
+      return AuthResult.failure(e.message, errorCode: 'rate_limited');
+    } on AuthException catch (e) {
+      final Duration? rateLimit = ActionThrottleGuard.detectRateLimitDuration(
+        e.message,
+        fallback: const Duration(seconds: 60),
+      );
+      if (rateLimit != null) {
+        ActionThrottleGuard.shared.recordServerRateLimit(
+          resetKey,
+          retryAfter: rateLimit,
+        );
+        return AuthResult.failure(
+          'Too many reset attempts. Please wait ${rateLimit.inSeconds}s before trying again.',
+          errorCode: 'rate_limited',
+        );
+      }
+      return AuthResult.failure(e.message, errorCode: e.code);
+    } catch (_) {
+      return AuthResult.failure(
+        'Could not process password reset right now. Please try again later.',
+      );
     }
+  }
+
+  Future<AuthResult?> _checkGmailSignupEligibility(
+    SupabaseClient client,
+    String email,
+  ) async {
+    try {
+      final Object? raw = await client.rpc(
+        'check_gmail_signup_eligibility',
+        params: <String, dynamic>{'p_email': email},
+      );
+      if (raw is Map) {
+        final bool allowed = raw['allowed'] == true;
+        if (!allowed) {
+          final String reason = raw['reason']?.toString().trim() ?? '';
+          final String message = switch (reason) {
+            'gmail_only_required' => AuthEmailPolicy.gmailOnlyMessage,
+            'email_already_exists' => AuthEmailPolicy.alreadyRegisteredMessage,
+            'signup_capacity_reached' =>
+              AuthRepository.capacityReachedMessage(),
+            'rate_limited' =>
+              'Too many sign-up attempts. Please wait a minute and try again.',
+            _ => AuthEmailPolicy.gmailOnlyMessage,
+          };
+          return AuthResult.failure(
+            message,
+            errorCode: reason.isNotEmpty
+                ? reason
+                : AuthEmailPolicy.gmailOnlyErrorCode,
+          );
+        }
+      }
+    } on PostgrestException catch (e) {
+      // Gracefully fall through only when the migration RPC has not yet been
+      // applied to the connected Supabase project; DB triggers still enforce.
+      if (e.code != '42883' && e.code != 'PGRST202') {
+        debugPrint(
+          '[SupabaseAuthBackendService] check_gmail_signup_eligibility error: ${e.code}',
+        );
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<AuthResult?> _requireRegisteredGmailAccount(
+    SupabaseClient client,
+    String email,
+  ) async {
+    try {
+      final Object? raw = await client.rpc(
+        'check_registered_gmail_account',
+        params: <String, dynamic>{'p_email': email},
+      );
+      if (raw is Map) {
+        final String reason = raw['reason']?.toString().trim() ?? '';
+        if (reason == 'rate_limited') {
+          ActionThrottleGuard.shared.recordServerRateLimit(
+            'auth:account_check:$email',
+            retryAfter: const Duration(seconds: 30),
+          );
+          return AuthResult.failure(
+            'Too many verification attempts. Please wait 30s and try again.',
+            errorCode: 'rate_limited',
+          );
+        }
+        if (reason == 'gmail_only_required') {
+          return AuthResult.failure(
+            AuthEmailPolicy.gmailOnlyMessage,
+            errorCode: AuthEmailPolicy.gmailOnlyErrorCode,
+          );
+        }
+        final bool exists = raw['exists'] == true;
+        if (!exists) {
+          return AuthResult.failure(
+            AuthEmailPolicy.nonExistentAccountMessage,
+            errorCode: AuthEmailPolicy.accountNotFoundErrorCode,
+          );
+        }
+      }
+    } on PostgrestException catch (e) {
+      if (e.code != '42883' && e.code != 'PGRST202') {
+        debugPrint(
+          '[SupabaseAuthBackendService] check_registered_gmail_account error: ${e.code}',
+        );
+      }
+    } catch (_) {}
+    return null;
   }
 
   @override

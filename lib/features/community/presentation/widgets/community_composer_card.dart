@@ -11,8 +11,11 @@ import 'package:alphajournal/core/utils/attachment_compression_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart' hide CommunityPostCard;
+import 'package:alphajournal/core/config/record_access.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
+import 'package:alphajournal/core/markdown_kit/notion_live_editor.dart';
+import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:alphajournal/features/community/data/community_discussions_repository.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import '../../data/community_writing_assistant.dart';
@@ -107,6 +110,14 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
   // ---- Active Mode & Live Preview -------------------------------------------
   ComposerMode _activeMode = ComposerMode.post;
   bool _isPreviewMode = false;
+  late bool _useVisualEditor = !widget.compact;
+
+  /// Strict author/owner policy: only the original author can edit an existing
+  /// community post.
+  bool get _canEditPost =>
+      widget.postToEdit == null ||
+      widget.postToEdit!.author.id == widget.author.id ||
+      RecordAccess.owns(widget.postToEdit!.author.id);
 
   // ---- Core body -----------------------------------------------------------
   final TextEditingController _bodyCtrl = TextEditingController();
@@ -1281,6 +1292,33 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
 
   Future<void> _submit() async {
     if (_submitting || _isUploadingChart) return;
+    if (!_canEditPost) {
+      UiToast.show(
+        context,
+        title: 'Author Only',
+        message: 'Only the original author can edit this post.',
+        intent: UiIntent.danger,
+      );
+      return;
+    }
+    final String publishThrottleKey = widget.postToEdit == null
+        ? 'community:post:create:${widget.author.id}'
+        : 'community:post:edit:${widget.postToEdit!.id}';
+    final ThrottleDecision throttleDecision = ActionThrottleGuard.shared.check(
+      publishThrottleKey,
+      maxRequests: 5,
+      window: const Duration(minutes: 1),
+      minInterval: const Duration(seconds: 3),
+    );
+    if (!throttleDecision.allowed) {
+      UiToast.show(
+        context,
+        title: 'Slow down',
+        message: throttleDecision.formatMessage('publishing this post'),
+        intent: UiIntent.warning,
+      );
+      return;
+    }
     final String body = _body.trim();
     final bool hasSetup =
         _activeMode == ComposerMode.tradeSetup && _setupFormFilled;
@@ -1500,40 +1538,50 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
       try {
         if (widget.postToEdit != null) {
           final p = widget.postToEdit!;
-          await widget.repository.editPost(
-            p.id,
-            finalBody,
-            tickers: List<String>.unmodifiable(allTickers),
-            tags: List<String>.unmodifiable(allTags),
-            topic: _selectedTopic,
-            clearTopic: _selectedTopic == null && p.topic != null,
-            tradeSetup: _buildTradeSetup,
-            clearTradeSetup:
-                _activeMode != ComposerMode.tradeSetup && p.tradeSetup != null,
-            linkPreview: _linkPreview,
-            clearLinkPreview: _linkPreview == null && p.linkPreview != null,
-            attachment: _attachment,
-            clearAttachment: _attachment == null && p.attachment != null,
-            poll: _buildPoll,
-            clearPoll: _activeMode != ComposerMode.poll && p.poll != null,
-            sentiment: _sentiment,
-            clearSentiment: _sentiment == null && p.sentiment != null,
-            quoted: _effectiveQuotedPost,
-            clearQuoted: _effectiveQuotedPost == null && p.quoted != null,
-            videoUrl: _videoUrl,
-            clearVideoUrl: _videoUrl == null && p.videoUrl != null,
-            audioAttachment: finalAudio,
-            clearAudioAttachment:
-                finalAudio == null && p.audioAttachment != null,
-            replyAudience: _replyAudience,
-            scheduledFor: _scheduledFor,
-            clearScheduledFor: _scheduledFor == null && p.scheduledFor != null,
-            contentWarning: _contentWarning,
-            clearContentWarning:
-                (_contentWarning == null || _contentWarning!.trim().isEmpty) &&
-                p.contentWarning != null,
-            isNfaDisclosed: _isNfaDisclosed,
-            imageUrls: imageUrls,
+          await ActionThrottleGuard.shared.run<void>(
+            publishThrottleKey,
+            () => widget.repository.editPost(
+              p.id,
+              finalBody,
+              tickers: List<String>.unmodifiable(allTickers),
+              tags: List<String>.unmodifiable(allTags),
+              topic: _selectedTopic,
+              clearTopic: _selectedTopic == null && p.topic != null,
+              tradeSetup: _buildTradeSetup,
+              clearTradeSetup:
+                  _activeMode != ComposerMode.tradeSetup &&
+                  p.tradeSetup != null,
+              linkPreview: _linkPreview,
+              clearLinkPreview: _linkPreview == null && p.linkPreview != null,
+              attachment: _attachment,
+              clearAttachment: _attachment == null && p.attachment != null,
+              poll: _buildPoll,
+              clearPoll: _activeMode != ComposerMode.poll && p.poll != null,
+              sentiment: _sentiment,
+              clearSentiment: _sentiment == null && p.sentiment != null,
+              quoted: _effectiveQuotedPost,
+              clearQuoted: _effectiveQuotedPost == null && p.quoted != null,
+              videoUrl: _videoUrl,
+              clearVideoUrl: _videoUrl == null && p.videoUrl != null,
+              audioAttachment: finalAudio,
+              clearAudioAttachment:
+                  finalAudio == null && p.audioAttachment != null,
+              replyAudience: _replyAudience,
+              scheduledFor: _scheduledFor,
+              clearScheduledFor:
+                  _scheduledFor == null && p.scheduledFor != null,
+              contentWarning: _contentWarning,
+              clearContentWarning:
+                  (_contentWarning == null ||
+                      _contentWarning!.trim().isEmpty) &&
+                  p.contentWarning != null,
+              isNfaDisclosed: _isNfaDisclosed,
+              imageUrls: imageUrls,
+            ),
+            maxRequests: 5,
+            window: const Duration(minutes: 1),
+            minInterval: const Duration(seconds: 3),
+            actionLabel: 'updating this post',
           );
 
           unawaited(
@@ -1553,27 +1601,34 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
           return;
         }
 
-        await widget.repository.createPost(
-          body: finalBody,
-          tickers: List<String>.unmodifiable(allTickers),
-          tags: List<String>.unmodifiable(allTags),
-          topic: _selectedTopic,
-          tradeSetup: _buildTradeSetup,
-          linkPreview: _linkPreview,
-          attachment: _attachment,
-          poll: _buildPoll,
-          quoted: _effectiveQuotedPost,
-          quotedDiscussion: _sharedDiscussion,
-          sentiment: _sentiment,
-          replyAudience: _replyAudience,
-          scheduledFor: _scheduledFor,
-          contentWarning: _contentWarning,
-          isNfaDisclosed: _isNfaDisclosed,
-          imageUrl: imageUrls.isNotEmpty ? imageUrls.first : null,
-          imageUrls: imageUrls,
-          videoUrl: _videoUrl,
-          audioAttachment: finalAudio,
-          author: widget.author,
+        await ActionThrottleGuard.shared.run<void>(
+          publishThrottleKey,
+          () => widget.repository.createPost(
+            body: finalBody,
+            tickers: List<String>.unmodifiable(allTickers),
+            tags: List<String>.unmodifiable(allTags),
+            topic: _selectedTopic,
+            tradeSetup: _buildTradeSetup,
+            linkPreview: _linkPreview,
+            attachment: _attachment,
+            poll: _buildPoll,
+            quoted: _effectiveQuotedPost,
+            quotedDiscussion: _sharedDiscussion,
+            sentiment: _sentiment,
+            replyAudience: _replyAudience,
+            scheduledFor: _scheduledFor,
+            contentWarning: _contentWarning,
+            isNfaDisclosed: _isNfaDisclosed,
+            imageUrl: imageUrls.isNotEmpty ? imageUrls.first : null,
+            imageUrls: imageUrls,
+            videoUrl: _videoUrl,
+            audioAttachment: finalAudio,
+            author: widget.author,
+          ),
+          maxRequests: 5,
+          window: const Duration(minutes: 1),
+          minInterval: const Duration(seconds: 3),
+          actionLabel: 'publishing this post',
         );
       } catch (postSaveError) {
         if (_uploadedImages.isNotEmpty) {
@@ -1684,7 +1739,20 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         }
       }
       if (mounted) {
-        UiToast.error(context, title: 'Post was not saved', message: '$error');
+        if (error is ThrottledRequestException) {
+          UiToast.show(
+            context,
+            title: 'Slow down',
+            message: error.message,
+            intent: UiIntent.warning,
+          );
+        } else {
+          UiToast.error(
+            context,
+            title: 'Post was not saved',
+            message: '$error',
+          );
+        }
       }
     } finally {
       if (mounted) {
@@ -2403,25 +2471,93 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        UiEditorToolbar(
-          actions: const [
-            UiEditorAction.bold,
-            UiEditorAction.italic,
-            UiEditorAction.heading,
-            UiEditorAction.bulletList,
-            UiEditorAction.quote,
-            UiEditorAction.link,
-          ],
-          onAction: _formatMarkdown,
-        ),
-        UiGap.v(spacingXs),
-        UiTextarea(
-          controller: _bodyCtrl,
-          hintText: _getHintForMode(),
-          rows: widget.compact ? 2 : (isMobile ? 5 : 6),
-          maxRows: 7,
-          showCounter: false,
-        ),
+        if (!_canEditPost) ...<Widget>[
+          const UiCallout(
+            title: 'Read-only · Author only',
+            message: 'Only the original author can edit this post.',
+            intent: UiIntent.info,
+            icon: Icons.lock_outline_rounded,
+          ),
+          UiGap.v(spacingXs),
+        ] else ...<Widget>[
+          Row(
+            children: <Widget>[
+              UiToggleGroup<bool>(
+                options: const <UiToggleOption<bool>>[
+                  UiToggleOption<bool>(
+                    value: true,
+                    label: 'Live',
+                    icon: Icons.auto_awesome_mosaic_outlined,
+                    tooltip: 'Notion-like visual editor (no Markdown needed)',
+                  ),
+                  UiToggleOption<bool>(
+                    value: false,
+                    label: 'Markdown',
+                    icon: Icons.code_rounded,
+                    tooltip: 'Plain Markdown editor',
+                  ),
+                ],
+                value: _useVisualEditor,
+                onChanged: (bool live) =>
+                    setState(() => _useVisualEditor = live),
+                size: UiSize.xs,
+                allowEmpty: false,
+              ),
+              const Spacer(),
+              Text(
+                _useVisualEditor ? 'Type / for blocks' : 'Markdown active',
+                style: context.uiText.caption.copyWith(
+                  color: theme.colors.foregroundSubtle,
+                  fontSize: 11,
+                ),
+              ),
+            ],
+          ),
+          UiGap.v(spacingXs),
+        ],
+        if (_useVisualEditor || !_canEditPost)
+          UiCard(
+            variant: UiCardVariant.outlined,
+            padding: EdgeInsets.all(context.sp(theme.spacing.xs)),
+            child: NotionLiveEditor(
+              controller: _bodyCtrl,
+              canEdit: _canEditPost,
+              readOnlyNotice: 'Only the original author can edit this post.',
+              placeholder: _getHintForMode(),
+              expands: false,
+              compact: true,
+              minHeight: widget.compact ? 96 : (isMobile ? 140 : 168),
+              maxHeight: widget.compact ? 220 : 320,
+              onChanged: () {
+                if (!mounted) return;
+                if (_body != _bodyCtrl.text) {
+                  setState(() => _body = _bodyCtrl.text);
+                  _scheduleDraftSave();
+                }
+              },
+            ),
+          )
+        else ...<Widget>[
+          UiEditorToolbar(
+            actions: const [
+              UiEditorAction.bold,
+              UiEditorAction.italic,
+              UiEditorAction.heading,
+              UiEditorAction.bulletList,
+              UiEditorAction.quote,
+              UiEditorAction.link,
+            ],
+            onAction: _formatMarkdown,
+          ),
+          UiGap.v(spacingXs),
+          UiTextarea(
+            controller: _bodyCtrl,
+            hintText: _getHintForMode(),
+            rows: widget.compact ? 2 : (isMobile ? 5 : 6),
+            maxRows: 7,
+            showCounter: false,
+          ),
+        ],
 
         // Mention / Cashtag / Hashtag Autocomplete Dropdown
         if (activeToken.isNotEmpty) ...<Widget>[

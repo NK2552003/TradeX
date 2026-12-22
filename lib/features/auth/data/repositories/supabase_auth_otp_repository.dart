@@ -3,7 +3,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:alphajournal/core/config/app_constants.dart';
 import 'package:alphajournal/core/config/customer_data_policy.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
+import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:alphajournal/features/auth/data/repositories/auth_otp_repository.dart';
+import 'package:alphajournal/features/auth/data/services/auth_email_policy.dart';
 import 'package:alphajournal/features/auth/models/otp_purpose.dart';
 
 /// Real Supabase-backed implementation of [AuthOtpRepository].
@@ -21,37 +23,78 @@ class SupabaseAuthOtpRepository implements AuthOtpRepository {
     required String identifier,
     required OtpPurpose purpose,
   }) async {
+    final String cleanEmail = identifier.trim().toLowerCase();
+    final AuthEmailValidationResult emailCheck = AuthEmailPolicy.validateGmail(
+      cleanEmail,
+    );
+    if (!emailCheck.isValid) {
+      throw StateError(
+        emailCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage,
+      );
+    }
+
     final activeClient = client;
     if (activeClient == null || !SupabaseConfig.isConfigured) {
       if (CustomerDataPolicy.allowDemo) {
         debugPrint(
           '[SupabaseAuthOtpRepository] Supabase not configured. Using fallback in demo mode.',
         );
-        return _fallback.sendOtp(identifier: identifier, purpose: purpose);
+        return _fallback.sendOtp(identifier: cleanEmail, purpose: purpose);
       }
       throw StateError(
         'Authentication service is unconfigured. Please check connection.',
       );
     }
 
+    final String otpKey = 'auth:otp:${purpose.name}:$cleanEmail';
     try {
-      final cleanEmail = identifier.trim().toLowerCase();
-      if (purpose == OtpPurpose.signupVerification) {
-        await activeClient.auth.resend(
-          type: OtpType.signup,
-          email: cleanEmail,
-          emailRedirectTo: kIsWeb
-              ? Uri.base.origin
-              : AppConstants.nativeAuthCallbackUrl,
-        );
-      } else if (purpose == OtpPurpose.passwordReset) {
-        await activeClient.auth.resetPasswordForEmail(
-          cleanEmail,
-          redirectTo: kIsWeb
-              ? '${Uri.base.origin}/auth/forgot-password'
-              : AppConstants.nativePasswordResetCallbackUrl,
-        );
-      }
+      await ActionThrottleGuard.shared.run(
+        otpKey,
+        () async {
+          if (purpose == OtpPurpose.passwordReset) {
+            try {
+              final Object? raw = await activeClient.rpc(
+                'check_registered_gmail_account',
+                params: <String, dynamic>{'p_email': cleanEmail},
+              );
+              if (raw is Map && raw['exists'] == false) {
+                throw StateError(AuthEmailPolicy.nonExistentAccountMessage);
+              }
+            } on PostgrestException catch (e) {
+              if (e.code != '42883' && e.code != 'PGRST202') {
+                debugPrint(
+                  '[SupabaseAuthOtpRepository] account pre-check error: ${e.code}',
+                );
+              }
+            }
+          }
+          if (purpose == OtpPurpose.signupVerification) {
+            await activeClient.auth.resend(
+              type: OtpType.signup,
+              email: cleanEmail,
+              emailRedirectTo: kIsWeb
+                  ? Uri.base.origin
+                  : AppConstants.nativeAuthCallbackUrl,
+            );
+          } else if (purpose == OtpPurpose.passwordReset) {
+            await activeClient.auth.resetPasswordForEmail(
+              cleanEmail,
+              redirectTo: kIsWeb
+                  ? '${Uri.base.origin}/auth/forgot-password'
+                  : AppConstants.nativePasswordResetCallbackUrl,
+            );
+          }
+        },
+        maxRequests: 3,
+        window: const Duration(minutes: 5),
+        minInterval: const Duration(seconds: 30),
+        actionLabel: 'sending a verification code',
+        serverRateLimitCooldown: const Duration(seconds: 60),
+      );
+    } on ThrottledRequestException {
+      rethrow;
+    } on StateError {
+      rethrow;
     } on AuthException catch (e) {
       debugPrint(
         '[SupabaseAuthOtpRepository] sendOtp AuthException: ${e.message}',
@@ -60,7 +103,7 @@ class SupabaseAuthOtpRepository implements AuthOtpRepository {
     } catch (e) {
       debugPrint('[SupabaseAuthOtpRepository] sendOtp error: $e');
       if (CustomerDataPolicy.allowDemo) {
-        return _fallback.sendOtp(identifier: identifier, purpose: purpose);
+        return _fallback.sendOtp(identifier: cleanEmail, purpose: purpose);
       }
       throw StateError(
         'Could not send verification code. Please check your network connection.',
@@ -74,6 +117,18 @@ class SupabaseAuthOtpRepository implements AuthOtpRepository {
     required OtpPurpose purpose,
     required String code,
   }) async {
+    final String cleanEmail = identifier.trim().toLowerCase();
+    final AuthEmailValidationResult emailCheck = AuthEmailPolicy.validateGmail(
+      cleanEmail,
+    );
+    if (!emailCheck.isValid) {
+      return OtpVerifyResult(
+        success: false,
+        errorMessage:
+            emailCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage,
+      );
+    }
+
     final activeClient = client;
     if (activeClient == null || !SupabaseConfig.isConfigured) {
       if (CustomerDataPolicy.allowDemo) {
@@ -81,7 +136,7 @@ class SupabaseAuthOtpRepository implements AuthOtpRepository {
           '[SupabaseAuthOtpRepository] Supabase not configured. Using fallback in demo mode.',
         );
         return _fallback.verifyOtp(
-          identifier: identifier,
+          identifier: cleanEmail,
           purpose: purpose,
           code: code,
         );
@@ -94,7 +149,6 @@ class SupabaseAuthOtpRepository implements AuthOtpRepository {
     }
 
     try {
-      final cleanEmail = identifier.trim().toLowerCase();
       final OtpType type = switch (purpose) {
         OtpPurpose.signupVerification => OtpType.signup,
         OtpPurpose.passwordReset => OtpType.recovery,

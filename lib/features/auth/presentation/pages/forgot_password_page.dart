@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/config/customer_data_policy.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
+import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:alphajournal/features/auth/data/repositories/auth_repository.dart';
 import 'package:alphajournal/features/auth/data/repositories/auth_otp_repository.dart';
 import 'package:alphajournal/features/auth/data/repositories/supabase_auth_otp_repository.dart';
+import 'package:alphajournal/features/auth/data/services/auth_email_policy.dart';
 import 'package:alphajournal/features/auth/models/otp_purpose.dart';
 import 'package:alphajournal/features/auth/widgets/auth_step_icon.dart';
 
@@ -61,6 +63,9 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
 
   bool _isLoading = false;
   String? _errorText;
+  String? _emailInlineError;
+  int _throttleSecondsRemaining = 0;
+  Timer? _throttleTimer;
   final ValueNotifier<int> _timerSeconds = ValueNotifier<int>(60);
   Timer? _timer;
 
@@ -77,12 +82,61 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
   @override
   void dispose() {
     _timer?.cancel();
+    _throttleTimer?.cancel();
     _timerSeconds.dispose();
     _emailController.dispose();
     _otpController.dispose();
     _newPasswordController.dispose();
     _confirmPasswordController.dispose();
     super.dispose();
+  }
+
+  void _startThrottleCooldown(int seconds) {
+    final int clamped = seconds.clamp(1, 300);
+    _throttleTimer?.cancel();
+    setState(() => _throttleSecondsRemaining = clamped);
+    _throttleTimer = Timer.periodic(const Duration(seconds: 1), (Timer t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      if (_throttleSecondsRemaining <= 1) {
+        t.cancel();
+        setState(() => _throttleSecondsRemaining = 0);
+      } else {
+        setState(() => _throttleSecondsRemaining--);
+      }
+    });
+  }
+
+  bool get _hasDisallowedEmailInput {
+    final String raw = _emailController.text.trim();
+    if (raw.isEmpty) return false;
+    return AuthEmailPolicy.hasDisallowedDomain(raw) ||
+        (raw.contains('@') && !AuthEmailPolicy.validateGmail(raw).isValid);
+  }
+
+  void _onEmailChanged(String value) {
+    final String trimmed = value.trim();
+    String? inlineError;
+    if (trimmed.isNotEmpty) {
+      if (AuthEmailPolicy.hasDisallowedDomain(trimmed)) {
+        inlineError =
+            'Only registered @gmail.com addresses are supported. Other domains are disabled.';
+      } else if (trimmed.contains('+') && trimmed.contains('@')) {
+        inlineError =
+            'Gmail "+" aliases are not allowed. Enter your primary @gmail.com address.';
+      } else if (trimmed.endsWith('@gmail.com') &&
+          !AuthEmailPolicy.validateGmail(trimmed).isValid) {
+        inlineError = AuthEmailPolicy.validateGmail(trimmed).errorMessage;
+      }
+    }
+    setState(() {
+      _emailInlineError = inlineError;
+      if (_errorText != null && inlineError == null) {
+        _errorText = null;
+      }
+    });
   }
 
   void _startResendTimer() {
@@ -99,10 +153,17 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
   }
 
   void _handleSendResetLink() async {
-    if (_isLoading) return;
+    if (_isLoading || _throttleSecondsRemaining > 0) return;
     final email = _emailController.text.trim();
-    if (email.isEmpty || !email.contains('@')) {
-      setState(() => _errorText = 'Please enter a valid email address');
+    final AuthEmailValidationResult emailCheck = AuthEmailPolicy.validateGmail(
+      email,
+    );
+    if (!emailCheck.isValid) {
+      setState(() {
+        _emailInlineError =
+            emailCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage;
+        _errorText = _emailInlineError;
+      });
       return;
     }
 
@@ -128,11 +189,31 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
         _isLoading = false;
         _currentStep = 1;
       });
-    } catch (_) {
+    } on ThrottledRequestException catch (e) {
       if (mounted) {
+        _startThrottleCooldown(e.retryAfterSeconds);
         setState(() {
           _isLoading = false;
-          _errorText = 'Could not send a recovery code. Please retry.';
+          _errorText = e.message;
+        });
+      }
+      return;
+    } catch (error) {
+      if (mounted) {
+        final Duration? rateLimit = ActionThrottleGuard.detectRateLimitDuration(
+          error,
+        );
+        if (rateLimit != null) {
+          _startThrottleCooldown(rateLimit.inSeconds);
+        }
+        final String resolvedMessage = error is AuthException
+            ? error.message
+            : error is StateError
+                ? error.message
+                : 'Could not send a recovery code. Please retry.';
+        setState(() {
+          _isLoading = false;
+          _errorText = resolvedMessage;
         });
       }
       return;
@@ -385,7 +466,17 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                   ),
                                 ],
                                 SizedBox(height: context.sp(theme.spacing.xl)),
-                                if (_errorText != null) ...[
+                                if (_throttleSecondsRemaining > 0) ...[
+                                  UiCallout(
+                                    title: 'Cooldown Active',
+                                    message:
+                                        'Please wait ${_throttleSecondsRemaining}s before requesting another code.',
+                                    intent: UiIntent.warning,
+                                  ),
+                                  SizedBox(
+                                    height: context.sp(theme.spacing.md),
+                                  ),
+                                ] else if (_errorText != null) ...[
                                   UiCallout(
                                     title: 'Error',
                                     message: _errorText!,
@@ -418,7 +509,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                     height: context.sp(theme.spacing.xxs),
                                   ),
                                   Text(
-                                    'Enter your email address and we will send you a 6-digit verification code.',
+                                    'Enter your registered @gmail.com address to receive a 6-digit verification code.',
                                     textAlign: TextAlign.center,
                                     style: context.uiText.body.copyWith(
                                       color: colors.foregroundMuted,
@@ -429,26 +520,42 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                     height: context.sp(theme.spacing.lg),
                                   ),
                                   UiField(
-                                    label: 'Registered Email',
+                                    label: 'Registered Gmail Address',
                                     required: true,
+                                    error: _emailInlineError,
+                                    helper: _emailInlineError == null
+                                        ? 'Only existing @gmail.com accounts can receive reset codes.'
+                                        : null,
                                     child: UiInput(
+                                      key: const ValueKey<String>(
+                                        'forgot-email-input',
+                                      ),
                                       controller: _emailController,
-                                      hintText: 'm@example.com',
+                                      hintText: 'you@gmail.com',
                                       keyboardType: TextInputType.emailAddress,
+                                      onChanged: _onEmailChanged,
                                     ),
                                   ),
                                   SizedBox(
                                     height: context.sp(theme.spacing.lg),
                                   ),
                                   UiButton(
-                                    label: _isLoading
-                                        ? 'Sending Code…'
-                                        : 'Send Reset Code',
+                                    key: const ValueKey<String>(
+                                      'forgot-submit-button',
+                                    ),
+                                    label: _throttleSecondsRemaining > 0
+                                        ? 'Wait ${_throttleSecondsRemaining}s…'
+                                        : (_isLoading
+                                              ? 'Sending Code…'
+                                              : 'Send Reset Code'),
                                     variant: UiVariant.primary,
                                     intent: UiIntent.primary,
                                     size: UiSize.lg,
                                     expand: true,
-                                    onPressed: _isLoading
+                                    onPressed:
+                                        (_isLoading ||
+                                            _throttleSecondsRemaining > 0 ||
+                                            _hasDisallowedEmailInput)
                                         ? null
                                         : _handleSendResetLink,
                                   ),

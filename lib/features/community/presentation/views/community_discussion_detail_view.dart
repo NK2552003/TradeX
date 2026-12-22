@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:alphajournal/core/ai/unified_ai_service.dart';
@@ -7,6 +8,7 @@ import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/core/linking/link_graph.dart';
 import 'package:alphajournal/core/navigation/share_links.dart';
+import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:alphajournal/core/notifications/notification_router.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/community/data/community_discussions_repository.dart';
@@ -169,6 +171,31 @@ class _CommunityDiscussionDetailViewState
       }
     } finally {
       if (mounted) setState(() => _loadingMoreReplies = false);
+    }
+  }
+
+  Future<void> _runThrottledAction(
+    String actionKey,
+    Future<void> Function() action, {
+    int maxRequests = 6,
+    Duration window = const Duration(seconds: 10),
+    Duration minInterval = const Duration(milliseconds: 350),
+    String label = 'this action',
+  }) async {
+    try {
+      await ActionThrottleGuard.shared.run<void>(
+        'discussion:${widget.discussionId}:$actionKey',
+        action,
+        maxRequests: maxRequests,
+        window: window,
+        minInterval: minInterval,
+        actionLabel: label,
+      );
+    } on ThrottledRequestException catch (e) {
+      if (!mounted) return;
+      UiToast.warning(context, title: 'Slow down', message: e.message);
+    } catch (_) {
+      // Repository surfaces its own rollback/error state.
     }
   }
 
@@ -1417,9 +1444,13 @@ class _CommunityDiscussionDetailViewState
                     viewerReactions: disc.viewerReactions,
                     availableEmojis: kDiscussionReactionEmojis,
                     onToggle: (emoji) => unawaited(
-                      widget.discussionsRepo.toggleDiscussionReaction(
-                        disc.id,
-                        emoji,
+                      _runThrottledAction(
+                        'react:$emoji',
+                        () => widget.discussionsRepo.toggleDiscussionReaction(
+                          disc.id,
+                          emoji,
+                        ),
+                        label: 'reacting',
                       ),
                     ),
                   );
@@ -1440,7 +1471,13 @@ class _CommunityDiscussionDetailViewState
                     upvoted: disc.hasUpvoted,
                     axis: Axis.horizontal,
                     onTap: () => unawaited(
-                      widget.discussionsRepo.toggleDiscussionUpvote(disc.id),
+                      _runThrottledAction(
+                        'upvote',
+                        () => widget.discussionsRepo.toggleDiscussionUpvote(
+                          disc.id,
+                        ),
+                        label: 'upvoting',
+                      ),
                     ),
                   );
 
@@ -1458,7 +1495,11 @@ class _CommunityDiscussionDetailViewState
                         ? UiVariant.soft
                         : UiVariant.outline,
                     onPressed: () => unawaited(
-                      widget.discussionsRepo.toggleBookmark(disc.id),
+                      _runThrottledAction(
+                        'bookmark',
+                        () => widget.discussionsRepo.toggleBookmark(disc.id),
+                        label: 'saving',
+                      ),
                     ),
                   );
 
@@ -1476,7 +1517,11 @@ class _CommunityDiscussionDetailViewState
                         ? UiVariant.soft
                         : UiVariant.outline,
                     onPressed: () => unawaited(
-                      widget.discussionsRepo.toggleWatch(disc.id),
+                      _runThrottledAction(
+                        'watch',
+                        () => widget.discussionsRepo.toggleWatch(disc.id),
+                        label: 'updating notifications',
+                      ),
                     ),
                   );
 
@@ -1594,9 +1639,22 @@ class _CommunityDiscussionDetailViewState
                         Row(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: <Widget>[
-                            Expanded(child: reactionsBar),
+                            if (disc.reactions.isEmpty)
+                              reactionsBar
+                            else
+                              Flexible(
+                                flex: 5,
+                                fit: FlexFit.loose,
+                                child: reactionsBar,
+                              ),
                             SizedBox(width: cardCtx.sp(theme.spacing.md)),
-                            Flexible(child: statsBar),
+                            Expanded(
+                              flex: disc.reactions.isEmpty ? 1 : 6,
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: statsBar,
+                              ),
+                            ),
                           ],
                         )
                       else ...<Widget>[
@@ -1705,7 +1763,11 @@ class _CommunityDiscussionDetailViewState
                 .map((o) => (id: o.id, label: o.label, votes: o.votesCount))
                 .toList(growable: false),
             onVote: (optId) => unawaited(
-              widget.discussionsRepo.votePoll(disc.id, optId),
+              _runThrottledAction(
+                'poll_vote',
+                () => widget.discussionsRepo.votePoll(disc.id, optId),
+                label: 'voting',
+              ),
             ),
           ),
         ],
@@ -1718,21 +1780,33 @@ class _CommunityDiscussionDetailViewState
             bearCount: disc.bearVotesCount,
             selectedStance: disc.viewerStance?.slug,
             onSelectBull: () => unawaited(
-              widget.discussionsRepo.setConsensusStance(
-                disc.id,
-                CommunityDiscussionStance.bull,
+              _runThrottledAction(
+                'stance',
+                () => widget.discussionsRepo.setConsensusStance(
+                  disc.id,
+                  CommunityDiscussionStance.bull,
+                ),
+                label: 'updating stance',
               ),
             ),
             onSelectNeutral: () => unawaited(
-              widget.discussionsRepo.setConsensusStance(
-                disc.id,
-                CommunityDiscussionStance.neutral,
+              _runThrottledAction(
+                'stance',
+                () => widget.discussionsRepo.setConsensusStance(
+                  disc.id,
+                  CommunityDiscussionStance.neutral,
+                ),
+                label: 'updating stance',
               ),
             ),
             onSelectBear: () => unawaited(
-              widget.discussionsRepo.setConsensusStance(
-                disc.id,
-                CommunityDiscussionStance.bear,
+              _runThrottledAction(
+                'stance',
+                () => widget.discussionsRepo.setConsensusStance(
+                  disc.id,
+                  CommunityDiscussionStance.bear,
+                ),
+                label: 'updating stance',
               ),
             ),
           ),
@@ -1799,9 +1873,22 @@ class _CommunityDiscussionDetailViewState
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
-            Text(
-              '${allReplies.length} ${allReplies.length == 1 ? 'Answer' : 'Answers & Replies'}',
-              style: context.uiText.subheading,
+            Builder(
+              builder: (BuildContext _) {
+                final int nestedTotal = allReplies.fold<int>(
+                  0,
+                  (int sum, CommunityDiscussionReply r) =>
+                      sum + 1 + r.replies.length,
+                );
+                final int totalReplies = math.max(
+                  disc.repliesCount,
+                  nestedTotal,
+                );
+                return Text(
+                  '$totalReplies ${totalReplies == 1 ? 'Answer' : 'Answers & Replies'}',
+                  style: context.uiText.subheading,
+                );
+              },
             ),
             Wrap(
               spacing: context.sp(theme.spacing.xs),

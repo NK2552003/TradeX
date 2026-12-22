@@ -6,6 +6,27 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
+## [1.0.0-beta.8] - 2026-12-22
+
+### Added
+
+- **Notion-Like Live WYSIWYG Editor (`NotionLiveEditor`):** Added a live visual block editor backed by canonical Markdown (`lib/core/markdown_kit/notion_live_editor.dart`, built on `flutter_quill` and `markdown_quill`) with live `/` slash block commands (headings, checklists, bullet/numbered lists, quotes, code blocks, dividers, trade thesis & setup templates), real-time Markdown typing shortcuts (`# `, `## `, `### `, `- `, `1. `, `> `, `[] `), and `Live` / `Markdown` mode switching across **Notes**, **Journal**, **Strategies**, and **Community Post Create/Edit**.
+- **Strict `@gmail.com`-Only & Existing-Account Auth Enforcement (`AuthEmailPolicy`):** Restricted Sign-Up, Sign-In (email), Password Reset, OTP verification, and Google OAuth to valid `@gmail.com` addresses (blocking non-Gmail domains, `+` aliases, and dot-alias duplicates inline before dispatching any network call or creating database entries), plus pre-flight RPC verification (`check_gmail_signup_eligibility`, `check_registered_gmail_account`) so non-existent accounts never trigger reset emails or OTP sends.
+- **Client & Server Throttling Framework (`ActionThrottleGuard` & `TrailingThrottle`):** Added zero-dependency single-flight locks, sliding-window rate limits, HTTP 429 / Supabase rate-limit cooldown detection with live UI countdown callouts (`Wait Ns…`), and scroll/animation throttling for high-traffic resilience.
+- **Forward-Only Supabase Security Migration (`supabase/migrations/20261222120000_gmail_only_auth_throttling_and_strict_editor_rls.sql`):** Enforces strict `@gmail.com` triggers on `auth.users` and `public.profiles`, private rate-limiting (`alphajournal_private.consume_rate_limit`), rate-limited pre-flight auth RPCs, strict owner/author RLS (`USING` + `WITH CHECK`) and ownership immutability triggers across `trader_notes`, `journal_entries`, `strategies`, `strategy_versions`, `community_posts`, `community_discussions`, and `community_discussion_replies`, plus additive `editor_mode` columns and high-traffic composite indexes.
+- **Automated Regression & Audit Verification:** Added Dart unit/widget tests (`test/features/auth/gmail_only_and_throttling_test.dart`, `test/core/markdown_kit/notion_live_editor_and_discussion_stats_test.dart`) and automated repository audit runner (`scripts/verify_beta8_audit.py`).
+
+### Changed
+
+- **Strict Owner & Author Editing Policies:** Locked Note, Journal, Strategy, and Community Post editors to read-only preview mode (`canEdit = false`) whenever the active user does not own or author the record, blocking toolbar actions, saves, revisions, and deletions client-side in sync with database RLS.
+- **Lightweight Landing Page & Public Site Resilience:** Throttled landing page section scroll-tracking (`80ms` `TrailingThrottle`), paused off-screen hero typing/caret timers via `TickerMode`, and added stale-cache + 429 cooldown protection in `DatabasePublicSiteRepository` for high-traffic landing and pricing loads.
+- Bumped application version to `1.0.0-beta.8+9` (Android Google Play `versionCode: 9`) and synchronized release version metadata.
+
+### Fixed
+
+- **Topic Discussion Overlay Right-Side Spacing & Reply Count Mismatch:** Fixed `AppDiscussionStatsBar` and `CommunityDiscussionDetailView` flex alignment so right-side discussion metrics (`view`, `participant`, `replies`, `saved`, `share`) sit flush against the right edge with no irregular trailing space, and aligned the top reply count with total visible replies (including nested replies).
+- **Login Repository Default Fallback:** Fixed `LoginPage` to default to `SupabaseAuthBackendService.instance` when Supabase is configured instead of falling back to the in-memory mock service.
+
 ## [1.0.0-beta.7] - 2026-12-07
 
 ### Added

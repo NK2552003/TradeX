@@ -15,10 +15,12 @@ import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/config/customer_limitations.dart';
+import 'package:alphajournal/core/config/record_access.dart';
 // Required unified UI surfaces for feature pages.
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/core/linking/link_graph.dart';
+import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:alphajournal/features/admin_console/data/admin_console_repository.dart';
 import 'package:alphajournal/features/linking/record_link_picker.dart';
 import 'package:alphajournal/core/markdown_kit/markdown_kit.dart';
@@ -31,17 +33,20 @@ import '../data/journal_repository.dart';
 
 /// Which surface the trader is looking at, named for what they are doing.
 enum JournalEditorMode {
+  visual,
   write,
   read,
   split;
 
   String get label => switch (this) {
-    JournalEditorMode.write => 'Write',
+    JournalEditorMode.visual => 'Live',
+    JournalEditorMode.write => 'Markdown',
     JournalEditorMode.read => 'Read',
     JournalEditorMode.split => 'Split',
   };
 
   IconData get icon => switch (this) {
+    JournalEditorMode.visual => Icons.auto_awesome_mosaic_outlined,
     JournalEditorMode.write => Icons.edit_outlined,
     JournalEditorMode.read => Icons.menu_book_outlined,
     JournalEditorMode.split => Icons.vertical_split_rounded,
@@ -162,11 +167,13 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
   final Set<String> _sessionUploadedRefs = <String>{};
   bool _createdAsSilentDraftForAttachment = false;
 
+  bool get _canEdit => _entry.id.isEmpty || RecordAccess.owns(_entry.userId);
+
   @override
   void initState() {
     super.initState();
     _entry = widget.entry;
-    _mode = widget.initialMode;
+    _mode = _canEdit ? widget.initialMode : JournalEditorMode.read;
     _title.text = _entry.title;
     _body.text = _entry.content;
     _preview.value = _entry.content;
@@ -436,6 +443,34 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
     bool forAttachmentBootstrap = false,
   }) async {
     if (_saving) return null;
+    if (!_canEdit) {
+      if (!silent && mounted) {
+        UiToast.error(
+          context,
+          title: 'Owner only',
+          message: 'Only the owner of this journal entry can save changes.',
+        );
+      }
+      return null;
+    }
+    if (!silent && !forAttachmentBootstrap) {
+      final ThrottleDecision decision = ActionThrottleGuard.shared.check(
+        'journal:save:${_entry.id}',
+        maxRequests: 8,
+        window: const Duration(seconds: 30),
+        minInterval: const Duration(milliseconds: 900),
+      );
+      if (!decision.allowed) {
+        if (mounted) {
+          UiToast.warning(
+            context,
+            title: 'Please wait',
+            message: decision.formatMessage('saving this journal entry'),
+          );
+        }
+        return null;
+      }
+    }
     if (_ticker.text.trim().isEmpty) {
       if (!silent && mounted) {
         UiToast.info(
@@ -522,9 +557,14 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
         }
       }
       final JournalRepository repo = JournalRepositoryScope.repository;
-      AppTrade saved = draft.id.isEmpty
-          ? await repo.create(draft)
-          : await repo.update(draft);
+      AppTrade saved = await ActionThrottleGuard.shared.run(
+        'journal:save:${_entry.id}',
+        () => draft.id.isEmpty ? repo.create(draft) : repo.update(draft),
+        maxRequests: 12,
+        window: const Duration(seconds: 30),
+        minInterval: silent ? Duration.zero : const Duration(milliseconds: 800),
+        actionLabel: 'saving this journal entry',
+      );
       saved = await _reconcileLinks(saved, before: before);
       if (!forAttachmentBootstrap) {
         _createdAsSilentDraftForAttachment = false;
@@ -710,6 +750,14 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
   }
 
   Future<void> _delete() async {
+    if (!_canEdit) {
+      UiToast.error(
+        context,
+        title: 'Owner only',
+        message: 'Only the owner can delete this journal entry.',
+      );
+      return;
+    }
     final bool confirmed = await UiDialog.confirm(
       context,
       title: 'Delete this entry?',
@@ -740,6 +788,14 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
   // ── Composing ──────────────────────────────────────────────────────────────
 
   void _setMode(JournalEditorMode next) {
+    if (!_canEdit && next != JournalEditorMode.read) {
+      UiToast.info(
+        context,
+        title: 'Read-only journal',
+        message: 'Only the owner can edit this journal entry.',
+      );
+      return;
+    }
     // The preview is debounced, so entering a mode that shows it has to pull the
     // current text across immediately or the first frame renders stale markdown.
     _previewDebounce?.cancel();
@@ -1268,7 +1324,8 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
         final Widget modes = UiToggleGroup<JournalEditorMode>(
           options: <UiToggleOption<JournalEditorMode>>[
             for (final JournalEditorMode mode in JournalEditorMode.values)
-              if (mode != JournalEditorMode.split || wide)
+              if ((mode != JournalEditorMode.split || wide) &&
+                  (_canEdit || mode == JournalEditorMode.read))
                 UiToggleOption<JournalEditorMode>(
                   value: mode,
                   label: mode.label,
@@ -1276,29 +1333,38 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
                   tooltip: mode.label,
                 ),
           ],
-          value: _mode,
+          value: _canEdit ? _mode : JournalEditorMode.read,
           onChanged: _setMode,
           size: UiSize.sm,
           expand: !wide,
           allowEmpty: false,
         );
-        final Widget remove = UiIconButton(
-          icon: Icons.delete_outline_rounded,
-          variant: UiVariant.ghost,
-          tooltip: 'Delete entry',
-          onPressed: _delete,
-        );
-        final Widget save = UiButton(
-          label: 'Save',
-          leadingIcon: Icons.check_rounded,
-          size: UiSize.sm,
-          loading: _saving,
-          loadingLabel: 'Saving',
-          expandOnMobile: false,
-          onPressed: _saving || (!_dirty && _entry.id.isNotEmpty)
-              ? null
-              : () => _save(),
-        );
+        final Widget remove = !_canEdit
+            ? const SizedBox.shrink()
+            : UiIconButton(
+                icon: Icons.delete_outline_rounded,
+                variant: UiVariant.ghost,
+                tooltip: 'Delete entry',
+                onPressed: _delete,
+              );
+        final Widget save = !_canEdit
+            ? const UiBadge(
+                label: 'Owner only',
+                intent: UiIntent.neutral,
+                variant: UiBadgeVariant.soft,
+                size: UiSize.sm,
+              )
+            : UiButton(
+                label: 'Save',
+                leadingIcon: Icons.check_rounded,
+                size: UiSize.sm,
+                loading: _saving,
+                loadingLabel: 'Saving',
+                expandOnMobile: false,
+                onPressed: _saving || (!_dirty && _entry.id.isNotEmpty)
+                    ? null
+                    : () => _save(),
+              );
         final Widget identity = Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1374,12 +1440,19 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
         SizedBox(height: context.sp(theme.spacing.sm)),
         _tradePanel(context),
         SizedBox(height: context.sp(theme.spacing.sm)),
-        if (_mode == JournalEditorMode.read)
+        if (_mode == JournalEditorMode.read || !_canEdit)
           _pane(
             context,
             label: 'Reading preview',
             icon: Icons.menu_book_outlined,
             child: _previewPane(context, scrollable: false),
+          )
+        else if (_mode == JournalEditorMode.visual)
+          _pane(
+            context,
+            label: 'Live Notion editor',
+            icon: Icons.auto_awesome_mosaic_outlined,
+            child: _visualEditorPane(context, expands: false),
           )
         else
           _pane(
@@ -1404,7 +1477,9 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
         _titleField(context),
         SizedBox(height: context.sp(theme.spacing.sm)),
         _tradePanel(context),
-        if (_mode != JournalEditorMode.read) ...<Widget>[
+        if (_canEdit &&
+            (_mode == JournalEditorMode.write ||
+                _mode == JournalEditorMode.split)) ...<Widget>[
           SizedBox(height: context.sp(theme.spacing.sm)),
           MarkdownFormatRibbon(
             editorKey: _editorKey,
@@ -1464,6 +1539,13 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
   }
 
   Widget _wideArea(BuildContext context) => switch (_mode) {
+    JournalEditorMode.visual => _pane(
+      context,
+      label: 'Live Notion editor',
+      icon: Icons.auto_awesome_mosaic_outlined,
+      expands: true,
+      child: _visualEditorPane(context, expands: true),
+    ),
     JournalEditorMode.write => _pane(
       context,
       label: 'Writing canvas',
@@ -1519,7 +1601,7 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
             : '$symbol ${AppTokens.sideLabel(_side)}',
         variant: UiInputVariant.ghost,
         size: UiSize.lg,
-        readOnly: _mode == JournalEditorMode.read,
+        readOnly: !_canEdit || _mode == JournalEditorMode.read,
         textInputAction: TextInputAction.next,
       );
     },
@@ -1978,6 +2060,20 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
     );
   }
 
+  Widget _visualEditorPane(
+    BuildContext context, {
+    required bool expands,
+  }) => NotionLiveEditor(
+    controller: _body,
+    canEdit: _canEdit,
+    readOnlyNotice: 'Only the journal owner can edit this trade review.',
+    placeholder:
+        'Describe your setup, execution, and mindset visually — no Markdown required. Type / for checklists, quotes, or setup blocks.',
+    expands: expands,
+    minHeight: expands ? 240 : 320,
+    onChanged: _onBodyChanged,
+  );
+
   /// No card frame: the write-up is the page. The numbers live in the rail, so
   /// the hint points at what only the trader can supply — why.
   Widget _editorPane(
@@ -2009,7 +2105,7 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
             data: source,
             outlineController: _outline,
             imageResolver: JournalAttachments.resolve,
-            emptyPlaceholder: 'Nothing to read yet — switch to Write.',
+            emptyPlaceholder: 'Nothing to read yet — switch to Live or Markdown.',
             onOpenRef: widget.onOpenLink,
           ),
     );
@@ -2033,7 +2129,9 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
     final double inset = rawKeyboard > viewInset ? rawKeyboard : viewInset;
     final double safeBottom = MediaQuery.paddingOf(context).bottom;
     final double gutter = context.sp(theme.spacing.md);
-    final bool editing = _mode != JournalEditorMode.read;
+    final bool editing =
+        _canEdit &&
+        (_mode == JournalEditorMode.write || _mode == JournalEditorMode.split);
     // The mobile toolbar is docked at the bottom, so anything else that floats
     // has to clear it.
     final double toolbarClearance = wide || !editing ? 0 : context.sz(64);
@@ -2041,7 +2139,7 @@ class JournalEditorScreenState extends State<JournalEditorScreen> {
         inset > 0 ? 0.0 : safeBottom + dockInset;
 
     return <Widget>[
-      if (_mode != JournalEditorMode.write)
+      if (_mode != JournalEditorMode.write && _mode != JournalEditorMode.visual)
         AppDockChromeBuilder(
           child: MarkdownOutlineFab(controller: _outline),
           builder: (_, dockInset, duration, curve, child) => AnimatedPositioned(

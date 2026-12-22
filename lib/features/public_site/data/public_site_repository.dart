@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:alphajournal/core/config/customer_data_policy.dart';
 import 'package:alphajournal/core/config/supabase_config.dart';
+import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:alphajournal/features/public_site/models/public_site_content.dart';
 
 abstract class PublicSiteRepository {
@@ -447,6 +448,9 @@ class DatabasePublicSiteRepository implements PublicSiteRepository {
   DateTime? _pricingCachedAt;
   Future<Map<String, dynamic>>? _pricingInFlight;
 
+  static const String _landingThrottleKey = 'public_site:landing';
+  static const String _pricingThrottleKey = 'public_site:pricing';
+
   @override
   Future<PublicSiteContent> landing() async {
     final now = DateTime.now();
@@ -454,6 +458,10 @@ class DatabasePublicSiteRepository implements PublicSiteRepository {
         _landingCachedAt != null &&
         now.difference(_landingCachedAt!) < _cacheTtl) {
       return _cachedLanding!;
+    }
+    if (ActionThrottleGuard.shared.remainingCooldown(_landingThrottleKey) >
+        Duration.zero) {
+      return _cachedLanding ?? await _fallback.landing();
     }
     if (_landingInFlight != null) return await _landingInFlight!;
     final future = () async {
@@ -467,7 +475,7 @@ class DatabasePublicSiteRepository implements PublicSiteRepository {
             .timeout(requestTimeout);
         final content = row?['content'];
         if (content is! Map || content.isEmpty) {
-          return await _fallback.landing();
+          return _cachedLanding ?? await _fallback.landing();
         }
         final parsed = PublicSiteContent.fromJson(
           Map<String, dynamic>.from(content),
@@ -475,8 +483,15 @@ class DatabasePublicSiteRepository implements PublicSiteRepository {
         _cachedLanding = parsed;
         _landingCachedAt = DateTime.now();
         return parsed;
-      } catch (_) {
-        return await _fallback.landing();
+      } catch (error) {
+        final retryAfter = ActionThrottleGuard.detectRateLimitDuration(error);
+        if (retryAfter != null) {
+          ActionThrottleGuard.shared.recordServerRateLimit(
+            _landingThrottleKey,
+            retryAfter: retryAfter,
+          );
+        }
+        return _cachedLanding ?? await _fallback.landing();
       }
     }();
     _landingInFlight = future;
@@ -497,25 +512,48 @@ class DatabasePublicSiteRepository implements PublicSiteRepository {
         now.difference(_pricingCachedAt!) < _cacheTtl) {
       return Map<String, dynamic>.from(_cachedPricing!);
     }
+    if (ActionThrottleGuard.shared.remainingCooldown(_pricingThrottleKey) >
+        Duration.zero) {
+      if (_cachedPricing != null) {
+        return Map<String, dynamic>.from(_cachedPricing!);
+      }
+    }
     if (_pricingInFlight != null) {
       return Map<String, dynamic>.from(await _pricingInFlight!);
     }
     final future = () async {
-      final row = await client
-          .from('pricing_catalogues')
-          .select('catalogue')
-          .eq('id', 'default')
-          .eq('published', true)
-          .maybeSingle()
-          .timeout(requestTimeout);
-      final content = row?['catalogue'];
-      if (content is! Map || (content['plans'] as List? ?? []).isEmpty) {
-        throw StateError('No published pricing catalogue is available.');
+      try {
+        final row = await client
+            .from('pricing_catalogues')
+            .select('catalogue')
+            .eq('id', 'default')
+            .eq('published', true)
+            .maybeSingle()
+            .timeout(requestTimeout);
+        final content = row?['catalogue'];
+        if (content is! Map || (content['plans'] as List? ?? []).isEmpty) {
+          if (_cachedPricing != null) {
+            return Map<String, dynamic>.from(_cachedPricing!);
+          }
+          throw StateError('No published pricing catalogue is available.');
+        }
+        final copy = Map<String, dynamic>.from(content);
+        _cachedPricing = copy;
+        _pricingCachedAt = DateTime.now();
+        return copy;
+      } catch (error) {
+        final retryAfter = ActionThrottleGuard.detectRateLimitDuration(error);
+        if (retryAfter != null) {
+          ActionThrottleGuard.shared.recordServerRateLimit(
+            _pricingThrottleKey,
+            retryAfter: retryAfter,
+          );
+        }
+        if (_cachedPricing != null) {
+          return Map<String, dynamic>.from(_cachedPricing!);
+        }
+        rethrow;
       }
-      final copy = Map<String, dynamic>.from(content);
-      _cachedPricing = copy;
-      _pricingCachedAt = DateTime.now();
-      return copy;
     }();
     _pricingInFlight = future;
     try {
