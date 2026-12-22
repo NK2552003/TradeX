@@ -996,15 +996,15 @@
   {
     "id": "release-notes",
     "group": "Getting started",
-    "updated": "2026-11-21",
+    "updated": "2026-12-22",
     "status": "Guide",
-    "intro": "AlphaJournal 1.0.0 build 1 establishes the application capability baseline, entitlement boundaries, release versioning, installation flow, and automatic update checks. These notes describe repository readiness and do not by themselves announce a production deployment.",
+    "intro": "AlphaJournal 1.0.0-beta.9 (build 10) introduces the Notion-like live WYSIWYG editor across Notes, Journal, Strategies, and Community posts, strict @gmail.com-only account protection, client/server throttling, Topic Discussion alignment fixes, and enhanced Android R8 optimization.",
     "title": "Help Centre Release Notes",
     "source": "23_Help_Centre_Release_Notes.docx",
     "sections": [
       {
         "title": "Versioning and automatic updates",
-        "body": "The canonical version is 1.0.0+1 in pubspec.yaml and is propagated to supported Flutter platforms. AlphaJournal checks a small static HTTPS release manifest, caches the result for six hours, shows recommended or required update prompts, reloads current web assets safely, and sends native users to the signed store or download channel. Version checks do not query Supabase."
+        "body": "The canonical version is 1.0.0-beta.9+10 in pubspec.yaml and is propagated to supported Flutter platforms. AlphaJournal checks a small static HTTPS release manifest, caches the result for six hours, shows recommended or required update prompts, reloads current web assets safely, and sends native users to the signed store or download channel. Version checks do not query Supabase."
       },
       {
         "title": "Workspace records",

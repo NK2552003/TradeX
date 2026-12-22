@@ -6,7 +6,7 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## [Unreleased]
 
-## [1.0.0-beta.8] - 2026-12-22
+## [1.0.0-beta.9] - 2026-12-22
 
 ### Added
 
@@ -18,15 +18,17 @@ AlphaJournal follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Changed
 
+- **Higher Android R8 Full Mode DEX Optimization, Shrinking & Obfuscation:** Enabled `-repackageclasses ''` and `-allowaccessmodification` in `android/app/proguard-rules.pro` and replaced broad package wildcard `-keep` rules (`io.flutter.**`, `com.nk2552003.alphajournal.**`, `com.google.android.play.core.review.**`, `com.google.android.gms.tasks.**`) with minimal reflection/JNI entrypoints (`GeneratedPluginRegistrant.registerWith` and `FlutterJNI`), allowing R8 Full Mode and AAR consumer rules to optimize, shrink, and obfuscate significantly more bytecode.
 - **Strict Owner & Author Editing Policies:** Locked Note, Journal, Strategy, and Community Post editors to read-only preview mode (`canEdit = false`) whenever the active user does not own or author the record, blocking toolbar actions, saves, revisions, and deletions client-side in sync with database RLS.
-- **Lightweight Landing Page & Public Site Resilience:** Throttled landing page section scroll-tracking (`80ms` `TrailingThrottle`), paused off-screen hero typing/caret timers via `TickerMode`, and added stale-cache + 429 cooldown protection in `DatabasePublicSiteRepository` for high-traffic landing and pricing loads.
-- Bumped application version to `1.0.0-beta.8+9` (Android Google Play `versionCode: 9`) and synchronized release version metadata.
+- **Lightweight Landing Page & Public Site Resilience:** Throttled landing page section scroll-tracking (`80ms` `TrailingThrottle`), paused off-screen hero typing/caret timers via `TickerMode.valuesOf(context).enabled`, and added stale-cache + 429 cooldown protection in `DatabasePublicSiteRepository` for high-traffic landing and pricing loads.
+- Bumped application version to `1.0.0-beta.9+10` (Android Google Play `versionCode: 10`) and synchronized release version metadata across `pubspec.yaml`, Windows installer defaults (`packaging/windows/alphajournal.iss`), and in-app Help Centre release notes (`assets/legal/publication_library.json`).
 
 ### Fixed
 
 - **Topic Discussion Overlay Right-Side Spacing & Reply Count Mismatch:** Fixed `AppDiscussionStatsBar` and `CommunityDiscussionDetailView` flex alignment so right-side discussion metrics (`view`, `participant`, `replies`, `saved`, `share`) sit flush against the right edge with no irregular trailing space (with unbounded-constraint `LayoutBuilder` guards), and aligned the top reply count with total visible replies (including nested replies).
 - **Login & OTP Resilience:** Fixed `LoginPage` to default to `SupabaseAuthBackendService.instance` when Supabase is configured; added `try`/`catch`, strict `@gmail.com` validation, and `ActionThrottleGuard` cooldown syncing to `OtpVerificationPage` so network or rate-limit errors never leave verification stuck loading; guarded `AuthWrapper` post-encryption navigation with `mounted`.
-- **Android Google Play Release & Device Compatibility:** Marked `android.hardware.microphone` as `required="false"` in `AndroidManifest.xml` so tablets/devices without microphones remain eligible on Google Play, declared `ACCESS_NETWORK_STATE`, added `android:fullBackupContent="false"` for Android 6–11 parity, and added R8 keep rules for Google Play In-App Review (`com.google.android.play.core.review.**`) in `proguard-rules.pro`.
+- **Android Google Play Release & Device Compatibility:** Marked `android.hardware.microphone` as `required="false"` in `AndroidManifest.xml` so tablets/devices without microphones remain eligible on Google Play, declared `ACCESS_NETWORK_STATE`, and added `android:fullBackupContent="false"` for Android 6–11 backup parity.
+- **Live Editor Safety & Analyzer Cleanliness:** Guarded `NotionLiveEditor` insert offsets against zero-length documents, aligned theme tokens (`colors.surfaceMuted`, `context.radius(...)`), and resolved all Dart analysis diagnostics across editor, landing, and test files.
 
 ## [1.0.0-beta.7] - 2026-12-07
 

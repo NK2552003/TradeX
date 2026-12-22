@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automated verification suite for AlphaJournal 1.0.0-beta.8 changes.
+"""Automated verification suite for AlphaJournal 1.0.0-beta.9 changes.
 
 Runs static integrity, import resolution, SQL security policy verification,
 branding hygiene, and secret/credential leak checks across all touched files.
