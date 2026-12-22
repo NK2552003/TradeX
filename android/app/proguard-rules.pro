@@ -1,13 +1,19 @@
-# Keep Flutter engine & plugin entrypoints intact under R8 minification.
--keep class io.flutter.app.** { *; }
--keep class io.flutter.plugin.** { *; }
--keep class io.flutter.util.** { *; }
--keep class io.flutter.view.** { *; }
--keep class io.flutter.embedding.** { *; }
--keep class com.nk2552003.alphajournal.** { *; }
--keep class com.google.android.play.core.review.** { *; }
--keep class com.google.android.gms.tasks.** { *; }
--keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+# Enable aggressive R8 Full Mode class repackaging & access widening for higher
+# DEX shrinking, obfuscation, and inlining percentages on Google Play.
+-repackageclasses ''
+-allowaccessmodification
+
+# Keep only the exact reflection/JNI entrypoints that are not already covered
+# by AndroidX, Google Play Services, RevenueCat, or Flutter AAR consumer rules.
+# (AAPT2 automatically keeps MainActivity from AndroidManifest.xml, and
+# flutter_embedding / play-review / gms-tasks bundle their own consumer rules.)
+-keep class io.flutter.plugins.GeneratedPluginRegistrant {
+    public static void registerWith(io.flutter.embedding.engine.FlutterEngine);
+}
+-keepclassmembers class io.flutter.embedding.engine.FlutterJNI {
+    <methods>;
+}
+
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
 # Flutter embedding includes optional Play Store deferred-component hooks that
