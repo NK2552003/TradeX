@@ -218,7 +218,7 @@ class _CommunityCopilotPostCard extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: context.uiText.bodyStrong.copyWith(
-                    fontSize: 13.5,
+                    fontSize: context.fs(13.5),
                     fontWeight: FontWeight.w700,
                     color: theme.colors.foreground,
                   ),
@@ -235,7 +235,7 @@ class _CommunityCopilotPostCard extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: context.uiText.caption.copyWith(
-                    fontSize: 12,
+                    fontSize: context.fs(12),
                     color: theme.colors.foregroundMuted,
                   ),
                 ),
@@ -265,7 +265,7 @@ class _CommunityCopilotPostCard extends StatelessWidget {
                   maxLines: 4,
                   overflow: TextOverflow.ellipsis,
                   style: context.uiText.body.copyWith(
-                    fontSize: 13,
+                    fontSize: context.fs(13),
                     height: 1.4,
                     color: theme.colors.foreground,
                   ),
@@ -320,7 +320,7 @@ class _CommunityCopilotPostCard extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: context.uiText.caption.copyWith(
-                                fontSize: 11,
+                                fontSize: context.fs(11),
                                 color: theme.colors.foregroundMuted,
                               ),
                             ),

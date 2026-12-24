@@ -292,7 +292,7 @@ class _CopilotVisualPageEditorState extends State<CopilotVisualPageEditor> {
             style: context.uiText.caption.copyWith(
               color: isOn ? colors.primary : colors.foreground,
               fontWeight: FontWeight.w700,
-              fontSize: 12,
+              fontSize: context.fs(12),
               letterSpacing: -0.2,
               height: 1,
             ),
@@ -328,7 +328,7 @@ class _CopilotVisualPageEditorState extends State<CopilotVisualPageEditor> {
                       h1: block(
                         context.uiText.display.copyWith(
                           color: colors.foreground,
-                          fontSize: 26,
+                          fontSize: context.fs(26),
                           fontWeight: FontWeight.w700,
                           height: 1.25,
                         ),
@@ -336,7 +336,7 @@ class _CopilotVisualPageEditorState extends State<CopilotVisualPageEditor> {
                       h2: block(
                         context.uiText.heading.copyWith(
                           color: colors.foreground,
-                          fontSize: 21,
+                          fontSize: context.fs(21),
                           fontWeight: FontWeight.w700,
                           height: 1.3,
                         ),
@@ -344,7 +344,7 @@ class _CopilotVisualPageEditorState extends State<CopilotVisualPageEditor> {
                       h3: block(
                         context.uiText.title.copyWith(
                           color: colors.foreground,
-                          fontSize: 17,
+                          fontSize: context.fs(17),
                           fontWeight: FontWeight.w600,
                           height: 1.35,
                         ),
@@ -352,20 +352,20 @@ class _CopilotVisualPageEditorState extends State<CopilotVisualPageEditor> {
                       h4: block(
                         context.uiText.subheading.copyWith(
                           color: colors.foreground,
-                          fontSize: 15.5,
+                          fontSize: context.fs(15.5),
                           fontWeight: FontWeight.w600,
                         ),
                       ),
                       h5: block(
                         context.uiText.bodyStrong.copyWith(
                           color: colors.foreground,
-                          fontSize: 14,
+                          fontSize: context.fs(14),
                         ),
                       ),
                       h6: block(
                         context.uiText.bodyStrong.copyWith(
                           color: colors.foregroundMuted,
-                          fontSize: 13,
+                          fontSize: context.fs(13),
                         ),
                       ),
                       lists: quill.DefaultListBlockStyle(
@@ -417,7 +417,7 @@ class _CopilotVisualPageEditorState extends State<CopilotVisualPageEditor> {
                       ),
                       code: quill.DefaultTextBlockStyle(
                         context.uiText.mono.copyWith(
-                          fontSize: 13,
+                          fontSize: context.fs(13),
                           color: colors.foreground,
                           height: 1.5,
                         ),
@@ -438,7 +438,7 @@ class _CopilotVisualPageEditorState extends State<CopilotVisualPageEditor> {
                       ),
                       inlineCode: quill.InlineCodeStyle(
                         style: context.uiText.mono.copyWith(
-                          fontSize: 12.5,
+                          fontSize: context.fs(12.5),
                           color: colors.primary,
                           backgroundColor: colors.surfaceMuted,
                         ),

@@ -5,78 +5,6 @@ import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 
-/// Shared pill button matching the Threads-style Follow / Following affordance.
-class _FollowSuggestionPillButton extends StatelessWidget {
-  const _FollowSuggestionPillButton({
-    required this.isFollowing,
-    required this.handleLabel,
-    required this.onPressed,
-    this.outlinedStyle = false,
-  });
-
-  final bool isFollowing;
-  final String handleLabel;
-  final VoidCallback onPressed;
-  final bool outlinedStyle;
-
-  @override
-  Widget build(BuildContext context) {
-    final UiTheme theme = context.ui;
-    final colors = theme.colors;
-    final bool useInvertedFill = !isFollowing && !outlinedStyle;
-    final Color bgColor = useInvertedFill
-        ? colors.foreground
-        : Colors.transparent;
-    final Color fgColor = useInvertedFill
-        ? colors.background
-        : (isFollowing ? colors.foregroundMuted : colors.foreground);
-    final Color borderColor = useInvertedFill
-        ? colors.foreground
-        : colors.border.withValues(alpha: isFollowing ? 0.72 : 0.95);
-
-    return Semantics(
-      button: true,
-      label: isFollowing ? 'Following $handleLabel' : 'Follow $handleLabel',
-      child: Material(
-        color: bgColor,
-        shape: RoundedRectangleBorder(
-          borderRadius: context.radius(theme.radii.md),
-          side: BorderSide(color: borderColor, width: theme.borders.hairline),
-        ),
-        child: InkWell(
-          borderRadius: context.radius(theme.radii.md),
-          hoverColor: Colors.transparent,
-          splashColor: Colors.transparent,
-          highlightColor: Colors.transparent,
-          onTap: onPressed,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minWidth: context.sz(outlinedStyle ? 74 : 84),
-              minHeight: 38,
-            ),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: context.sp(outlinedStyle ? 12 : 16),
-                vertical: context.sp(6),
-              ),
-              child: Center(
-                child: Text(
-                  isFollowing ? 'Following' : 'Follow',
-                  style: context.uiText.caption.copyWith(
-                    color: fgColor,
-                    fontWeight: FontWeight.w700,
-                    fontSize: context.fs(13),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Threads-grade trader follow card with clean handle/name stack, bio,
 /// follower count, and crisp right-aligned Follow pill.
 class CommunityTraderCard extends StatelessWidget {
@@ -161,6 +89,8 @@ class CommunityTraderRow extends StatelessWidget {
     this.onNotifyTap,
     this.showBio = true,
     this.outlinedFollowButton = false,
+    this.hideFollowButton = false,
+    this.mutualBadgeText,
   });
 
   final CommunityAuthor trader;
@@ -175,6 +105,12 @@ class CommunityTraderRow extends StatelessWidget {
   /// When true, renders the compact outlined "Follow" pill (used in the right
   /// sidebar). When false, renders the high-contrast filled "Follow" pill.
   final bool outlinedFollowButton;
+
+  /// When true, omits the trailing Follow/Bell split button (e.g. for own row).
+  final bool hideFollowButton;
+
+  /// Optional compact pill displayed next to the handle (e.g. "Mutual").
+  final String? mutualBadgeText;
 
   @override
   Widget build(BuildContext context) {
@@ -268,6 +204,16 @@ class CommunityTraderRow extends StatelessWidget {
                                 size: context.sz(15),
                               ),
                             ],
+                            if (mutualBadgeText != null &&
+                                mutualBadgeText!.trim().isNotEmpty) ...<Widget>[
+                              SizedBox(width: context.sp(theme.spacing.xs)),
+                              UiBadge(
+                                label: mutualBadgeText!.trim(),
+                                intent: UiIntent.primary,
+                                variant: UiBadgeVariant.soft,
+                                size: UiSize.xs,
+                              ),
+                            ],
                           ],
                         ),
                         if (secondaryLabel.isNotEmpty) ...<Widget>[
@@ -308,25 +254,23 @@ class CommunityTraderRow extends StatelessWidget {
                       size: UiSize.xs,
                     ),
                   ],
-                  if (onFollow != null) ...<Widget>[
+                  if (!hideFollowButton && onFollow != null) ...<Widget>[
                     SizedBox(width: context.sp(theme.spacing.xs)),
-                    if (trader.isFollowing && onNotifyTap != null)
-                      AppTraderNotifyBellButton(
-                        preference: notifyPreference ??
-                            TraderNotifyPreference(
-                              traderId: trader.id,
-                              displayName: trader.displayName,
-                              handle: trader.cleanHandle,
-                              avatarUrl: trader.avatarUrl,
-                            ),
-                        size: UiSize.xs,
-                        onPressed: onNotifyTap,
-                      ),
-                    _FollowSuggestionPillButton(
+                    AppFollowBellSplitButton(
                       isFollowing: trader.isFollowing,
                       handleLabel: trader.displayHandle,
-                      outlinedStyle: outlinedFollowButton,
-                      onPressed: onFollow!,
+                      outlinedFollow: outlinedFollowButton,
+                      size: outlinedFollowButton ? UiSize.xs : UiSize.sm,
+                      iconOnlyOnMobile: true,
+                      preference: notifyPreference ??
+                          TraderNotifyPreference(
+                            traderId: trader.id,
+                            displayName: trader.displayName,
+                            handle: trader.cleanHandle,
+                            avatarUrl: trader.avatarUrl,
+                          ),
+                      onNotifyTap: onNotifyTap,
+                      onFollowTap: onFollow,
                     ),
                   ],
                 ],

@@ -327,8 +327,8 @@ void syncWebTheme({
   try {
     final doc = web.document;
     final rootEl = doc.documentElement;
-    final bg = isLight ? '#FAFAF9' : '#0D0C0B';
-    final fg = isLight ? '#151312' : '#FAFAF9';
+    final bg = isLight ? '#F7F9FC' : '#0D0C0B';
+    final fg = isLight ? '#0F172A' : '#FAFAF9';
     if (rootEl != null) {
       if (isLight) {
         rootEl.classList.add('aj-light');

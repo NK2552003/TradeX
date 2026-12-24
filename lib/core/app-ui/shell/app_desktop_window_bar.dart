@@ -286,7 +286,7 @@ class AppDesktopWindowBar extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: context.uiText.caption.copyWith(
                 inherit: false,
-                fontSize: 12.0,
+                fontSize: context.fs(12.0),
                 fontWeight: FontWeight.w600,
                 letterSpacing: -0.1,
                 color: colors.foregroundMuted,

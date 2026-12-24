@@ -1239,7 +1239,7 @@ class _MarketArticleViewState extends State<MarketArticleView> {
                   article.summary,
                   style: context.uiText.body.copyWith(
                     height: 1.6,
-                    fontSize: 16,
+                    fontSize: context.fs(16),
                   ),
                 ),
               )

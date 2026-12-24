@@ -58,15 +58,56 @@ TOUCHED_DART_FILES = [
     "lib/features/community/presentation/widgets/community_highlighted_text.dart",
     "lib/features/auth/presentation/pages/get_started_page.dart",
     "lib/features/public_site/data/public_site_repository.dart",
+    "lib/core/data/app_entitlements.dart",
+    "lib/core/app-ui/blocks/trader_notify_blocks.dart",
+    "lib/core/app-ui/blocks/notification_blocks.dart",
+    "lib/core/notifications/notification_target.dart",
+    "lib/core/notifications/notification_router.dart",
+    "lib/core/widgets/app_notifications_overlay.dart",
+    "lib/core/widgets/app_global_notifications_page.dart",
+    "lib/features/auth/models/user_profile_model.dart",
+    "lib/features/community/models/community_models.dart",
+    "lib/features/community/data/community_cache_codec.dart",
+    "lib/features/community/data/community_discussions_repository.dart",
+    "lib/features/community/presentation/widgets/community_trader_card.dart",
+    "lib/features/community/presentation/widgets/community_follow_button.dart",
+    "lib/features/community/presentation/widgets/community_create_topic_dialog.dart",
+    "lib/features/community/presentation/widgets/community_discussion_composer.dart",
+    "lib/features/community/presentation/views/community_discussions_board_view.dart",
+    "lib/features/community/presentation/views/community_post_detail_view.dart",
+    "lib/features/community/presentation/views/community_follow_view.dart",
+    "lib/features/community/presentation/views/community_notifications_view.dart",
+    "lib/features/community/presentation/views/trader_connections_page.dart",
+    "lib/features/settings/data/repositories/notification_prefs_repository.dart",
+    "lib/core/utils/app_image_picker.dart",
+    "lib/core/utils/attachment_compression_service.dart",
+    "lib/features/community/presentation/widgets/community_audio_attachment_card.dart",
+    "lib/features/messages/presentation/views/messages_thread_view.dart",
+    "lib/features/copilot/presentation/chat_pane.dart",
+    "lib/features/settings/presentation/pages/shared/trader_profile_preview_page.dart",
+    "lib/features/settings/presentation/pages/shared/profile_settings_page.dart",
     "test/core/cache/stale_cache_store_test.dart",
     "test/features/auth/gmail_only_and_throttling_test.dart",
     "test/core/markdown_kit/notion_live_editor_and_discussion_stats_test.dart",
     "test/features/watchlists/watchlist_alerts_repository_test.dart",
+    "test/features/community/community_ux_and_badge_policy_test.dart",
 ]
 
 MIGRATION_SQL = (
     "supabase/migrations/"
     "20261222120000_gmail_only_auth_throttling_and_strict_editor_rls.sql"
+)
+MIGRATION_SQL_V2 = (
+    "supabase/migrations/"
+    "20261223120000_discussions_author_lifecycle_strategy_topics_and_badge_expiry.sql"
+)
+MIGRATION_SQL_V3 = (
+    "supabase/migrations/"
+    "20261224120000_avatar_storage_rls_mutual_connections_and_subscription_notifs.sql"
+)
+MIGRATION_SQL_V4 = (
+    "supabase/migrations/"
+    "20261224150000_seven_day_badge_expiry_and_media_storage_rls.sql"
 )
 
 
@@ -226,11 +267,181 @@ def check_sql_migration(path: pathlib.Path) -> list[str]:
     return errors
 
 
+def check_sql_migration_v2(path: pathlib.Path) -> list[str]:
+    errors: list[str] = []
+    if not path.exists():
+        return [f"Missing SQL migration file: {path}"]
+    sql = path.read_text(encoding="utf-8")
+
+    # 1. Every SECURITY DEFINER function must set search_path = ''
+    sql_no_comments = re.sub(r"--[^\n]*", "", sql)
+    definer_blocks = list(re.finditer(r"SECURITY DEFINER", sql_no_comments, re.IGNORECASE))
+    if len(definer_blocks) < 5:
+        errors.append(
+            f"{path.name}: expected >= 5 SECURITY DEFINER functions, found {len(definer_blocks)}"
+        )
+    for m in definer_blocks:
+        window = sql_no_comments[m.start() : m.start() + 140]
+        if "SET search_path = ''" not in window:
+            errors.append(
+                f"{path.name}: SECURITY DEFINER near offset {m.start()} missing SET search_path = ''"
+            )
+
+    # 2. Forbidden metadata authorization
+    if re.search(r"raw_user_meta_data|user_metadata", sql, re.IGNORECASE):
+        errors.append(f"{path.name}: must never authorize via user_metadata")
+
+    # 3. Required symbols for strategy topics, discussion lifecycle, and 30-day badge expiry
+    required_symbols = [
+        "alphajournal_private.is_desk_admin",
+        "public.create_community_strategy_topic",
+        "public.set_discussion_status",
+        "alphajournal_private.guard_discussion_author_update",
+        "alphajournal_private.is_subscription_badge_expired",
+        "alphajournal_private.enforce_profile_subscription_badge_policy",
+        "alphajournal_private.revoke_expired_subscription_badges",
+        "public.sync_my_subscription_badge",
+        "interval '30 days'",
+    ]
+    for sym in required_symbols:
+        if sym not in sql:
+            errors.append(f"{path.name}: missing required symbol: {sym}")
+
+    # 4. Ownership-sensitive UPDATE policies must include both USING and WITH CHECK
+    update_policies = re.findall(
+        r"CREATE POLICY\s+\"[^\"]+\"\s+ON\s+[^\s]+\s+FOR UPDATE[\s\S]*?;",
+        sql,
+        re.IGNORECASE,
+    )
+    for pol in update_policies:
+        if "USING" not in pol.upper() or "WITH CHECK" not in pol.upper():
+            errors.append(f"{path.name}: UPDATE policy missing USING or WITH CHECK:\n{pol}")
+
+    return errors
+
+
+def check_sql_migration_v3(path: pathlib.Path) -> list[str]:
+    errors: list[str] = []
+    if not path.exists():
+        return [f"Missing SQL migration file: {path}"]
+    sql = path.read_text(encoding="utf-8")
+
+    # 1. Every SECURITY DEFINER function must set search_path = ''
+    sql_no_comments = re.sub(r"--[^\n]*", "", sql)
+    definer_blocks = list(re.finditer(r"SECURITY DEFINER", sql_no_comments, re.IGNORECASE))
+    if len(definer_blocks) < 5:
+        errors.append(
+            f"{path.name}: expected >= 5 SECURITY DEFINER functions, found {len(definer_blocks)}"
+        )
+    for m in definer_blocks:
+        window = sql_no_comments[m.start() : m.start() + 140]
+        if "SET search_path = ''" not in window:
+            errors.append(
+                f"{path.name}: SECURITY DEFINER near offset {m.start()} missing SET search_path = ''"
+            )
+
+    # 2. Forbidden metadata authorization
+    if re.search(r"raw_user_meta_data|user_metadata", sql, re.IGNORECASE):
+        errors.append(f"{path.name}: must never authorize via user_metadata")
+
+    # 3. Required symbols for avatar storage RLS, mutual connections RPCs, and subscription notifications
+    required_symbols = [
+        "avatars_owner_insert",
+        "avatars_owner_update",
+        "avatars_owner_delete",
+        "public.check_mutual_follow",
+        "public.get_profile_connections",
+        "alphajournal_private.emit_subscription_notification",
+        "alphajournal_private.notify_subscription_lifecycle_events",
+        "alphajournal_private.dispatch_subscription_expiry_reminders",
+        "subscription_expiring_soon",
+        "subscription_badge_expired",
+        "payment_failed",
+    ]
+    for sym in required_symbols:
+        if sym not in sql:
+            errors.append(f"{path.name}: missing required symbol: {sym}")
+
+    # 4. Ownership-sensitive UPDATE policies must include both USING and WITH CHECK
+    update_policies = re.findall(
+        r"CREATE POLICY\s+\"[^\"]+\"\s+ON\s+[^\s]+\s+FOR UPDATE[\s\S]*?;",
+        sql,
+        re.IGNORECASE,
+    )
+    if not update_policies:
+        errors.append(f"{path.name}: expected owner-scoped UPDATE policy on storage.objects")
+    for pol in update_policies:
+        if "USING" not in pol.upper() or "WITH CHECK" not in pol.upper():
+            errors.append(f"{path.name}: UPDATE policy missing USING or WITH CHECK:\n{pol}")
+
+    return errors
+
+
+def check_sql_migration_v4(path: pathlib.Path) -> list[str]:
+    errors: list[str] = []
+    if not path.exists():
+        return [f"Missing SQL migration file: {path}"]
+    sql = path.read_text(encoding="utf-8")
+
+    # 1. Every SECURITY DEFINER function must set search_path = ''
+    sql_no_comments = re.sub(r"--[^\n]*", "", sql)
+    definer_blocks = list(re.finditer(r"SECURITY DEFINER", sql_no_comments, re.IGNORECASE))
+    if len(definer_blocks) < 4:
+        errors.append(
+            f"{path.name}: expected >= 4 SECURITY DEFINER functions, found {len(definer_blocks)}"
+        )
+    for m in definer_blocks:
+        window = sql_no_comments[m.start() : m.start() + 140]
+        if "SET search_path = ''" not in window:
+            errors.append(
+                f"{path.name}: SECURITY DEFINER near offset {m.start()} missing SET search_path = ''"
+            )
+
+    # 2. Forbidden metadata authorization
+    if re.search(r"raw_user_meta_data|user_metadata", sql, re.IGNORECASE):
+        errors.append(f"{path.name}: must never authorize via user_metadata")
+
+    # 3. Required symbols for 7-day badge expiry & media storage buckets/RLS
+    required_symbols = [
+        "alphajournal_private.is_subscription_badge_expired",
+        "alphajournal_private.revoke_expired_subscription_badges",
+        "alphajournal_private.notify_subscription_lifecycle_events",
+        "alphajournal_private.dispatch_subscription_expiry_reminders",
+        "interval '7 days'",
+        "community-attachments",
+        "note-attachments",
+        "journal-attachments",
+        "strategy-attachments",
+        "community_attachments_owner_update",
+        "note_attachments_owner_update",
+        "journal_attachments_owner_update",
+        "strategy_attachments_owner_update",
+    ]
+    for sym in required_symbols:
+        if sym not in sql:
+            errors.append(f"{path.name}: missing required symbol: {sym}")
+
+    # 4. Ownership-sensitive UPDATE policies must include both USING and WITH CHECK
+    update_policies = re.findall(
+        r"CREATE POLICY\s+\"[^\"]+\"\s+ON\s+[^\s]+\s+FOR UPDATE[\s\S]*?;",
+        sql,
+        re.IGNORECASE,
+    )
+    if len(update_policies) < 4:
+        errors.append(
+            f"{path.name}: expected >= 4 owner-scoped storage UPDATE policies, found {len(update_policies)}"
+        )
+    for pol in update_policies:
+        if "USING" not in pol.upper() or "WITH CHECK" not in pol.upper():
+            errors.append(f"{path.name}: UPDATE policy missing USING or WITH CHECK:\n{pol}")
+
+    return errors
+
+
 def check_security_hygiene(paths: list[pathlib.Path]) -> list[str]:
     errors: list[str] = []
-    # Never hardcode private keys, service_role keys, or user passwords
-    forbidden_patterns = [
-        (r"service_role", "service_role key reference"),
+    # Never hardcode private keys, client service_role refs, or user passwords
+    universal_patterns = [
         (r"Ni@250503", "hardcoded user credential"),
         (r"BEGIN\s+PRIVATE\s+KEY", "private key material"),
     ]
@@ -238,7 +449,10 @@ def check_security_hygiene(paths: list[pathlib.Path]) -> list[str]:
         if not p.exists():
             continue
         text = p.read_text(encoding="utf-8")
-        for pat, desc in forbidden_patterns:
+        patterns = list(universal_patterns)
+        if p.suffix == ".dart":
+            patterns.append((r"service_role", "service_role key reference"))
+        for pat, desc in patterns:
             if re.search(pat, text):
                 errors.append(f"{p.relative_to(ROOT)}: forbidden {desc} detected")
     return errors
@@ -301,8 +515,14 @@ def main() -> int:
         errors.extend(check_local_imports(p, src))
 
     sql_path = ROOT / MIGRATION_SQL
-    checked_paths.append(sql_path)
+    sql_path_v2 = ROOT / MIGRATION_SQL_V2
+    sql_path_v3 = ROOT / MIGRATION_SQL_V3
+    sql_path_v4 = ROOT / MIGRATION_SQL_V4
+    checked_paths.extend([sql_path, sql_path_v2, sql_path_v3, sql_path_v4])
     errors.extend(check_sql_migration(sql_path))
+    errors.extend(check_sql_migration_v2(sql_path_v2))
+    errors.extend(check_sql_migration_v3(sql_path_v3))
+    errors.extend(check_sql_migration_v4(sql_path_v4))
     errors.extend(check_version_sync())
     errors.extend(check_security_hygiene(checked_paths))
 
@@ -314,7 +534,7 @@ def main() -> int:
 
     print(
         f"AUDIT PASSED: Verified {len(TOUCHED_DART_FILES)} Dart files "
-        f"(delimiters + local imports + hygiene), version sync, and 1 SQL migration."
+        f"(delimiters + local imports + hygiene), version sync, and 4 SQL migrations."
     )
     return 0
 

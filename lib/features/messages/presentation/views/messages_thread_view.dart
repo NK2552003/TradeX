@@ -4,8 +4,8 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/utils/app_image_picker.dart';
 import 'package:alphajournal/features/messages/data/messages_repository.dart';
 import 'package:alphajournal/features/messages/models/messages_models.dart';
 import 'package:alphajournal/features/messages/presentation/overlays/message_actions_sheet.dart';
@@ -170,9 +170,8 @@ class _MessagesThreadViewState extends State<MessagesThreadView> {
         await _sendWithFeedback(attachment: att);
         return;
       } else if (kind == MessageAttachmentKind.image) {
-        final ImagePicker picker = ImagePicker();
-        final XFile? picked = await picker.pickImage(
-          source: ImageSource.gallery,
+        final AppPickedImage? picked = await AppImagePicker.pickSingleImage(
+          maxDimension: 2048,
           imageQuality: 90,
         );
         if (picked == null || !mounted) return;
@@ -180,17 +179,16 @@ class _MessagesThreadViewState extends State<MessagesThreadView> {
         UiToastScope.maybeOf(context)?.show(
           UiToastData(
             title: 'Uploading media...',
-            message: 'Uploading image to conversation',
+            message: 'Uploading ${picked.filename} to conversation',
             intent: UiIntent.info,
           ),
         );
         await Future<void>.delayed(Duration.zero);
 
-        final Uint8List bytes = await picked.readAsBytes();
         final uploaded = await widget.repository.uploadChatAttachment(
           threadId: widget.threadId,
-          bytes: bytes,
-          filename: picked.name,
+          bytes: picked.bytes,
+          filename: picked.filename,
         );
 
         await widget.repository.sendMessageAsync(
@@ -198,7 +196,7 @@ class _MessagesThreadViewState extends State<MessagesThreadView> {
           attachment: MessageAttachment(
             id: 'att_${DateTime.now().microsecondsSinceEpoch}',
             kind: MessageAttachmentKind.image,
-            title: picked.name,
+            title: picked.filename,
             subtitle: 'Shared Photo',
             thumbnailUrl: uploaded.url,
             url: uploaded.url,

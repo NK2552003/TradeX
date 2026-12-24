@@ -393,7 +393,7 @@ class _CommunitySearchOverlayState extends State<CommunitySearchOverlay> {
               Text(
                 'RECENT SEARCHES',
                 style: context.uiText.caption.copyWith(
-                  fontSize: 11,
+                  fontSize: context.fs(11),
                   fontWeight: FontWeight.w700,
                   letterSpacing: 0.6,
                   color: theme.colors.foregroundSubtle,
@@ -411,7 +411,7 @@ class _CommunitySearchOverlayState extends State<CommunitySearchOverlay> {
                   child: Text(
                     'Clear all',
                     style: context.uiText.caption.copyWith(
-                      fontSize: 11.5,
+                      fontSize: context.fs(11.5),
                       fontWeight: FontWeight.w600,
                       color: theme.colors.primary,
                     ),
@@ -440,7 +440,7 @@ class _CommunitySearchOverlayState extends State<CommunitySearchOverlay> {
                         term,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: context.uiText.body.copyWith(fontSize: 13.5),
+                        style: context.uiText.body.copyWith(fontSize: context.fs(13.5)),
                       ),
                     ),
                     InkWell(
@@ -469,7 +469,7 @@ class _CommunitySearchOverlayState extends State<CommunitySearchOverlay> {
           Text(
             'TRENDING TOPICS & TICKERS',
             style: context.uiText.caption.copyWith(
-              fontSize: 11,
+              fontSize: context.fs(11),
               fontWeight: FontWeight.w700,
               letterSpacing: 0.6,
               color: theme.colors.foregroundSubtle,
@@ -500,7 +500,7 @@ class _CommunitySearchOverlayState extends State<CommunitySearchOverlay> {
                         Text(
                           t.label,
                           style: context.uiText.caption.copyWith(
-                            fontSize: 12.5,
+                            fontSize: context.fs(12.5),
                             fontWeight: FontWeight.w600,
                             color: theme.colors.foreground,
                           ),
@@ -509,7 +509,7 @@ class _CommunitySearchOverlayState extends State<CommunitySearchOverlay> {
                         Text(
                           '${t.count}',
                           style: context.uiText.caption.copyWith(
-                            fontSize: 11,
+                            fontSize: context.fs(11),
                             color: theme.colors.foregroundSubtle,
                           ),
                         ),
@@ -529,7 +529,7 @@ class _CommunitySearchOverlayState extends State<CommunitySearchOverlay> {
           Text(
             'TRADERS TO EXPLORE',
             style: context.uiText.caption.copyWith(
-              fontSize: 11,
+              fontSize: context.fs(11),
               fontWeight: FontWeight.w700,
               letterSpacing: 0.6,
               color: theme.colors.foregroundSubtle,
@@ -597,7 +597,7 @@ class _CommunitySearchOverlayState extends State<CommunitySearchOverlay> {
           Text(
             'TOPICS & TICKERS',
             style: context.uiText.caption.copyWith(
-              fontSize: 11,
+              fontSize: context.fs(11),
               fontWeight: FontWeight.w700,
               letterSpacing: 0.6,
               color: theme.colors.foregroundSubtle,
@@ -628,7 +628,7 @@ class _CommunitySearchOverlayState extends State<CommunitySearchOverlay> {
           Text(
             'TRADERS',
             style: context.uiText.caption.copyWith(
-              fontSize: 11,
+              fontSize: context.fs(11),
               fontWeight: FontWeight.w700,
               letterSpacing: 0.6,
               color: theme.colors.foregroundSubtle,
@@ -643,7 +643,7 @@ class _CommunitySearchOverlayState extends State<CommunitySearchOverlay> {
           Text(
             'POSTS',
             style: context.uiText.caption.copyWith(
-              fontSize: 11,
+              fontSize: context.fs(11),
               fontWeight: FontWeight.w700,
               letterSpacing: 0.6,
               color: theme.colors.foregroundSubtle,
@@ -700,7 +700,7 @@ class _CommunitySearchOverlayState extends State<CommunitySearchOverlay> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: context.uiText.bodyStrong.copyWith(
-                            fontSize: 13.5,
+                            fontSize: context.fs(13.5),
                           ),
                         ),
                       ),
@@ -779,7 +779,7 @@ class _CommunitySearchOverlayState extends State<CommunitySearchOverlay> {
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
                 style: context.uiText.caption.copyWith(
-                  fontSize: 12.5,
+                  fontSize: context.fs(12.5),
                   color: theme.colors.foregroundMuted,
                   height: 1.38,
                 ),

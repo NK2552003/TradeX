@@ -408,7 +408,7 @@ class _TraderAffiliatePerksPageState extends State<TraderAffiliatePerksPage> {
                                   '₹${_totalCommission.toStringAsFixed(0)}',
                                   style: context.uiText.heading.copyWith(
                                     color: colors.warning,
-                                    fontSize: 22,
+                                    fontSize: context.fs(22),
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
@@ -443,7 +443,7 @@ class _TraderAffiliatePerksPageState extends State<TraderAffiliatePerksPage> {
                                     color: _unlocksFreePro
                                         ? colors.bullish
                                         : colors.foreground,
-                                    fontSize: 18,
+                                    fontSize: context.fs(18),
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),

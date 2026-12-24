@@ -139,7 +139,9 @@ class _SignupPageState extends State<SignupPage> {
   }
 
   void _onEmailChanged(String value) {
-    _emailController.text = value;
+    if (_emailController.text != value) {
+      _emailController.text = value;
+    }
     final String trimmed = value.trim();
     String? inlineError;
     if (trimmed.isNotEmpty) {
@@ -207,8 +209,16 @@ class _SignupPageState extends State<SignupPage> {
     final password = _passwordController.text;
     final confirmPassword = _confirmPasswordController.text;
 
-    if (handlerId.isEmpty) {
-      setState(() => _errorText = 'Please enter a valid Handler ID');
+    final normalizedHandle = handlerId.startsWith('@')
+        ? handlerId.substring(1).trim()
+        : handlerId;
+    if (normalizedHandle.length < 3 ||
+        normalizedHandle.length > 30 ||
+        !RegExp(r'^[a-zA-Z0-9_.-]+$').hasMatch(normalizedHandle)) {
+      setState(
+        () => _errorText =
+            'Handler ID must be 3–30 characters using letters, numbers, ".", "_", or "-".',
+      );
       return;
     }
     final AuthEmailValidationResult emailCheck = AuthEmailPolicy.validateGmail(
@@ -409,7 +419,10 @@ class _SignupPageState extends State<SignupPage> {
                                                               .uiText
                                                               .bodyStrong
                                                               .copyWith(
-                                                                fontSize: 16,
+                                                                fontSize:
+                                                                    context.fs(
+                                                                      16,
+                                                                    ),
                                                                 letterSpacing:
                                                                     -0.2,
                                                               ),
@@ -449,7 +462,9 @@ class _SignupPageState extends State<SignupPage> {
                                                         .uiText
                                                         .display
                                                         .copyWith(
-                                                          fontSize: 28.0,
+                                                          fontSize: context.fs(
+                                                            28,
+                                                          ),
                                                           fontWeight:
                                                               FontWeight.w600,
                                                           letterSpacing: -0.5,
@@ -467,7 +482,9 @@ class _SignupPageState extends State<SignupPage> {
                                                         .copyWith(
                                                           color: colors
                                                               .foregroundMuted,
-                                                          fontSize: 13.5,
+                                                          fontSize: context.fs(
+                                                            13.5,
+                                                          ),
                                                         ),
                                                   ),
                                                 ],
@@ -515,10 +532,15 @@ class _SignupPageState extends State<SignupPage> {
                                                   hintText: '@username',
                                                   leadingIcon: Icons
                                                       .alternate_email_rounded,
-                                                  onChanged: (v) =>
+                                                  onChanged: (v) {
+                                                    if (_handlerIdController
+                                                            .text !=
+                                                        v) {
                                                       _handlerIdController
                                                               .text =
-                                                          v,
+                                                          v;
+                                                    }
+                                                  },
                                                 ),
                                               ),
                                               SizedBox(
@@ -620,7 +642,9 @@ class _SignupPageState extends State<SignupPage> {
                                                     .copyWith(
                                                       color: colors
                                                           .foregroundSubtle,
-                                                      fontSize: 11.5,
+                                                      fontSize: context.fs(
+                                                        11.5,
+                                                      ),
                                                     ),
                                               ),
                                               SizedBox(
@@ -637,7 +661,11 @@ class _SignupPageState extends State<SignupPage> {
                                                   style: context
                                                       .uiText
                                                       .bodyStrong
-                                                      .copyWith(fontSize: 13),
+                                                      .copyWith(
+                                                        fontSize: context.fs(
+                                                          13,
+                                                        ),
+                                                      ),
                                                 ),
                                                 SizedBox(
                                                   height: context.sp(
@@ -842,6 +870,9 @@ class _SignupPageState extends State<SignupPage> {
 
                                                 // Social Authentication Buttons Grid
                                                 UiButton(
+                                                  key: const ValueKey<String>(
+                                                    'signup-google-button',
+                                                  ),
                                                   label: 'Sign up with Google',
                                                   variant: UiVariant.outline,
                                                   intent: UiIntent.neutral,
@@ -850,10 +881,15 @@ class _SignupPageState extends State<SignupPage> {
                                                   leading: const GoogleLogoMark(
                                                     size: 20,
                                                   ),
-                                                  onPressed: () =>
-                                                      _showSocialToast(
-                                                        'Google',
-                                                      ),
+                                                  onPressed:
+                                                      (_isLoading ||
+                                                          !_isSignupOpen ||
+                                                          _throttleSecondsRemaining >
+                                                              0)
+                                                      ? null
+                                                      : () => _showSocialToast(
+                                                          'Google',
+                                                        ),
                                                 ),
                                               ],
                                               SizedBox(
@@ -872,7 +908,9 @@ class _SignupPageState extends State<SignupPage> {
                                                         .copyWith(
                                                           color: colors
                                                               .foregroundMuted,
-                                                          fontSize: 13,
+                                                          fontSize: context.fs(
+                                                            13,
+                                                          ),
                                                         ),
                                                   ),
                                                   GestureDetector(
@@ -890,7 +928,8 @@ class _SignupPageState extends State<SignupPage> {
                                                                 colors.primary,
                                                             fontWeight:
                                                                 FontWeight.bold,
-                                                            fontSize: 13,
+                                                            fontSize:
+                                                                context.fs(13),
                                                           ),
                                                     ),
                                                   ),
@@ -989,7 +1028,7 @@ class _SignupPageState extends State<SignupPage> {
                     text: 'Protected under the DPDP Act, 2023. Review our ',
                     style: context.uiText.caption.copyWith(
                       color: colors.foregroundSubtle,
-                      fontSize: 11.5,
+                      fontSize: context.fs(11.5),
                     ),
                     children: [
                       WidgetSpan(
@@ -1004,7 +1043,7 @@ class _SignupPageState extends State<SignupPage> {
                               style: context.uiText.caption.copyWith(
                                 color: colors.primary,
                                 fontWeight: FontWeight.w600,
-                                fontSize: 11.5,
+                                fontSize: context.fs(11.5),
                                 decoration: TextDecoration.underline,
                                 decorationColor: colors.primary.withValues(
                                   alpha: 0.5,
@@ -1027,7 +1066,7 @@ class _SignupPageState extends State<SignupPage> {
                               style: context.uiText.caption.copyWith(
                                 color: colors.primary,
                                 fontWeight: FontWeight.w600,
-                                fontSize: 11.5,
+                                fontSize: context.fs(11.5),
                                 decoration: TextDecoration.underline,
                                 decorationColor: colors.primary.withValues(
                                   alpha: 0.5,
@@ -1205,6 +1244,8 @@ class _SignupPageState extends State<SignupPage> {
           SizedBox(height: context.sp(theme.spacing.sm)),
           UiCheckbox(
             key: const ValueKey<String>('signup-accept-terms-checkbox'),
+            asCard: true,
+            density: UiDensity.compact,
             value: _acceptedTerms,
             error: termsMissing,
             errorText: termsMissing
@@ -1222,7 +1263,7 @@ class _SignupPageState extends State<SignupPage> {
                 text: 'I accept the ',
                 style: context.uiText.caption.copyWith(
                   color: colors.foreground,
-                  fontSize: 12.5,
+                  fontSize: context.fs(12.5),
                 ),
                 children: [
                   WidgetSpan(
@@ -1239,7 +1280,7 @@ class _SignupPageState extends State<SignupPage> {
                           style: context.uiText.caption.copyWith(
                             color: colors.primary,
                             fontWeight: FontWeight.w600,
-                            fontSize: 12.5,
+                            fontSize: context.fs(12.5),
                             decoration: TextDecoration.underline,
                             decorationColor: colors.primary.withValues(
                               alpha: 0.6,
@@ -1253,7 +1294,7 @@ class _SignupPageState extends State<SignupPage> {
                     text: ' (18+ confirmed)',
                     style: context.uiText.caption.copyWith(
                       color: colors.foregroundMuted,
-                      fontSize: 11.5,
+                      fontSize: context.fs(11.5),
                     ),
                   ),
                 ],
@@ -1265,6 +1306,8 @@ class _SignupPageState extends State<SignupPage> {
           SizedBox(height: context.sp(theme.spacing.sm)),
           UiCheckbox(
             key: const ValueKey<String>('signup-accept-privacy-checkbox'),
+            asCard: true,
+            density: UiDensity.compact,
             value: _acceptedPrivacyPolicy,
             error: privacyMissing,
             errorText: privacyMissing
@@ -1282,7 +1325,7 @@ class _SignupPageState extends State<SignupPage> {
                 text: 'I consent to the ',
                 style: context.uiText.caption.copyWith(
                   color: colors.foreground,
-                  fontSize: 12.5,
+                  fontSize: context.fs(12.5),
                 ),
                 children: [
                   WidgetSpan(
@@ -1299,7 +1342,7 @@ class _SignupPageState extends State<SignupPage> {
                           style: context.uiText.caption.copyWith(
                             color: colors.primary,
                             fontWeight: FontWeight.w600,
-                            fontSize: 12.5,
+                            fontSize: context.fs(12.5),
                             decoration: TextDecoration.underline,
                             decorationColor: colors.primary.withValues(
                               alpha: 0.6,
@@ -1313,7 +1356,7 @@ class _SignupPageState extends State<SignupPage> {
                     text: ' & DPDP Act, 2023 Notice',
                     style: context.uiText.caption.copyWith(
                       color: colors.foreground,
-                      fontSize: 12.5,
+                      fontSize: context.fs(12.5),
                     ),
                   ),
                 ],
@@ -1329,7 +1372,7 @@ class _SignupPageState extends State<SignupPage> {
                   'Not SEBI-registered investment advice · F&O trading involves substantial risk of loss · ',
               style: context.uiText.caption.copyWith(
                 color: colors.foregroundSubtle,
-                fontSize: 11.0,
+                fontSize: context.fs(11),
               ),
               children: [
                 WidgetSpan(
@@ -1346,7 +1389,7 @@ class _SignupPageState extends State<SignupPage> {
                         style: context.uiText.caption.copyWith(
                           color: colors.primary,
                           fontWeight: FontWeight.w600,
-                          fontSize: 11.0,
+                          fontSize: context.fs(11),
                           decoration: TextDecoration.underline,
                         ),
                       ),
@@ -1362,7 +1405,13 @@ class _SignupPageState extends State<SignupPage> {
   }
 
   Future<void> _showSocialToast(String provider) async {
-    if (_isLoading) return;
+    if (_isLoading || _throttleSecondsRemaining > 0) return;
+    if (!_isSignupOpen) {
+      setState(
+        () => _errorText = AuthRepository.capacityReachedMessage(_signupCap),
+      );
+      return;
+    }
     final parsedDob = LegalConsentConstants.parseDateOfBirth(
       _dobController.text,
     );

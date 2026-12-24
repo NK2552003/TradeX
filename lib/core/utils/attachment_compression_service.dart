@@ -142,6 +142,9 @@ class AttachmentCompressionService {
     return lower.startsWith('image/') && !lower.contains('svg');
   }
 
+  /// Detects a raster image MIME type directly from magic header bytes.
+  static String? detectImageMime(Uint8List data) => _detectImageMime(data);
+
   /// Checks if a file name represents a supported audio clip by extension.
   static bool isAudioFileName(String filename) {
     final lower = filename.toLowerCase().trim();
@@ -172,8 +175,11 @@ class AttachmentCompressionService {
     bool isAvatar = false,
   }) async {
     final int originalLength = bytes.length;
+    final String? detectedImageMime = _detectImageMime(bytes);
     final bool appearsToBeImage =
-        isImageFileName(filename) || isImageMime(mimeType);
+        detectedImageMime != null ||
+        isImageFileName(filename) ||
+        isImageMime(mimeType);
     final bool appearsToBeAudio =
         !appearsToBeImage &&
         (isAudioFileName(filename) || isAudioMime(mimeType));

@@ -7,6 +7,7 @@ import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/community/data/community_discussions_repository.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_create_topic_dialog.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_discussion_composer.dart';
 
 /// GitHub Discussions-style board usable both globally and scoped inside a
@@ -66,6 +67,7 @@ class _CommunityDiscussionsBoardViewState
   void initState() {
     super.initState();
     widget.discussionsRepo.addListener(_onRepoUpdate);
+    widget.communityRepo.addListener(_onRepoUpdate);
     _fetch(force: false, allowSetState: false);
     if (_isAdmin) {
       unawaited(widget.discussionsRepo.loadAdminReports(isAdmin: true));
@@ -81,6 +83,10 @@ class _CommunityDiscussionsBoardViewState
       }
       widget.discussionsRepo.addListener(_onRepoUpdate);
     }
+    if (oldWidget.communityRepo != widget.communityRepo) {
+      oldWidget.communityRepo.removeListener(_onRepoUpdate);
+      widget.communityRepo.addListener(_onRepoUpdate);
+    }
     if (oldWidget.topicSlug != widget.topicSlug) {
       _currentPage = 0;
       _fetch(force: false, page: 0);
@@ -91,6 +97,7 @@ class _CommunityDiscussionsBoardViewState
   void dispose() {
     _debounce?.cancel();
     _scrollController.dispose();
+    widget.communityRepo.removeListener(_onRepoUpdate);
     if (!widget.discussionsRepo.isDisposed) {
       widget.discussionsRepo.removeListener(_onRepoUpdate);
     }
@@ -177,14 +184,20 @@ class _CommunityDiscussionsBoardViewState
     });
   }
 
-  Future<void> _openNewDiscussion() async {
+  Future<void> _openNewDiscussion({
+    String? overrideTopicSlug,
+    CommunityDiscussionCategory? overrideCategory,
+  }) async {
     final created = await CommunityDiscussionComposer.show(
       context,
       discussionsRepo: widget.discussionsRepo,
       communityRepo: widget.communityRepo,
       author: widget.currentUser,
-      initialTopicSlug: _effectiveTopicSlug,
-      initialCategory: _selectedCategory ?? CommunityDiscussionCategory.qa,
+      initialTopicSlug: overrideTopicSlug ?? _effectiveTopicSlug,
+      initialCategory:
+          overrideCategory ??
+          _selectedCategory ??
+          CommunityDiscussionCategory.qa,
     );
     if (created != null && mounted) {
       UiToast.show(
@@ -194,6 +207,38 @@ class _CommunityDiscussionsBoardViewState
       );
       widget.onOpenDiscussion(created);
     }
+  }
+
+  Future<void> _openCreateTopic() async {
+    final created = await CommunityCreateTopicDialog.show(
+      context,
+      communityRepo: widget.communityRepo,
+    );
+    if (created == null || !mounted) return;
+    setState(() {
+      if (widget.topicSlug == null) {
+        _selectedTopicSlug = created.topic.slug;
+      }
+      _currentPage = 0;
+    });
+    _fetch(force: false, page: 0);
+    UiToast.show(
+      context,
+      title: 'Topic "${created.topic.name}" created',
+      message: created.strategy != null
+          ? 'Linked to your strategy playbook. Start the first thread now.'
+          : 'Your custom topic hub is live.',
+      intent: UiIntent.success,
+      actionLabel: 'Start Thread',
+      onAction: () => unawaited(
+        _openNewDiscussion(
+          overrideTopicSlug: created.topic.slug,
+          overrideCategory: created.strategy != null
+              ? CommunityDiscussionCategory.strategyReview
+              : null,
+        ),
+      ),
+    );
   }
 
   Future<void> _openAdminReportsQueue() async {
@@ -506,6 +551,15 @@ class _CommunityDiscussionsBoardViewState
         // and flush edge-to-edge dropdown rows with zero awkward orphans.
         if (isMobileLayout) {
           final double fieldHeight = UiSize.md.fieldHeight(ctx);
+          final Widget mobileTopicBtn = UiIconButton(
+            key: const ValueKey<String>('board-create-topic-btn'),
+            icon: Icons.add_box_outlined,
+            tooltip: 'Create Strategy Topic',
+            variant: UiVariant.soft,
+            intent: UiIntent.primary,
+            size: UiSize.md,
+            onPressed: _openCreateTopic,
+          );
           final Widget mobileCta = UiButton(
             key: const ValueKey<String>('start-discussion-cta'),
             label: 'New',
@@ -544,6 +598,10 @@ class _CommunityDiscussionsBoardViewState
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: <Widget>[
                   Expanded(child: searchField),
+                  if (isGlobal) ...<Widget>[
+                    UiGap.h(theme.spacing.xs),
+                    mobileTopicBtn,
+                  ],
                   UiGap.h(theme.spacing.xs),
                   mobileCta,
                 ],
@@ -599,6 +657,16 @@ class _CommunityDiscussionsBoardViewState
 
         // ── 2. TABLET LAYOUT (560px–819px or tablet dock) ────────────────────
         if (isTabletLayout) {
+          final Widget tabletTopicBtn = UiButton(
+            key: const ValueKey<String>('board-create-topic-btn'),
+            label: 'Strategy Topic',
+            leadingIcon: Icons.add_box_outlined,
+            variant: UiVariant.soft,
+            intent: UiIntent.primary,
+            size: UiSize.sm,
+            rounded: true,
+            onPressed: _openCreateTopic,
+          );
           final Widget tabletCta = UiButton(
             key: const ValueKey<String>('start-discussion-cta'),
             label: 'New Discussion',
@@ -625,7 +693,11 @@ class _CommunityDiscussionsBoardViewState
                     Row(
                       children: <Widget>[
                         Expanded(child: searchField),
-                        UiGap.h(theme.spacing.sm),
+                        if (isGlobal) ...<Widget>[
+                          UiGap.h(theme.spacing.xs),
+                          tabletTopicBtn,
+                        ],
+                        UiGap.h(theme.spacing.xs),
                         tabletCta,
                       ],
                     ),
@@ -672,6 +744,16 @@ class _CommunityDiscussionsBoardViewState
         // Unified framed command bar: CTA promoted into the header on the
         // global board, inline Search + aligned dropdowns on Row 1, and
         // Category pills + tabular count / Reset cleanly anchored on Row 2.
+        final Widget desktopTopicBtn = UiButton(
+          key: const ValueKey<String>('board-create-topic-btn'),
+          label: 'Strategy Topic',
+          leadingIcon: Icons.add_box_outlined,
+          variant: UiVariant.soft,
+          intent: UiIntent.primary,
+          size: UiSize.sm,
+          rounded: true,
+          onPressed: _openCreateTopic,
+        );
         final Widget desktopCta = UiButton(
           key: const ValueKey<String>('start-discussion-cta'),
           label: 'New Discussion',
@@ -688,7 +770,16 @@ class _CommunityDiscussionsBoardViewState
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             if (isGlobal) ...<Widget>[
-              buildSectionHeading(trailingCta: desktopCta),
+              buildSectionHeading(
+                trailingCta: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    desktopTopicBtn,
+                    UiGap.h(theme.spacing.xs),
+                    desktopCta,
+                  ],
+                ),
+              ),
               UiGap.v(theme.spacing.md),
             ],
             UiCard(

@@ -17,6 +17,7 @@ import 'package:alphajournal/core/data/app_session.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/core/markdown_kit/markdown_kit.dart';
+import 'package:alphajournal/core/utils/app_image_picker.dart';
 import 'package:alphajournal/core/utils/attachment_compression_service.dart';
 
 import '../data/copilot_controller.dart';
@@ -391,69 +392,46 @@ class _CopilotChatPaneState extends State<CopilotChatPane> {
     if (_attaching || controller.generating) return;
     setState(() => _attaching = true);
     try {
-      List<XFile> images = const [];
-      try {
-        images = await ImagePicker().pickMultiImage(
-          limit: _maxAttachments - _attachments.length,
+      final int remaining = _maxAttachments - _attachments.length;
+      if (remaining <= 0) {
+        throw const FormatException(
+          'Attach up to four files, each under 6 MB.',
         );
-      } catch (_) {
-        // Fallback cleanly to image file picker on desktop/unsupported targets.
       }
-      if (!mounted) return;
-      if (images.isEmpty) {
-        final picked = await FilePicker.pickFiles(
-          type: FileType.custom,
-          allowedExtensions: _imageExtensions,
-        );
-        if (!mounted || picked.isEmpty) return;
-        final additions = <_DraftAttachment>[];
-        for (final file in picked) {
-          final fileSize = file.lengthSync() ?? await file.length() ?? 0;
-          if (_attachments.length + additions.length >= _maxAttachments ||
-              fileSize > _maxFileBytes) {
-            throw const FormatException(
-              'Attach up to four files, each under 6 MB.',
-            );
-          }
-          final bytes = await file.readAsBytes();
-          if (!mounted) return;
-          additions.add(
-            await _buildDraftFromBytes(
-              bytes,
-              file.name,
-              extension: file.extension,
-            ),
+      final List<AppPickedImage> images =
+          await AppImagePicker.pickMultipleImages(
+            limit: remaining,
+            maxBytes: _maxFileBytes,
+            maxDimension: 2048,
+            imageQuality: 88,
           );
-          if (!mounted) return;
-        }
-        _commitAdditions(additions);
-        return;
-      }
+      if (!mounted || images.isEmpty) return;
       final additions = <_DraftAttachment>[];
-      for (final image in images) {
+      for (final AppPickedImage image in images) {
         if (_attachments.length + additions.length >= _maxAttachments) {
           throw const FormatException(
             'Attach up to four files, each under 6 MB.',
           );
         }
-        if (await image.length() > _maxFileBytes) {
-          throw const FormatException(
-            'Attach up to four files, each under 6 MB.',
-          );
-        }
-        final bytes = await image.readAsBytes();
-        if (!mounted) return;
-        final name = image.name.isNotEmpty ? image.name : 'chart_image.png';
-        additions.add(await _buildDraftFromBytes(bytes, name));
+        additions.add(
+          await _buildDraftFromBytes(
+            image.bytes,
+            image.filename,
+            extension: AppImagePicker.extensionForMime(image.mimeType),
+          ),
+        );
         if (!mounted) return;
       }
       _commitAdditions(additions);
     } catch (error) {
       if (mounted) {
+        final String message = error is FormatException
+            ? error.message
+            : '$error';
         UiToast.error(
           context,
           title: 'Could not attach image',
-          message: '$error',
+          message: message,
         );
       }
     } finally {
@@ -465,30 +443,29 @@ class _CopilotChatPaneState extends State<CopilotChatPane> {
     if (_attaching || controller.generating) return;
     setState(() => _attaching = true);
     try {
-      final photo = await ImagePicker().pickImage(
+      final AppPickedImage? photo = await AppImagePicker.pickSingleImage(
         source: ImageSource.camera,
-        maxWidth: 2048,
-        maxHeight: 2048,
+        maxBytes: _maxFileBytes,
+        maxDimension: 2048,
         imageQuality: 88,
       );
       if (!mounted || photo == null) return;
-      if (await photo.length() > _maxFileBytes) {
-        throw const FormatException(
-          'Attach up to four files, each under 6 MB.',
-        );
-      }
-      final bytes = await photo.readAsBytes();
-      if (!mounted) return;
-      final name = photo.name.isNotEmpty ? photo.name : 'camera_capture.jpg';
-      final draft = await _buildDraftFromBytes(bytes, name);
+      final draft = await _buildDraftFromBytes(
+        photo.bytes,
+        photo.filename,
+        extension: AppImagePicker.extensionForMime(photo.mimeType),
+      );
       if (!mounted) return;
       _commitAdditions([draft]);
     } catch (error) {
       if (mounted) {
+        final String message = error is FormatException
+            ? error.message
+            : '$error';
         UiToast.error(
           context,
           title: kIsWeb ? 'Camera unavailable' : 'Could not capture photo',
-          message: '$error',
+          message: message,
         );
       }
     } finally {

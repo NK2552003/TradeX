@@ -157,21 +157,49 @@ class UiCheckbox extends StatelessWidget {
           children: reverse ? row.reversed.toList() : row,
         );
 
-        if (!asCard) return content;
-        return AnimatedContainer(
-          duration: theme.motion.fast,
-          padding: EdgeInsets.all(ctx.sp(theme.spacing.md) * f),
-          decoration: BoxDecoration(
-            color: value
-                ? Color.alphaBlend(accent.withValues(alpha: 0.08), c.surface)
-                : (s.hovered ? c.surfaceHover : c.surface),
-            borderRadius: ctx.radius(theme.radii.lg),
-            border: Border.all(
-              color: value ? accent : c.border,
-              width: value ? theme.borders.thick : theme.borders.hairline,
+        if (!asCard) {
+          return ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: ctx.sz(theme.sizes.minTapTarget * 0.8),
             ),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                vertical: ctx.sp(theme.spacing.xxs),
+              ),
+              child: content,
+            ),
+          );
+        }
+        return ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: ctx.sz(theme.sizes.minTapTarget),
           ),
-          child: content,
+          child: AnimatedContainer(
+            duration: theme.motion.fast,
+            padding: EdgeInsets.all(ctx.sp(theme.spacing.sm) * f),
+            decoration: BoxDecoration(
+              color: value
+                  ? Color.alphaBlend(accent.withValues(alpha: 0.08), c.surface)
+                  : (error
+                        ? Color.alphaBlend(
+                            c.destructive.withValues(alpha: 0.05),
+                            c.surface,
+                          )
+                        : (s.hovered ? c.surfaceHover : c.surface)),
+              borderRadius: ctx.radius(theme.radii.md),
+              border: Border.all(
+                color: error && !value
+                    ? c.destructive
+                    : (value
+                          ? accent
+                          : (s.hovered ? c.borderStrong : c.border)),
+                width: (value || error)
+                    ? theme.borders.thick
+                    : theme.borders.hairline,
+              ),
+            ),
+            child: content,
+          ),
         );
       },
     );

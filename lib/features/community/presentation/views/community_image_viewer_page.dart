@@ -72,7 +72,7 @@ class _CommunityImageViewerPageState extends State<CommunityImageViewerPage> {
         title: widget.imageUrls.length > 1
             ? Text(
                 '${_currentIndex + 1} of ${widget.imageUrls.length}',
-                style: const TextStyle(color: Colors.white, fontSize: 14),
+                style: TextStyle(color: Colors.white, fontSize: context.fs(14)),
               )
             : null,
         actions: [

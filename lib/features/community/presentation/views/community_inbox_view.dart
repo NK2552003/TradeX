@@ -188,7 +188,7 @@ class _CommunityInboxViewState extends State<CommunityInboxView> {
                             _formatTimestamp(conv.updatedAt),
                             style: context.uiText.caption.copyWith(
                               color: colors.foregroundMuted,
-                              fontSize: 11,
+                              fontSize: context.fs(11),
                             ),
                           ),
                         ],
@@ -221,8 +221,8 @@ class _CommunityInboxViewState extends State<CommunityInboxView> {
                     child: Text(
                       '${conv.unreadCount}',
                       style: context.uiText.label.copyWith(
-                        color: Colors.white,
-                        fontSize: 10,
+                        color: colors.onPrimary,
+                        fontSize: context.fs(10),
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -307,7 +307,7 @@ class _CommunityInboxViewState extends State<CommunityInboxView> {
                         child: Text(
                           msg.text,
                           style: context.uiText.body.copyWith(
-                            color: isMe ? Colors.white : colors.foreground,
+                            color: isMe ? colors.onPrimary : colors.foreground,
                           ),
                         ),
                       ),
@@ -317,12 +317,19 @@ class _CommunityInboxViewState extends State<CommunityInboxView> {
                           onTap: () {
                             Navigator.of(context).push(
                               MaterialPageRoute<void>(
-                                builder: (_) => CommunityPostDetailView(
-                                  post: msg.sharedPost!,
-                                  repository: widget.repository,
-                                  currentUser:
-                                      widget.currentUser ??
-                                      widget.repository.currentAuthor,
+                                builder: (routeCtx) => Scaffold(
+                                  backgroundColor: routeCtx.ui.colors.background,
+                                  body: SafeArea(
+                                    child: CommunityPostDetailView(
+                                      post: msg.sharedPost!,
+                                      repository: widget.repository,
+                                      currentUser:
+                                          widget.currentUser ??
+                                          widget.repository.currentAuthor,
+                                      onBack: () =>
+                                          Navigator.of(routeCtx).maybePop(),
+                                    ),
+                                  ),
                                 ),
                               ),
                             );
@@ -362,7 +369,7 @@ class _CommunityInboxViewState extends State<CommunityInboxView> {
                         _formatTimestamp(msg.sentAt),
                         style: context.uiText.label.copyWith(
                           color: colors.foregroundSubtle,
-                          fontSize: 10,
+                          fontSize: context.fs(10),
                         ),
                       ),
                     ],

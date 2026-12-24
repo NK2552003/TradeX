@@ -3382,7 +3382,7 @@ class _FloatingReactionWidgetState extends State<_FloatingReactionWidget>
           offset: Offset(0, _translateY.value),
           child: Opacity(
             opacity: _opacity.value,
-            child: Text(widget.emoji, style: const TextStyle(fontSize: 32)),
+            child: Text(widget.emoji, style: TextStyle(fontSize: ctx.fs(32))),
           ),
         );
       },

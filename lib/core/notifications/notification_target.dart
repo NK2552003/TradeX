@@ -163,6 +163,7 @@ class NotificationTarget {
     final category = payload['category']?.toString().trim().toLowerCase();
     final explicitKind = parseKind(payload['target_kind']?.toString());
     final rawTargetId = payload['target_id']?.toString().trim();
+    final actorId = payload['actor_id']?.toString().trim();
     final discussionId = payload['discussion_id']?.toString().trim();
     final postId = payload['post_id']?.toString().trim();
     final conversationId = payload['conversation_id']?.toString().trim();
@@ -193,9 +194,11 @@ class NotificationTarget {
     if (explicitKind != NotificationTargetKind.unknown) {
       final preferredFallback = explicitKind == NotificationTargetKind.discussion
           ? (discussionId?.isNotEmpty == true ? discussionId : postId)
-          : (postId?.isNotEmpty == true
-                ? postId
-                : (discussionId ?? conversationId ?? roomId));
+          : explicitKind == NotificationTargetKind.profile
+              ? (actorId?.isNotEmpty == true ? actorId : null)
+              : (postId?.isNotEmpty == true
+                    ? postId
+                    : (discussionId ?? conversationId ?? roomId));
       return NotificationTarget(
         kind: explicitKind,
         targetId: rawTargetId?.isNotEmpty == true
@@ -231,12 +234,30 @@ class NotificationTarget {
     }
 
     // Infer from notification type/category.
-    final inferred = inferKindFromType(rawType, category);
+    var inferred = inferKindFromType(rawType, category);
+    if (inferred == NotificationTargetKind.notifications ||
+        inferred == NotificationTargetKind.unknown) {
+      if (discussionId?.isNotEmpty == true) {
+        inferred = NotificationTargetKind.discussion;
+      } else if (postId?.isNotEmpty == true) {
+        inferred = NotificationTargetKind.post;
+      } else if (conversationId?.isNotEmpty == true) {
+        inferred = NotificationTargetKind.conversation;
+      } else if (roomId?.isNotEmpty == true) {
+        inferred = NotificationTargetKind.liveRoom;
+      } else if (symbol?.isNotEmpty == true) {
+        inferred = NotificationTargetKind.ticker;
+      } else if (actorId?.isNotEmpty == true || handle?.isNotEmpty == true) {
+        inferred = NotificationTargetKind.profile;
+      }
+    }
     final inferredFallback = inferred == NotificationTargetKind.discussion
         ? (discussionId?.isNotEmpty == true ? discussionId : postId)
-        : (postId?.isNotEmpty == true
-              ? postId
-              : (discussionId ?? conversationId ?? roomId));
+        : inferred == NotificationTargetKind.profile
+            ? (actorId?.isNotEmpty == true ? actorId : null)
+            : (postId?.isNotEmpty == true
+                  ? postId
+                  : (discussionId ?? conversationId ?? roomId));
     return NotificationTarget(
       kind: inferred,
       targetId: rawTargetId?.isNotEmpty == true
@@ -567,7 +588,8 @@ class NotificationTarget {
     if (t.startsWith('ai_')) return NotificationTargetKind.aiCopilot;
     if (c == 'billing' ||
         t.startsWith('subscription_') ||
-        t == 'payment_failed') {
+        t == 'payment_failed' ||
+        t == 'badge_revoked') {
       return NotificationTargetKind.billing;
     }
     if (c == 'affiliate' || t.startsWith('affiliate_')) {

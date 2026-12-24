@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 
 import 'package:alphajournal/core/app-ui/app_ui.dart';
@@ -111,7 +113,20 @@ class AppNotificationsOverlay extends StatefulWidget {
                             onOpenSecuritySettings: onOpenSecuritySettings,
                             onOpenNotificationSettings:
                                 onOpenNotificationSettings,
-                            onClose: () => Navigator.of(ctx).maybePop(),
+                            onClose: () {
+                              final navigator = Navigator.maybeOf(ctx);
+                              final route = ModalRoute.of(ctx);
+                              if (navigator == null) return;
+                              if (route != null && route.isActive) {
+                                if (route.isCurrent) {
+                                  navigator.pop();
+                                } else {
+                                  navigator.removeRoute(route);
+                                }
+                              } else {
+                                navigator.maybePop();
+                              }
+                            },
                           ),
                         ),
                       ),
@@ -180,7 +195,9 @@ class _AppNotificationsOverlayState extends State<AppNotificationsOverlay> {
   CommunityPost? _inlinePost;
 
   Future<void> _handleItemTap(CommunityNotificationItem item) async {
-    await widget.repository.markNotificationRead(item.id);
+    if (!item.read) {
+      unawaited(widget.repository.markNotificationRead(item.id));
+    }
 
     // Security alert sheet when opened directly with a callback.
     if (item.type == CommunityNotificationType.security &&
@@ -246,18 +263,18 @@ class _AppNotificationsOverlayState extends State<AppNotificationsOverlay> {
         widget.onOpenPost!(post);
         return;
       }
-      if (post != null) {
+      if (post != null && !NotificationRouter.instance.hasHost) {
         if (mounted) setState(() => _inlinePost = post);
         return;
       }
     }
 
-    // Delegate every other notification type through the unified router.
-    final outcome = await NotificationRouter.instance.openItem(item);
-    if (outcome == NotificationRouteOutcome.routed ||
-        outcome == NotificationRouteOutcome.blockedEntitlement ||
-        outcome == NotificationRouteOutcome.blockedRole) {
+    // When the shell router host is attached, dismiss the notifications
+    // overlay FIRST so the target modal/sheet/profile never overlaps or bleeds
+    // on top of the notifications screen (especially on mobile).
+    if (NotificationRouter.instance.hasHost) {
       widget.onClose?.call();
+      await NotificationRouter.instance.openItem(item, skipDedup: true);
       return;
     }
 
@@ -272,11 +289,6 @@ class _AppNotificationsOverlayState extends State<AppNotificationsOverlay> {
           isPublicContext: true,
         ),
       );
-    } else if (item.actor != null &&
-        item.type.isFollowAlert &&
-        widget.onOpenAuthor != null) {
-      widget.onClose?.call();
-      widget.onOpenAuthor!(item.actor!);
     } else if (pid != null && pid.isNotEmpty && widget.onOpenRef != null) {
       widget.onClose?.call();
       widget.onOpenRef!(
@@ -286,65 +298,77 @@ class _AppNotificationsOverlayState extends State<AppNotificationsOverlay> {
           title: item.title ?? 'Community post',
         ),
       );
+    } else if (item.actor != null && widget.onOpenAuthor != null) {
+      widget.onClose?.call();
+      widget.onOpenAuthor!(item.actor!);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = context.ui;
     final post = _inlinePost;
     if (post != null) {
-      return Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(6, 8, 8, 6),
-            child: Row(
-              children: [
-                UiIconButton(
-                  icon: Icons.arrow_back_rounded,
-                  tooltip: 'Back to notifications',
-                  size: UiSize.sm,
-                  variant: UiVariant.ghost,
-                  onPressed: () => setState(() => _inlinePost = null),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    'Post',
-                    style: context.uiText.subheading.copyWith(
-                      color: context.ui.colors.foreground,
-                    ),
-                  ),
-                ),
-                if (widget.onClose != null)
+      return ColoredBox(
+        color: theme.colors.surface,
+        child: Column(
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                context.sp(theme.spacing.xs),
+                context.sp(theme.spacing.xs),
+                context.sp(theme.spacing.xs),
+                context.sp(theme.spacing.xs),
+              ),
+              child: Row(
+                children: [
                   UiIconButton(
-                    icon: Icons.close_rounded,
-                    tooltip: 'Close',
+                    icon: Icons.arrow_back_rounded,
+                    tooltip: 'Back to notifications',
                     size: UiSize.sm,
                     variant: UiVariant.ghost,
-                    onPressed: widget.onClose,
+                    onPressed: () => setState(() => _inlinePost = null),
                   ),
-              ],
+                  SizedBox(width: context.sp(theme.spacing.xs)),
+                  Expanded(
+                    child: Text(
+                      'Post',
+                      style: context.uiText.subheading.copyWith(
+                        color: theme.colors.foreground,
+                      ),
+                    ),
+                  ),
+                  if (widget.onClose != null)
+                    UiIconButton(
+                      icon: Icons.close_rounded,
+                      tooltip: 'Close',
+                      size: UiSize.sm,
+                      variant: UiVariant.ghost,
+                      onPressed: widget.onClose,
+                    ),
+                ],
+              ),
             ),
-          ),
-          const UiDivider(),
-          Expanded(
-            child: CommunityPostDetailView(
-              post: post,
-              repository: widget.repository,
-              currentUser: widget.repository.currentAuthor,
-              onBack: () => setState(() => _inlinePost = null),
-              showHeader: false,
-              forceSingleColumn: true,
+            const UiDivider(),
+            Expanded(
+              child: CommunityPostDetailView(
+                post: post,
+                repository: widget.repository,
+                currentUser: widget.repository.currentAuthor,
+                onBack: () => setState(() => _inlinePost = null),
+                showHeader: false,
+                forceSingleColumn: true,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       );
     }
 
     return AppNotificationsCenterBody(
       repository: widget.repository,
       compactHeader: true,
-      bottomPadding: 20,
+      bottomPadding: context.sp(theme.spacing.lg),
       onClose: widget.onClose,
       onOpenSettings: widget.onOpenNotificationSettings != null
           ? () {

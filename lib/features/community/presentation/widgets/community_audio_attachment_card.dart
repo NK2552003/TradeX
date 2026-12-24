@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
+import 'package:alphajournal/core/utils/app_image_picker.dart';
 import 'package:alphajournal/core/utils/attachment_compression_service.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 
@@ -1420,38 +1421,47 @@ Future<CommunityAudioPickResult?> showCommunityAudioAttachDialog(
           });
           await Future<void>.delayed(Duration.zero);
           try {
-            final PlatformFile? file = await FilePicker.pickFile(
-              type: FileType.image,
+            final AppPickedImage? picked = await AppImagePicker.pickSingleImage(
+              maxBytes: 10 * 1024 * 1024,
+              maxDimension: AttachmentCompressionService.avatarMaxDimension
+                  .toDouble(),
             );
-            if (file == null) {
+            if (!ctx.mounted) return;
+            if (picked == null) {
               setDialogState(() => pickingCover = false);
               return;
             }
-            final bytes = await file.readAsBytes();
-            if (bytes.isEmpty) {
-              setDialogState(() {
-                pickingCover = false;
-                errorText = 'Could not read album artwork image bytes.';
-              });
-              return;
+            Uint8List finalBytes = picked.bytes;
+            String finalFilename = picked.filename;
+            try {
+              final optimized =
+                  await AttachmentCompressionService.compressAttachment(
+                    bytes: picked.bytes,
+                    filename: picked.filename,
+                    mimeType: picked.mimeType,
+                    maxSizeBytes: 60 * 1024,
+                    maxDimension: AttachmentCompressionService.avatarMaxDimension,
+                  );
+              finalBytes = optimized.bytes;
+              finalFilename = optimized.filename;
+            } catch (_) {
+              // Keep original validated image bytes if WebP optimization fails.
             }
-            final optimized =
-                await AttachmentCompressionService.compressAttachment(
-                  bytes: bytes,
-                  filename: file.name,
-                  maxSizeBytes: 60 * 1024,
-                  maxDimension: AttachmentCompressionService.avatarMaxDimension,
-                );
+            if (!ctx.mounted) return;
             setDialogState(() {
-              pickedCoverBytes = optimized.bytes;
-              pickedCoverFilename = optimized.filename;
+              pickedCoverBytes = finalBytes;
+              pickedCoverFilename = finalFilename;
               existingCoverUrl = null;
               pickingCover = false;
             });
           } catch (error) {
+            if (!ctx.mounted) return;
+            final String message = error is FormatException
+                ? error.message
+                : '$error';
             setDialogState(() {
               pickingCover = false;
-              errorText = 'Could not prepare album artwork: $error';
+              errorText = 'Could not prepare album artwork: $message';
             });
           }
         }

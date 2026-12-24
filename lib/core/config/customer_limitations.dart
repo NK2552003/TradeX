@@ -1355,7 +1355,7 @@ class CustomerLimitations {
                       Text(
                         label,
                         style: dialogCtx.uiText.bodyStrong.copyWith(
-                          fontSize: 12.5,
+                          fontSize: dialogCtx.fs(12.5),
                           color: selected
                               ? theme.colors.onPrimary
                               : theme.colors.foregroundMuted,
@@ -1460,7 +1460,7 @@ class CustomerLimitations {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: dialogCtx.uiText.heading.copyWith(
-                            fontSize: 16,
+                            fontSize: dialogCtx.fs(16),
                             fontWeight: FontWeight.w600,
                             color: theme.colors.foreground,
                           ),
@@ -1492,7 +1492,7 @@ class CustomerLimitations {
                                 : formatInrAmount(displayMonthlyInr),
                             maxLines: 1,
                             style: dialogCtx.uiText.display.copyWith(
-                              fontSize: 32,
+                              fontSize: dialogCtx.fs(32),
                               fontWeight: FontWeight.w700,
                               letterSpacing: -0.8,
                               color: theme.colors.foreground,
@@ -1504,7 +1504,7 @@ class CustomerLimitations {
                       Text(
                         '/month',
                         style: dialogCtx.uiText.caption.copyWith(
-                          fontSize: 12,
+                          fontSize: dialogCtx.fs(12),
                           color: theme.colors.foregroundSubtle,
                         ),
                       ),
@@ -1514,7 +1514,7 @@ class CustomerLimitations {
                   Text(
                     billingCaption,
                     style: dialogCtx.uiText.caption.copyWith(
-                      fontSize: 11.5,
+                      fontSize: dialogCtx.fs(11.5),
                       color: isAnnual && q.monthlyPriceInr > 0
                           ? theme.colors.bullish
                           : theme.colors.foregroundSubtle,
@@ -1537,7 +1537,7 @@ class CustomerLimitations {
                   Text(
                     introLine,
                     style: dialogCtx.uiText.caption.copyWith(
-                      fontSize: 12,
+                      fontSize: dialogCtx.fs(12),
                       color: theme.colors.foregroundMuted,
                     ),
                   ),
@@ -1547,7 +1547,7 @@ class CustomerLimitations {
                     Text(
                       sections[s].heading,
                       style: dialogCtx.uiText.caption.copyWith(
-                        fontSize: 11.5,
+                        fontSize: dialogCtx.fs(11.5),
                         fontWeight: FontWeight.w600,
                         color: theme.colors.foregroundSubtle,
                       ),
@@ -1574,7 +1574,7 @@ class CustomerLimitations {
                               child: Text(
                                 item.label,
                                 style: dialogCtx.uiText.caption.copyWith(
-                                  fontSize: 12.5,
+                                  fontSize: dialogCtx.fs(12.5),
                                   color: theme.colors.foreground,
                                   height: 1.32,
                                 ),
@@ -1627,7 +1627,7 @@ class CustomerLimitations {
                                     Text(
                                       'AlphaJournal',
                                       style: dialogCtx.uiText.caption.copyWith(
-                                        fontSize: 12,
+                                        fontSize: dialogCtx.fs(12),
                                         fontWeight: FontWeight.w700,
                                         color: theme.colors.foreground,
                                       ),
@@ -1652,7 +1652,7 @@ class CustomerLimitations {
                             'One subscription. Access to everything.',
                             textAlign: TextAlign.center,
                             style: dialogCtx.uiText.display.copyWith(
-                              fontSize: compact ? 20 : 26,
+                              fontSize: dialogCtx.fs(compact ? 20 : 26),
                               fontWeight: FontWeight.w700,
                               letterSpacing: -0.5,
                               color: theme.colors.foreground,
@@ -1666,7 +1666,7 @@ class CustomerLimitations {
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: dialogCtx.uiText.bodyStrong.copyWith(
-                                fontSize: 13,
+                                fontSize: dialogCtx.fs(13),
                                 color: theme.colors.foreground,
                               ),
                             ),
@@ -1679,7 +1679,7 @@ class CustomerLimitations {
                               maxLines: 4,
                               overflow: TextOverflow.ellipsis,
                               style: dialogCtx.uiText.caption.copyWith(
-                                fontSize: 12.5,
+                                fontSize: dialogCtx.fs(12.5),
                                 color: theme.colors.foregroundMuted,
                               ),
                             ),
@@ -1776,7 +1776,7 @@ class CustomerLimitations {
               'Prices shown in INR inclusive of 18% GST. Cancel or change your plan anytime from Settings > Billing.',
               textAlign: TextAlign.center,
               style: dialogCtx.uiText.caption.copyWith(
-                fontSize: 11,
+                fontSize: dialogCtx.fs(11),
                 color: theme.colors.foregroundSubtle,
               ),
             ),
@@ -1913,7 +1913,7 @@ class _OverlayPlanCtaButtonState extends State<_OverlayPlanCtaButton> {
           child: Text(
             widget.label,
             style: context.uiText.body.copyWith(
-              fontSize: 13.5,
+              fontSize: context.fs(13.5),
               fontWeight: FontWeight.w600,
               color: textColor,
             ),
@@ -2497,7 +2497,7 @@ class _CustomerLimitationsBannerState extends State<CustomerLimitationsBanner> {
                                           Text(
                                             includedItems[i].title,
                                             style: ctx.uiText.caption.copyWith(
-                                              fontSize: 12.5,
+                                              fontSize: ctx.fs(12.5),
                                               fontWeight: FontWeight.w600,
                                               color: theme.colors.foreground,
                                             ),
@@ -2505,7 +2505,7 @@ class _CustomerLimitationsBannerState extends State<CustomerLimitationsBanner> {
                                           Text(
                                             includedItems[i].desc,
                                             style: ctx.uiText.caption.copyWith(
-                                              fontSize: 11,
+                                              fontSize: ctx.fs(11),
                                               color:
                                                   theme.colors.foregroundMuted,
                                             ),
@@ -2543,7 +2543,7 @@ class _CustomerLimitationsBannerState extends State<CustomerLimitationsBanner> {
                             child: Text(
                               'View plans →',
                               style: ctx.uiText.caption.copyWith(
-                                fontSize: 11,
+                                fontSize: ctx.fs(11),
                                 fontWeight: FontWeight.w600,
                                 color: theme.colors.primary,
                               ),
@@ -2599,7 +2599,7 @@ class _CustomerLimitationsBannerState extends State<CustomerLimitationsBanner> {
                                               upgradeItems[i].title,
                                               style: ctx.uiText.caption
                                                   .copyWith(
-                                                    fontSize: 12.5,
+                                                    fontSize: ctx.fs(12.5),
                                                     fontWeight: FontWeight.w600,
                                                     color:
                                                         theme.colors.foreground,
@@ -2609,7 +2609,7 @@ class _CustomerLimitationsBannerState extends State<CustomerLimitationsBanner> {
                                               upgradeItems[i].desc,
                                               style: ctx.uiText.caption
                                                   .copyWith(
-                                                    fontSize: 11,
+                                                    fontSize: ctx.fs(11),
                                                     color: theme
                                                         .colors
                                                         .foregroundMuted,

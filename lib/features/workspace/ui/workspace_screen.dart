@@ -1388,7 +1388,7 @@ class _WorkspaceFabState extends State<_WorkspaceFab>
                 child: Text(
                   label,
                   style: context.uiText.bodyStrong.copyWith(
-                    fontSize: context.sz(13),
+                    fontSize: context.fs(13),
                     fontWeight: FontWeight.w600,
                   ),
                 ),

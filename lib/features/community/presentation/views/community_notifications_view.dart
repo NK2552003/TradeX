@@ -1,6 +1,9 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
+import 'package:alphajournal/core/notifications/notification_router.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_widgets.dart';
@@ -170,7 +173,16 @@ class _NotificationsList extends StatelessWidget {
           child: CommunityNotificationCard(
             notification: item,
             onTap: () async {
-              await repository.markNotificationRead(item.id);
+              if (!item.read) {
+                unawaited(repository.markNotificationRead(item.id));
+              }
+              if (NotificationRouter.instance.hasHost) {
+                await NotificationRouter.instance.openItem(
+                  item,
+                  skipDedup: true,
+                );
+                return;
+              }
               CommunityPost? post;
               if (item.postId != null && item.postId!.isNotEmpty) {
                 post =
@@ -186,12 +198,18 @@ class _NotificationsList extends StatelessWidget {
                 final targetPost = post;
                 Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => CommunityPostDetailView(
-                      post: targetPost,
-                      repository: repository,
-                      currentUser: repository.currentAuthor,
-                      forceSingleColumn: true,
-                      onAuthorTap: onAuthorTap,
+                    builder: (routeCtx) => Scaffold(
+                      backgroundColor: routeCtx.ui.colors.background,
+                      body: SafeArea(
+                        child: CommunityPostDetailView(
+                          post: targetPost,
+                          repository: repository,
+                          currentUser: repository.currentAuthor,
+                          forceSingleColumn: true,
+                          onBack: () => Navigator.of(routeCtx).maybePop(),
+                          onAuthorTap: onAuthorTap,
+                        ),
+                      ),
                     ),
                   ),
                 );

@@ -92,7 +92,7 @@ class _SplashScreenState extends State<SplashScreen>
                           Text(
                             'AlphaJournal',
                             style: context.uiText.display.copyWith(
-                              fontSize: 32,
+                              fontSize: context.fs(32),
                               color: colors.foreground,
                               fontWeight: FontWeight.w500,
                               letterSpacing: -1.0,

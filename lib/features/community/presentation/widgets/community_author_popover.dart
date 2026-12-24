@@ -27,29 +27,34 @@ class CommunityAuthorPopover extends StatelessWidget {
       context: context,
       sheetAnimationStyle: UiDialog.sheetAnimationStyle(context),
       backgroundColor: Colors.transparent,
-      builder: (BuildContext ctx) => Container(
-        padding: EdgeInsets.all(ctx.sp(ctx.ui.spacing.md)),
-        decoration: BoxDecoration(
-          color: ctx.uiColors.surface,
+      barrierColor: context.uiColors.overlay,
+      builder: (BuildContext ctx) => Material(
+        color: ctx.uiColors.surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(
-            top: Radius.circular(ctx.sp(ctx.ui.radii.lg)),
+            top: Radius.circular(ctx.sz(ctx.ui.radii.lg)),
           ),
-          border: Border.all(
+          side: BorderSide(
             color: ctx.uiColors.border,
             width: ctx.ui.borders.hairline,
           ),
         ),
-        child: SafeArea(
-          child: CommunityAuthorPopover(
-            author: author,
-            onFollow: () {
-              onFollow?.call();
-              Navigator.of(ctx).pop();
-            },
-            onViewProfile: () {
-              Navigator.of(ctx).pop();
-              onViewProfile?.call();
-            },
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: EdgeInsets.all(ctx.sp(ctx.ui.spacing.md)),
+          child: SafeArea(
+            child: CommunityAuthorPopover(
+              author: author,
+              onFollow: () {
+                onFollow?.call();
+                Navigator.of(ctx).pop();
+              },
+              onViewProfile: () {
+                Navigator.of(ctx).pop();
+                onViewProfile?.call();
+              },
+            ),
           ),
         ),
       ),

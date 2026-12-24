@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/data/app_entitlements.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'community_discussion_models.dart';
 
@@ -21,6 +22,9 @@ class CommunityAuthor {
     this.bio,
     this.tier = AppTier.free,
     this.subscriptionTier = 'free',
+    this.subscriptionExpiresAt,
+    this.badgeRevokedAt,
+    this.subscriptionStatus,
     bool verified = false,
     this.isFollowing = false,
     this.followers = 0,
@@ -49,6 +53,9 @@ class CommunityAuthor {
   final String? bio;
   final AppTier tier;
   final String subscriptionTier;
+  final DateTime? subscriptionExpiresAt;
+  final DateTime? badgeRevokedAt;
+  final String? subscriptionStatus;
   final bool rawVerified;
   final bool isFollowing;
   final int followers;
@@ -77,17 +84,44 @@ class CommunityAuthor {
   String get cleanHandle => handle.replaceFirst(RegExp(r'^@+'), '').trim();
   String get displayHandle => '@$cleanHandle';
 
-  /// Effective subscription tier resolved from [subscriptionTier] and [tier].
-  AppTier get effectiveTier =>
+  /// Raw parsed tier before applying the 7-day unpaid badge expiry rule.
+  AppTier get rawEffectiveTier =>
       AppTokens.parseTier(subscriptionTier, fallback: tier);
 
-  /// Plan-based verified tick rule (Twitter/X style):
+  /// Whether this author's paid subscription badge has lapsed after 7 days
+  /// without renewal/payment.
+  bool get isSubscriptionBadgeLapsed => SubscriptionBadgePolicy.isBadgeLapsed(
+    role: userRole,
+    tier: rawEffectiveTier,
+    subscriptionExpiresAt: subscriptionExpiresAt,
+    badgeRevokedAt: badgeRevokedAt,
+    subscriptionStatus: subscriptionStatus,
+  );
+
+  /// Effective subscription tier resolved from [subscriptionTier] and [tier],
+  /// automatically falling back to [AppTier.free] when unpaid for >= 7 days.
+  AppTier get effectiveTier => SubscriptionBadgePolicy.resolveEffectiveTier(
+    role: userRole,
+    rawTier: rawEffectiveTier,
+    subscriptionExpiresAt: subscriptionExpiresAt,
+    badgeRevokedAt: badgeRevokedAt,
+    subscriptionStatus: subscriptionStatus,
+  );
+
+  /// Plan-based verified tick rule:
   /// - Free (`AppTier.free`) customers never display a verified tick.
-  /// - Basic (`AppTier.premium`) customers display a Blue tick.
-  /// - Pro (`AppTier.enterprise`) customers display an Orange/Gold tick.
+  /// - Basic (`AppTier.premium`) customers display a Blue tick while active.
+  /// - Pro (`AppTier.enterprise`) customers display an Orange/Gold tick while active.
+  /// - Customers whose subscription stays unpaid for 7 days have their verified
+  ///   badge automatically removed until they renew.
   /// - Affiliate partners and Desk Superadmins display their role tick.
-  bool get verified =>
-      userRole != UserRole.customer || effectiveTier != AppTier.free;
+  bool get verified => SubscriptionBadgePolicy.isVerifiedBadgeActive(
+    role: userRole,
+    rawTier: rawEffectiveTier,
+    subscriptionExpiresAt: subscriptionExpiresAt,
+    badgeRevokedAt: badgeRevokedAt,
+    subscriptionStatus: subscriptionStatus,
+  );
 
   CommunityAuthor copyWith({
     String? handle,
@@ -101,6 +135,9 @@ class CommunityAuthor {
     int? postsCount,
     String? subscriptionTier,
     AppTier? tier,
+    DateTime? subscriptionExpiresAt,
+    DateTime? badgeRevokedAt,
+    String? subscriptionStatus,
     bool? verified,
     double? winRate,
   }) => CommunityAuthor(
@@ -112,6 +149,9 @@ class CommunityAuthor {
     bio: bio ?? this.bio,
     tier: tier ?? this.tier,
     subscriptionTier: subscriptionTier ?? this.subscriptionTier,
+    subscriptionExpiresAt: subscriptionExpiresAt ?? this.subscriptionExpiresAt,
+    badgeRevokedAt: badgeRevokedAt ?? this.badgeRevokedAt,
+    subscriptionStatus: subscriptionStatus ?? this.subscriptionStatus,
     verified: verified ?? rawVerified,
     isFollowing: isFollowing ?? this.isFollowing,
     followers: followers ?? this.followers,
@@ -142,15 +182,10 @@ class CommunityAuthor {
   };
 
   String get roleBadgeText => switch (userRole) {
-    UserRole.customer => switch (subscriptionTier.toLowerCase().trim()) {
-      'enterprise' || 'pro' => 'PRO PLAN',
-      'premium' || 'basic' || 'starter' => 'BASIC PLAN',
-      'free' => 'FREE PLAN',
-      _ => switch (tier) {
-        AppTier.enterprise => 'PRO PLAN',
-        AppTier.premium => 'BASIC PLAN',
-        AppTier.free => 'FREE PLAN',
-      },
+    UserRole.customer => switch (effectiveTier) {
+      AppTier.enterprise => 'PRO PLAN',
+      AppTier.premium => 'BASIC PLAN',
+      AppTier.free => 'FREE PLAN',
     },
     UserRole.affiliate => 'OFFICIAL PARTNER',
     UserRole.userAdmin => 'DESK SUPERADMIN',
@@ -159,17 +194,30 @@ class CommunityAuthor {
   UiIntent get roleBadgeIntent => switch (userRole) {
     UserRole.userAdmin => UiIntent.danger,
     UserRole.affiliate => UiIntent.warning,
-    UserRole.customer => switch (subscriptionTier.toLowerCase().trim()) {
-      'enterprise' || 'pro' => UiIntent.success,
-      'premium' || 'basic' || 'starter' => UiIntent.primary,
-      'free' => UiIntent.neutral,
-      _ => switch (tier) {
-        AppTier.enterprise => UiIntent.success,
-        AppTier.premium => UiIntent.primary,
-        AppTier.free => UiIntent.neutral,
-      },
+    UserRole.customer => switch (effectiveTier) {
+      AppTier.enterprise => UiIntent.success,
+      AppTier.premium => UiIntent.primary,
+      AppTier.free => UiIntent.neutral,
     },
   };
+}
+
+/// Result of querying a trader's Followers or Following list under the
+/// mutual-follow privacy policy.
+@immutable
+class ProfileConnectionsResult {
+  const ProfileConnectionsResult({
+    required this.allowed,
+    required this.viewerFollowsTarget,
+    required this.targetFollowsViewer,
+    required this.traders,
+  });
+
+  /// True when the viewer is the profile owner or mutually follows the target.
+  final bool allowed;
+  final bool viewerFollowsTarget;
+  final bool targetFollowsViewer;
+  final List<CommunityAuthor> traders;
 }
 
 // ---------------------------------------------------------------------------
@@ -478,6 +526,8 @@ class CommunityTopic {
     this.postsCount = 0,
     this.isJoined = false,
     this.isVerified = false,
+    this.linkedStrategyId,
+    this.isStrategyTopic = false,
   });
 
   final String slug;
@@ -489,6 +539,8 @@ class CommunityTopic {
   final int postsCount;
   final bool isJoined;
   final bool isVerified;
+  final String? linkedStrategyId;
+  final bool isStrategyTopic;
 
   CommunityTopic copyWith({
     String? name,
@@ -499,6 +551,8 @@ class CommunityTopic {
     int? postsCount,
     bool? isJoined,
     bool? isVerified,
+    String? linkedStrategyId,
+    bool? isStrategyTopic,
   }) => CommunityTopic(
     slug: slug,
     name: name ?? this.name,
@@ -509,6 +563,8 @@ class CommunityTopic {
     postsCount: postsCount ?? this.postsCount,
     isJoined: isJoined ?? this.isJoined,
     isVerified: isVerified ?? this.isVerified,
+    linkedStrategyId: linkedStrategyId ?? this.linkedStrategyId,
+    isStrategyTopic: isStrategyTopic ?? this.isStrategyTopic,
   );
 
   static String normalizeSlug(String raw) {
@@ -1367,6 +1423,8 @@ enum CommunityNotificationType {
   groupAdded,
   aiInsight,
   subscriptionUpdate,
+  subscriptionExpiringSoon,
+  subscriptionBadgeRevoked,
   paymentFailed,
   affiliateUpdate,
   exportReady,
@@ -1417,6 +1475,8 @@ enum CommunityNotificationType {
     groupAdded => 'group_added',
     aiInsight => 'ai_ready',
     subscriptionUpdate => 'subscription_updated',
+    subscriptionExpiringSoon => 'subscription_expiring_soon',
+    subscriptionBadgeRevoked => 'subscription_badge_expired',
     paymentFailed => 'payment_failed',
     affiliateUpdate => 'affiliate_update',
     exportReady => 'export_ready',
@@ -1473,6 +1533,12 @@ enum CommunityNotificationType {
       'security' || 'security_login' || 'password_changed' || 'e2ee_reset' =>
         security,
       'payment_failed' => paymentFailed,
+      'subscription_expiring_soon' ||
+      'subscription_renewal_reminder' ||
+      'subscription_grace_warning' => subscriptionExpiringSoon,
+      'subscription_badge_expired' ||
+      'subscription_badge_revoked' ||
+      'badge_revoked' => subscriptionBadgeRevoked,
       'export_ready' => exportReady,
       'review_resolved' => reviewResolved,
       _ when normalized.startsWith('ai_') => aiInsight,
@@ -1538,6 +1604,14 @@ enum CommunityNotificationType {
   };
 
   bool get isFollowAlert => this == follow || this == followBack;
+
+  bool get isSubscriptionAlert => switch (this) {
+    subscriptionUpdate ||
+    subscriptionExpiringSoon ||
+    subscriptionBadgeRevoked ||
+    paymentFailed => true,
+    _ => false,
+  };
 }
 
 @immutable
@@ -1706,6 +1780,8 @@ class CommunityNotificationItem {
     CommunityNotificationType.messageReaction => Icons.add_reaction_outlined,
     CommunityNotificationType.aiInsight => Icons.auto_awesome_rounded,
     CommunityNotificationType.subscriptionUpdate => Icons.workspace_premium_outlined,
+    CommunityNotificationType.subscriptionExpiringSoon => Icons.schedule_rounded,
+    CommunityNotificationType.subscriptionBadgeRevoked => Icons.verified_outlined,
     CommunityNotificationType.paymentFailed => Icons.credit_card_off_rounded,
     CommunityNotificationType.affiliateUpdate => Icons.handshake_outlined,
     CommunityNotificationType.exportReady => Icons.download_done_rounded,
@@ -1760,6 +1836,10 @@ class CommunityNotificationItem {
     CommunityNotificationType.groupAdded => 'added you to a group chat',
     CommunityNotificationType.aiInsight => 'AI Copilot insight ready',
     CommunityNotificationType.subscriptionUpdate => 'Subscription updated',
+    CommunityNotificationType.subscriptionExpiringSoon =>
+      'Subscription renewal reminder',
+    CommunityNotificationType.subscriptionBadgeRevoked =>
+      'Verified badge removed — renew plan',
     CommunityNotificationType.paymentFailed => 'Action needed on billing',
     CommunityNotificationType.affiliateUpdate => 'Partner Hub update',
     CommunityNotificationType.exportReady => 'Data export ready',

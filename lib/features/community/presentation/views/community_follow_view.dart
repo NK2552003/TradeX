@@ -522,6 +522,9 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
           PushService.instance.status != 'subscribed',
       onEnablePush: PushService.instance.enable,
       onSave: widget.repository.setTraderNotifyPreference,
+      onUnfollow: () async {
+        await widget.repository.toggleFollow(trader.id);
+      },
     );
   }
 

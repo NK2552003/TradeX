@@ -184,7 +184,11 @@ abstract class ProfileSettingsRepository {
     bool? publicStatsEnabled,
     bool? publicJournalsEnabled,
   });
-  Future<String> uploadAvatar(Uint8List imageBytes, String contentType);
+  Future<String> uploadAvatar(
+    Uint8List imageBytes,
+    String contentType, {
+    void Function(double progress, String stage)? onProgress,
+  });
   Future<void> removeAvatar();
   Future<void> requestEmailChange({
     required String newEmail,
@@ -648,18 +652,79 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
     return '$userId/$fileName';
   }
 
+  static String _avatarExtensionForMime(String mime) {
+    final normalized = mime.toLowerCase().trim();
+    if (normalized.contains('png')) return 'png';
+    if (normalized.contains('webp')) return 'webp';
+    if (normalized.contains('gif')) return 'gif';
+    return 'jpg';
+  }
+
+  static String _normalizeImageMime(String contentType) {
+    final lower = contentType.toLowerCase().trim();
+    if (lower == 'image/png' ||
+        lower == 'image/webp' ||
+        lower == 'image/gif' ||
+        lower == 'image/jpeg') {
+      return lower;
+    }
+    if (lower == 'image/jpg') return 'image/jpeg';
+    return 'image/jpeg';
+  }
+
   @override
-  Future<String> uploadAvatar(Uint8List imageBytes, String contentType) async {
+  Future<String> uploadAvatar(
+    Uint8List imageBytes,
+    String contentType, {
+    void Function(double progress, String stage)? onProgress,
+  }) async {
+    if (imageBytes.isEmpty) {
+      throw const FormatException('Selected image file is empty.');
+    }
+    const int maxInputBytes = 10 * 1024 * 1024; // 10 MB safety ceiling
+    if (imageBytes.length > maxInputBytes) {
+      throw const FormatException(
+        'Image is larger than 10 MB. Please choose a smaller photo.',
+      );
+    }
+
+    onProgress?.call(0.15, 'Preparing photo…');
     String finalAvatarUrl = '';
     final previousAvatarUrl = _profile.avatarUrl;
-    final compressed = await AttachmentCompressionService.compressAttachment(
-      bytes: imageBytes,
-      filename: 'avatar.png',
-      mimeType: contentType,
-      isAvatar: true,
-    );
-    final effectiveBytes = compressed.bytes;
-    final effectiveMime = compressed.mimeType;
+    final String normalizedMime = _normalizeImageMime(contentType);
+    final String inputExt = _avatarExtensionForMime(normalizedMime);
+
+    onProgress?.call(0.35, 'Optimizing image…');
+    Uint8List effectiveBytes = imageBytes;
+    String effectiveMime = normalizedMime;
+    String effectiveExt = inputExt;
+    try {
+      final compressed = await AttachmentCompressionService.compressAttachment(
+        bytes: imageBytes,
+        filename: 'avatar.$inputExt',
+        mimeType: normalizedMime,
+        isAvatar: true,
+      );
+      if (compressed.bytes.isNotEmpty) {
+        effectiveBytes = compressed.bytes;
+        effectiveMime = compressed.mimeType;
+        effectiveExt = compressed.filename.contains('.')
+            ? compressed.filename.split('.').last.toLowerCase()
+            : _avatarExtensionForMime(effectiveMime);
+      }
+    } catch (e) {
+      debugPrint(
+        '[ProfileSettingsRepository] Avatar compression fallback to original: $e',
+      );
+      if (imageBytes.length > 5 * 1024 * 1024) {
+        throw const FormatException(
+          'Could not optimize this photo under 5 MB. Try a JPG or PNG image.',
+        );
+      }
+      effectiveBytes = imageBytes;
+      effectiveMime = normalizedMime;
+      effectiveExt = inputExt;
+    }
 
     if (SupabaseConfig.isConfigured) {
       final client = SupabaseConfig.client!;
@@ -672,39 +737,69 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
         throw StateError('Sign in again before uploading a profile photo.');
       }
 
+      onProgress?.call(0.65, 'Uploading photo…');
       String? uploadedFileName;
       try {
-        final ext = compressed.filename.contains('.')
-            ? compressed.filename.split('.').last
-            : 'webp';
-        final fileName = buildAvatarStorageObjectPath(
+        final String primaryFileName = buildAvatarStorageObjectPath(
           userId: targetUserId,
-          fileName: '${DateTime.now().millisecondsSinceEpoch}.$ext',
+          fileName: '${DateTime.now().millisecondsSinceEpoch}.$effectiveExt',
         );
-        await client.storage
-            .from('avatars')
-            .uploadBinary(
-              fileName,
-              effectiveBytes,
-              fileOptions: FileOptions(
-                contentType: effectiveMime,
-                // Timestamped filename is immutable -> maximize Smart CDN Cached Egress.
-                cacheControl: SupabaseStorageEgress.avatars.uploadCacheControl,
-                upsert: false,
-              ),
-            );
-        uploadedFileName = fileName;
+        try {
+          await client.storage
+              .from('avatars')
+              .uploadBinary(
+                primaryFileName,
+                effectiveBytes,
+                fileOptions: FileOptions(
+                  contentType: effectiveMime,
+                  // Timestamped filename is immutable -> maximize Smart CDN Cached Egress.
+                  cacheControl: SupabaseStorageEgress.avatars.uploadCacheControl,
+                  upsert: true,
+                ),
+              );
+          uploadedFileName = primaryFileName;
+        } on StorageException catch (storageErr) {
+          final msg = storageErr.message.toLowerCase();
+          final bool mimeRejected =
+              effectiveMime == 'image/webp' &&
+              normalizedMime != 'image/webp' &&
+              imageBytes.length <= 5 * 1024 * 1024 &&
+              (msg.contains('mime') ||
+                  msg.contains('type') ||
+                  storageErr.statusCode == '415');
+          if (!mimeRejected) rethrow;
+          // Retry with the original JPEG/PNG if the bucket restricts WebP.
+          final String fallbackFileName = buildAvatarStorageObjectPath(
+            userId: targetUserId,
+            fileName: '${DateTime.now().millisecondsSinceEpoch}.$inputExt',
+          );
+          await client.storage
+              .from('avatars')
+              .uploadBinary(
+                fallbackFileName,
+                imageBytes,
+                fileOptions: FileOptions(
+                  contentType: normalizedMime,
+                  cacheControl: SupabaseStorageEgress.avatars.uploadCacheControl,
+                  upsert: true,
+                ),
+              );
+          uploadedFileName = fallbackFileName;
+        }
+
         final publicUrl = SupabaseStorageEgress.resolvePublicCdnUrl(
           client: client,
           bucket: SupabaseStorageEgress.avatars.bucketId,
-          ref: fileName,
+          ref: uploadedFileName,
         );
         if (publicUrl.isEmpty) {
           throw StateError('Could not create the profile photo URL.');
         }
         finalAvatarUrl = publicUrl;
-      } catch (_) {
-        debugPrint('[ProfileSettingsRepository] Avatar storage upload failed.');
+      } catch (e) {
+        debugPrint(
+          '[ProfileSettingsRepository] Avatar storage upload failed: $e',
+        );
         if (uploadedFileName != null) {
           try {
             await client.storage.from('avatars').remove(<String>[
@@ -715,6 +810,7 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
         rethrow;
       }
 
+      onProgress?.call(0.88, 'Saving to your profile…');
       try {
         final updatedProfile = await client
             .from('profiles')
@@ -734,8 +830,10 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
             await client.storage.from('avatars').remove(<String>[oldPath]);
           } catch (_) {}
         }
-      } catch (_) {
-        debugPrint('[ProfileSettingsRepository] Avatar profile update failed.');
+      } catch (e) {
+        debugPrint(
+          '[ProfileSettingsRepository] Avatar profile update failed: $e',
+        );
         try {
           await client.storage.from('avatars').remove(<String>[
             uploadedFileName,
@@ -744,11 +842,13 @@ class ProfileSettingsRepositoryImpl implements ProfileSettingsRepository {
         rethrow;
       }
     } else {
+      onProgress?.call(0.85, 'Saving photo…');
       finalAvatarUrl =
           'data:$effectiveMime;base64,${base64Encode(effectiveBytes)}';
     }
 
     _profile = _profile.copyWith(avatarUrl: finalAvatarUrl);
+    onProgress?.call(1.0, 'Photo updated!');
     return finalAvatarUrl;
   }
 

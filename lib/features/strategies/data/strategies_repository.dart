@@ -1692,15 +1692,31 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
         filename ?? (file != null ? p.basename(file.path) : 'attachment.png');
     final Uint8List rawBytes =
         bytes ?? (file != null ? await file.readAsBytes() : Uint8List(0));
+    final String rawExt = sanitizeExtension(rawFileName);
+    final String rawMime =
+        AttachmentCompressionService.detectImageMime(rawBytes) ??
+        _resolveMimeType(rawExt);
 
-    final compressed = await AttachmentCompressionService.compressAttachment(
-      bytes: rawBytes,
-      filename: rawFileName,
-    );
-    final String effectiveFileName = compressed.filename;
-    final String ext = sanitizeExtension(effectiveFileName);
-    final Uint8List fileBytes = compressed.bytes;
-    final int length = fileBytes.length;
+    String effectiveFileName;
+    Uint8List fileBytes;
+    try {
+      final compressed = await AttachmentCompressionService.compressAttachment(
+        bytes: rawBytes,
+        filename: rawFileName,
+        mimeType: rawMime,
+      );
+      effectiveFileName = compressed.filename;
+      fileBytes = compressed.bytes;
+    } catch (compressError) {
+      debugPrint(
+        '[StrategiesRepository] Compression fallback to original: $compressError',
+      );
+      if (rawBytes.length > 10485760) rethrow;
+      effectiveFileName = rawFileName;
+      fileBytes = rawBytes;
+    }
+    String ext = sanitizeExtension(effectiveFileName);
+    int length = fileBytes.length;
 
     if (length > 10485760) {
       throw ArgumentError('Attachment file size exceeds the 10 MB limit.');
@@ -1709,25 +1725,57 @@ class StrategiesRepositoryImpl implements StrategiesRepository {
     if (SupabaseConfig.isConfigured && _isUuid(strategyId)) {
       try {
         final client = SupabaseConfig.client!;
-        final storagePath =
+        String storagePath =
             '$currentUserId/$strategyId/${const Uuid().v4()}.$ext';
 
-        final mimeType = _resolveMimeType(ext);
-        final isImage = NoteAttachments.isImageFile(rawFileName);
+        String mimeType = _resolveMimeType(ext);
+        final isImage =
+            NoteAttachments.isImageFile(rawFileName) ||
+            AttachmentCompressionService.detectImageMime(rawBytes) != null;
 
-        await client.storage
-            .from('strategy-attachments')
-            .uploadBinary(
-              storagePath,
-              fileBytes,
-              fileOptions: FileOptions(
-                contentType: mimeType,
-                cacheControl: SupabaseStorageEgress
-                    .strategyAttachments
-                    .uploadCacheControl,
-                upsert: false,
-              ),
-            );
+        try {
+          await client.storage
+              .from('strategy-attachments')
+              .uploadBinary(
+                storagePath,
+                fileBytes,
+                fileOptions: FileOptions(
+                  contentType: mimeType,
+                  cacheControl: SupabaseStorageEgress
+                      .strategyAttachments
+                      .uploadCacheControl,
+                  upsert: true,
+                ),
+              );
+        } on StorageException catch (storageErr) {
+          final String msg = storageErr.message.toLowerCase();
+          final bool mimeRejected =
+              mimeType == 'image/webp' &&
+              rawMime != 'image/webp' &&
+              rawBytes.length <= 10485760 &&
+              (msg.contains('mime') ||
+                  msg.contains('type') ||
+                  storageErr.statusCode == '415');
+          if (!mimeRejected) rethrow;
+          ext = rawExt;
+          mimeType = rawMime;
+          fileBytes = rawBytes;
+          length = rawBytes.length;
+          storagePath = '$currentUserId/$strategyId/${const Uuid().v4()}.$ext';
+          await client.storage
+              .from('strategy-attachments')
+              .uploadBinary(
+                storagePath,
+                fileBytes,
+                fileOptions: FileOptions(
+                  contentType: mimeType,
+                  cacheControl: SupabaseStorageEgress
+                      .strategyAttachments
+                      .uploadCacheControl,
+                  upsert: true,
+                ),
+              );
+        }
 
         try {
           await client.from('strategy_attachments').insert({

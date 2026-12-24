@@ -1400,40 +1400,91 @@ class JournalRepositoryImpl implements JournalRepository {
         bytes ?? (file != null ? await file.readAsBytes() : Uint8List(0));
     final String rawFileName =
         filename ?? (file != null ? p.basename(file.path) : 'attachment.png');
+    final String rawExt = rawFileName.contains('.')
+        ? rawFileName.split('.').last.toLowerCase().trim()
+        : 'png';
+    final String rawMime =
+        AttachmentCompressionService.detectImageMime(rawBytes) ??
+        _resolveMimeType(rawExt);
 
-    final compressed = await AttachmentCompressionService.compressAttachment(
-      bytes: rawBytes,
-      filename: rawFileName,
-    );
-    final Uint8List fileBytes = compressed.bytes;
-    final String effectiveFileName = compressed.filename;
-    final rawExt = effectiveFileName.contains('.')
+    Uint8List fileBytes;
+    String effectiveFileName;
+    try {
+      final compressed = await AttachmentCompressionService.compressAttachment(
+        bytes: rawBytes,
+        filename: rawFileName,
+        mimeType: rawMime,
+      );
+      fileBytes = compressed.bytes;
+      effectiveFileName = compressed.filename;
+    } catch (compressError) {
+      debugPrint(
+        '[JournalRepository] Compression fallback to original: $compressError',
+      );
+      if (rawBytes.length > 10485760) rethrow;
+      fileBytes = rawBytes;
+      effectiveFileName = rawFileName;
+    }
+    final rawEffectiveExt = effectiveFileName.contains('.')
         ? effectiveFileName.split('.').last
         : 'webp';
-    final ext = rawExt.toLowerCase().trim();
+    String ext = rawEffectiveExt.toLowerCase().trim();
 
     if (SupabaseConfig.isConfigured) {
       try {
         final client = SupabaseConfig.client!;
-        final storagePath = '$currentUserId/$entryId/${const Uuid().v4()}.$ext';
-        final length = fileBytes.length;
+        String storagePath =
+            '$currentUserId/$entryId/${const Uuid().v4()}.$ext';
+        int length = fileBytes.length;
 
         if (length > 10485760) {
           throw ArgumentError('Attachment file size exceeds the 10 MB limit.');
         }
 
-        await client.storage
-            .from('journal-attachments')
-            .uploadBinary(
-              storagePath,
-              fileBytes,
-              fileOptions: FileOptions(
-                contentType: _resolveMimeType(ext),
-                cacheControl:
-                    SupabaseStorageEgress.journalAttachments.uploadCacheControl,
-                upsert: true,
-              ),
-            );
+        String mimeType = _resolveMimeType(ext);
+        try {
+          await client.storage
+              .from('journal-attachments')
+              .uploadBinary(
+                storagePath,
+                fileBytes,
+                fileOptions: FileOptions(
+                  contentType: mimeType,
+                  cacheControl: SupabaseStorageEgress
+                      .journalAttachments
+                      .uploadCacheControl,
+                  upsert: true,
+                ),
+              );
+        } on StorageException catch (storageErr) {
+          final String msg = storageErr.message.toLowerCase();
+          final bool mimeRejected =
+              mimeType == 'image/webp' &&
+              rawMime != 'image/webp' &&
+              rawBytes.length <= 10485760 &&
+              (msg.contains('mime') ||
+                  msg.contains('type') ||
+                  storageErr.statusCode == '415');
+          if (!mimeRejected) rethrow;
+          ext = rawExt;
+          mimeType = rawMime;
+          fileBytes = rawBytes;
+          length = rawBytes.length;
+          storagePath = '$currentUserId/$entryId/${const Uuid().v4()}.$ext';
+          await client.storage
+              .from('journal-attachments')
+              .uploadBinary(
+                storagePath,
+                fileBytes,
+                fileOptions: FileOptions(
+                  contentType: mimeType,
+                  cacheControl: SupabaseStorageEgress
+                      .journalAttachments
+                      .uploadCacheControl,
+                  upsert: true,
+                ),
+              );
+        }
 
         try {
           await client.from('journal_entry_attachments').insert({
@@ -1442,7 +1493,7 @@ class JournalRepositoryImpl implements JournalRepository {
             'user_id': currentUserId,
             'storage_path': storagePath,
             'filename': rawFileName,
-            'mime_type': _resolveMimeType(ext),
+            'mime_type': mimeType,
             'byte_size': length,
             'is_image': _isImageExtension(ext),
           });

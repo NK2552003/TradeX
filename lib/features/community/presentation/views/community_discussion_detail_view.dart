@@ -403,6 +403,48 @@ class _CommunityDiscussionDetailViewState
     }
   }
 
+  Future<void> _toggleAuthorOpenClosed(
+    CommunityDiscussion disc, {
+    required bool isAdmin,
+  }) async {
+    if (disc.isLocked && !isAdmin) {
+      UiToast.warning(
+        context,
+        title: 'Locked by moderator',
+        message: 'Moderator-locked threads can only be reopened by an admin.',
+      );
+      return;
+    }
+    final bool reopening = disc.isClosed || disc.isLocked;
+    final nextStatus = reopening
+        ? CommunityDiscussionStatus.open
+        : CommunityDiscussionStatus.closed;
+    try {
+      await widget.discussionsRepo.setDiscussionStatus(
+        discussionId: disc.id,
+        status: nextStatus,
+        actorUserId: widget.currentUser.id,
+        isAdmin: isAdmin,
+      );
+      if (!mounted) return;
+      UiToast.show(
+        context,
+        title: reopening ? 'Discussion reopened' : 'Discussion closed',
+        message: reopening
+            ? 'Traders can post replies and vote again.'
+            : 'New replies are paused. Existing answers remain visible.',
+        intent: reopening ? UiIntent.success : UiIntent.info,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      UiToast.error(
+        context,
+        title: 'Could not update status',
+        message: e.toString().replaceFirst('Bad state: ', ''),
+      );
+    }
+  }
+
   Future<void> _deleteDiscussion(CommunityDiscussion disc) async {
     final ok = await UiDialog.confirm(
       context,
@@ -1259,12 +1301,7 @@ class _CommunityDiscussionDetailViewState
                         ? Icons.lock_open_rounded
                         : Icons.archive_outlined,
                     onTap: () => unawaited(
-                      widget.discussionsRepo.setDiscussionStatus(
-                        discussionId: disc.id,
-                        status: disc.status == CommunityDiscussionStatus.closed
-                            ? CommunityDiscussionStatus.open
-                            : CommunityDiscussionStatus.closed,
-                      ),
+                      _toggleAuthorOpenClosed(disc, isAdmin: isAdmin),
                     ),
                   ),
                 if (!isAuthor)
@@ -1291,6 +1328,90 @@ class _CommunityDiscussionDetailViewState
             ),
           ],
         ),
+        // Prominent Author Controls Bar (Edit, Open/Close status, Delete)
+        if (canManageStatus) ...<Widget>[
+          UiGap.v(theme.spacing.sm),
+          UiCard(
+            key: const ValueKey<String>('discussion-author-controls-bar'),
+            variant: UiCardVariant.outlined,
+            padding: EdgeInsets.symmetric(
+              horizontal: context.sp(theme.spacing.sm),
+              vertical: context.sp(theme.spacing.xs + 2),
+            ),
+            child: Wrap(
+              spacing: context.sp(theme.spacing.xs),
+              runSpacing: context.sp(theme.spacing.xs),
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
+              children: <Widget>[
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      disc.status.icon,
+                      size: context.sz(16),
+                      color: disc.isClosed || disc.isLocked
+                          ? colors.warning
+                          : colors.bullish,
+                    ),
+                    UiGap.h(theme.spacing.xs),
+                    Text(
+                      disc.isLocked
+                          ? 'Locked by moderator'
+                          : (disc.isClosed
+                                ? 'Closed by author'
+                                : (disc.isAnswered
+                                      ? 'Open · Answered'
+                                      : 'Open for replies')),
+                      style: context.uiText.caption.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: colors.foreground,
+                      ),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: context.sp(theme.spacing.xs),
+                  runSpacing: context.sp(theme.spacing.xs),
+                  children: <Widget>[
+                    UiButton(
+                      key: const ValueKey<String>('author-edit-discussion-btn'),
+                      label: 'Edit',
+                      leadingIcon: Icons.edit_outlined,
+                      size: UiSize.xs,
+                      variant: UiVariant.outline,
+                      rounded: true,
+                      onPressed: () => unawaited(_editDiscussion(disc)),
+                    ),
+                    if (!disc.isLocked || isAdmin)
+                      UiButton(
+                        key: const ValueKey<String>(
+                          'author-toggle-status-discussion-btn',
+                        ),
+                        label: disc.isClosed || disc.isLocked
+                            ? 'Reopen'
+                            : 'Close Thread',
+                        leadingIcon: disc.isClosed || disc.isLocked
+                            ? Icons.lock_open_rounded
+                            : Icons.check_circle_outline_rounded,
+                        size: UiSize.xs,
+                        variant: disc.isClosed || disc.isLocked
+                            ? UiVariant.primary
+                            : UiVariant.soft,
+                        intent: disc.isClosed || disc.isLocked
+                            ? UiIntent.success
+                            : UiIntent.warning,
+                        rounded: true,
+                        onPressed: () => unawaited(
+                          _toggleAuthorOpenClosed(disc, isAdmin: isAdmin),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
         // Official Moderator Note Callout
         if (disc.moderationNote != null &&
             disc.moderationNote!.trim().isNotEmpty) ...<Widget>[
@@ -1947,6 +2068,19 @@ class _CommunityDiscussionDetailViewState
                 disc.lockReason ??
                 'New replies are disabled, while existing answers remain searchable.',
             intent: UiIntent.warning,
+            action: (disc.isClosed && !disc.isLocked && canManageStatus)
+                ? UiButton(
+                    key: const ValueKey<String>('reopen-closed-discussion-cta'),
+                    label: 'Reopen Discussion',
+                    leadingIcon: Icons.lock_open_rounded,
+                    size: UiSize.xs,
+                    variant: UiVariant.primary,
+                    rounded: true,
+                    onPressed: () => unawaited(
+                      _toggleAuthorOpenClosed(disc, isAdmin: isAdmin),
+                    ),
+                  )
+                : null,
           )
         else
           _buildReplyComposer(context, disc),

@@ -13,9 +13,11 @@ import 'package:alphajournal/core/config/supabase_config.dart';
 import 'package:alphajournal/core/config/supabase_storage_egress.dart';
 import 'package:alphajournal/features/strategies/data/strategies_repository.dart';
 import 'package:alphajournal/features/strategies/ui/strategy_detail_screen.dart';
+import 'package:alphajournal/core/data/app_entitlements.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
+import 'package:alphajournal/features/community/presentation/views/trader_connections_page.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_composer_card.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_design.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_space_history.dart';
@@ -187,6 +189,9 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
   bool? _livePublicStats;
   bool? _livePublicJournals;
   String? _liveSubscriptionTier;
+  DateTime? _liveSubscriptionExpiresAt;
+  DateTime? _liveBadgeRevokedAt;
+  String? _liveSubscriptionStatus;
   int _liveTotalTraders = 0;
   int _liveTotalJournals = 0;
   int _selectedFilterIndex = 0;
@@ -395,23 +400,35 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
           'avg_hold_duration, primary_market, top_strategy, risk_mantra, '
           'experience_level, trading_style, verified, subscription_tier, '
           'notification_settings, public_stats, public_journals, role, created_at';
+      const extendedProfileColumns =
+          '$profileColumns, subscription_expires_at, badge_revoked_at, subscription_status';
       Map<String, dynamic>? profileRow;
-      if (targetId.isNotEmpty) {
-        profileRow = await client
-            .from('profiles')
-            .select(profileColumns)
-            .eq('id', targetId)
-            .maybeSingle();
-      }
-      if (profileRow == null && cleanH.isNotEmpty) {
-        final rows = await client
-            .from('profiles')
-            .select(profileColumns)
-            .or('handle.eq.$cleanH,handle.eq.@$cleanH')
-            .limit(1);
-        if (rows.isNotEmpty) {
-          profileRow = rows.first;
+      Future<Map<String, dynamic>?> fetchProfileRow(String cols) async {
+        if (targetId.isNotEmpty) {
+          final byId = await client
+              .from('profiles')
+              .select(cols)
+              .eq('id', targetId)
+              .maybeSingle();
+          if (byId != null) return byId;
         }
+        if (cleanH.isNotEmpty) {
+          final rows = await client
+              .from('profiles')
+              .select(cols)
+              .or('handle.eq.$cleanH,handle.eq.@$cleanH')
+              .limit(1);
+          if (rows.isNotEmpty) {
+            return rows.first;
+          }
+        }
+        return null;
+      }
+
+      try {
+        profileRow = await fetchProfileRow(extendedProfileColumns);
+      } catch (_) {
+        profileRow = await fetchProfileRow(profileColumns);
       }
 
       final effectiveUserId = profileRow != null
@@ -491,6 +508,17 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
         }
         _liveVerified = profileRow['verified'] as bool?;
         _liveSubscriptionTier = profileRow['subscription_tier'] as String?;
+        final rawExpires = profileRow['subscription_expires_at']?.toString();
+        _liveSubscriptionExpiresAt = rawExpires != null
+            ? DateTime.tryParse(rawExpires)
+            : _liveSubscriptionExpiresAt;
+        final rawRevoked = profileRow['badge_revoked_at']?.toString();
+        _liveBadgeRevokedAt = rawRevoked != null
+            ? DateTime.tryParse(rawRevoked)
+            : _liveBadgeRevokedAt;
+        _liveSubscriptionStatus =
+            profileRow['subscription_status']?.toString() ??
+            _liveSubscriptionStatus;
         final notif = profileRow['notification_settings'] is Map
             ? Map<String, dynamic>.from(
                 profileRow['notification_settings'] as Map,
@@ -672,12 +700,15 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
     final UiTheme theme = context.ui;
     final isMobile = context.uiRes.isMobile;
     final bool isPublicView = widget.forceTraderView || !widget.isCurrentUser;
-    final bool isAffiliate =
-        !isPublicView && widget.userRole == UserRole.affiliate;
-    final bool isAdmin = !isPublicView && widget.userRole == UserRole.userAdmin;
+    final UserRole identityRole =
+        _liveRole ?? widget.author?.userRole ?? widget.userRole;
+    final bool isAffiliateIdentity = identityRole == UserRole.affiliate;
+    final bool isAdminIdentity = identityRole == UserRole.userAdmin;
+    final bool isAffiliate = !isPublicView && isAffiliateIdentity;
+    final bool isAdmin = !isPublicView && isAdminIdentity;
     final UserRole effectiveRole = isPublicView
         ? UserRole.customer
-        : (_liveRole ?? widget.userRole);
+        : identityRole;
 
     final String effectiveDisplayName = widget.displayName.trim().isNotEmpty
         ? widget.displayName.trim()
@@ -846,17 +877,35 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                                 ? widget.author!.tier.name
                                 : 'free'))));
     final String cleanSubTier = rawSubTier.toLowerCase().trim();
-    final AppTier resolvedProfileTier = AppTokens.parseTier(
+    final AppTier rawProfileTier = AppTokens.parseTier(
       cleanSubTier,
-      fallback: widget.author?.effectiveTier ?? AppTier.free,
+      fallback: widget.author?.rawEffectiveTier ?? AppTier.free,
+    );
+    final DateTime? effectiveSubExpiresAt =
+        _liveSubscriptionExpiresAt ?? widget.author?.subscriptionExpiresAt;
+    final DateTime? effectiveBadgeRevokedAt =
+        _liveBadgeRevokedAt ?? widget.author?.badgeRevokedAt;
+    final String? effectiveSubStatus =
+        _liveSubscriptionStatus ?? widget.author?.subscriptionStatus;
+
+    final AppTier resolvedProfileTier =
+        SubscriptionBadgePolicy.resolveEffectiveTier(
+          role: identityRole,
+          rawTier: rawProfileTier,
+          subscriptionExpiresAt: effectiveSubExpiresAt,
+          badgeRevokedAt: effectiveBadgeRevokedAt,
+          subscriptionStatus: effectiveSubStatus,
+        );
+
+    final bool effectiveVerified = SubscriptionBadgePolicy.isVerifiedBadgeActive(
+      role: identityRole,
+      rawTier: rawProfileTier,
+      subscriptionExpiresAt: effectiveSubExpiresAt,
+      badgeRevokedAt: effectiveBadgeRevokedAt,
+      subscriptionStatus: effectiveSubStatus,
     );
 
-    final bool effectiveVerified =
-        (!isAdmin) &&
-        (effectiveRole != UserRole.customer ||
-            resolvedProfileTier != AppTier.free);
-
-    final Color verifiedColor = switch (effectiveRole) {
+    final Color verifiedColor = switch (identityRole) {
       UserRole.customer => AppTokens.verifiedTickColor(
         resolvedProfileTier,
         freeFallback: theme.colors.foregroundMuted,
@@ -865,34 +914,24 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
       UserRole.userAdmin => theme.colors.destructive,
     };
 
-    final String roleBadgeText = switch (effectiveRole) {
-      UserRole.userAdmin => 'DESK SUPERADMIN · ROOT',
+    final String roleBadgeText = switch (identityRole) {
+      UserRole.userAdmin =>
+        isAdmin ? 'DESK SUPERADMIN · ROOT' : 'DESK SUPERADMIN',
       UserRole.affiliate => 'OFFICIAL PARTNER',
-      UserRole.customer => switch (cleanSubTier) {
-        'enterprise' => 'ENTERPRISE PLAN',
-        'pro' => 'PRO TRADER',
-        'premium' => 'PREMIUM PLAN',
-        'basic' || 'starter' => 'BASIC PLAN',
-        'free' || _ => switch (widget.author?.tier) {
-          AppTier.enterprise => 'ENTERPRISE PLAN',
-          AppTier.premium => 'BASIC PLAN',
-          _ => 'FREE PLAN',
-        },
+      UserRole.customer => switch (resolvedProfileTier) {
+        AppTier.enterprise => 'PRO PLAN',
+        AppTier.premium => 'BASIC PLAN',
+        AppTier.free => 'FREE PLAN',
       },
     };
 
-    final UiIntent roleBadgeIntent = switch (effectiveRole) {
+    final UiIntent roleBadgeIntent = switch (identityRole) {
       UserRole.userAdmin => UiIntent.danger,
       UserRole.affiliate => UiIntent.warning,
-      UserRole.customer => switch (cleanSubTier) {
-        'enterprise' => UiIntent.success,
-        'pro' || 'premium' => UiIntent.primary,
-        'basic' || 'starter' => UiIntent.info,
-        'free' || _ => switch (widget.author?.tier) {
-          AppTier.enterprise => UiIntent.success,
-          AppTier.premium => UiIntent.primary,
-          _ => UiIntent.neutral,
-        },
+      UserRole.customer => switch (resolvedProfileTier) {
+        AppTier.enterprise => UiIntent.success,
+        AppTier.premium => UiIntent.primary,
+        AppTier.free => UiIntent.neutral,
       },
     };
 
@@ -1211,78 +1250,84 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                             ),
                           ),
 
-                          // Top-right Action Buttons
+                          // Top-right Action Buttons (single aligned row alongside Share & Message)
                           Align(
                             alignment: Alignment.centerRight,
                             child: Padding(
                               padding: EdgeInsets.only(
                                 top: context.sp(theme.spacing.sm),
                                 bottom: context.sp(theme.spacing.xs),
-                                left: context.sz(isMobile ? 84 : 108),
+                                left: context.sz(isMobile ? 76 : 108),
                               ),
-                              child: Wrap(
-                                alignment: WrapAlignment.end,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                spacing: context.sp(theme.spacing.xs),
-                                runSpacing: context.sp(theme.spacing.xs),
-                                children: <Widget>[
-                                  if (isAdmin) ...[
-                                    UiButton(
-                                      label: 'Root Terminal',
-                                      leadingIcon: Icons.terminal_rounded,
-                                      variant: UiVariant.primary,
-                                      intent: UiIntent.danger,
-                                      size: UiSize.md,
-                                      expandOnMobile: false,
-                                      onPressed: () {
-                                        UiToast.show(
-                                          context,
-                                          title: 'Admin Terminal',
-                                          message:
-                                              'Initializing root administrative session with Level 5 clearance...',
-                                          intent: UiIntent.danger,
-                                        );
-                                      },
-                                    ),
-                                    UiIconButton(
-                                      icon: Icons.crisis_alert_rounded,
-                                      tooltip: 'Emergency Killswitch',
-                                      variant: UiVariant.outline,
-                                      size: UiSize.md,
-                                      onPressed: () {
-                                        UiToast.show(
-                                          context,
-                                          title: 'Killswitch Armed',
-                                          message:
-                                              'Global trade matching and margin engines are nominal.',
-                                          intent: UiIntent.warning,
-                                        );
-                                      },
-                                    ),
-                                    UiIconButton(
-                                      icon: Icons.tune_rounded,
-                                      tooltip: 'Risk Governance Config',
-                                      variant: UiVariant.outline,
-                                      size: UiSize.md,
-                                      onPressed: () {
-                                        UiToast.show(
-                                          context,
-                                          title: 'Risk Config',
-                                          message:
-                                              'Opening institutional risk parameters panel.',
-                                          intent: UiIntent.info,
-                                        );
-                                      },
-                                    ),
-                                  ] else ...[
-                                    UiIconButton(
-                                      icon: Icons.share_outlined,
-                                      tooltip: isAffiliate
-                                          ? 'Share Referral Link'
-                                          : 'Share Profile',
-                                      variant: UiVariant.outline,
-                                      size: UiSize.md,
-                                      onPressed: () {
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerRight,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: <Widget>[
+                                    if (isAdmin) ...[
+                                      UiButton(
+                                        label: 'Root Terminal',
+                                        leadingIcon: Icons.terminal_rounded,
+                                        variant: UiVariant.primary,
+                                        intent: UiIntent.danger,
+                                        size: isMobile ? UiSize.sm : UiSize.md,
+                                        expandOnMobile: false,
+                                        onPressed: () {
+                                          UiToast.show(
+                                            context,
+                                            title: 'Admin Terminal',
+                                            message:
+                                                'Initializing root administrative session with Level 5 clearance...',
+                                            intent: UiIntent.danger,
+                                          );
+                                        },
+                                      ),
+                                      SizedBox(width: context.sp(theme.spacing.xs)),
+                                      UiIconButton(
+                                        icon: Icons.crisis_alert_rounded,
+                                        tooltip: 'Emergency Killswitch',
+                                        variant: UiVariant.outline,
+                                        rounded: true,
+                                        size: isMobile ? UiSize.sm : UiSize.md,
+                                        onPressed: () {
+                                          UiToast.show(
+                                            context,
+                                            title: 'Killswitch Armed',
+                                            message:
+                                                'Global trade matching and margin engines are nominal.',
+                                            intent: UiIntent.warning,
+                                          );
+                                        },
+                                      ),
+                                      SizedBox(width: context.sp(theme.spacing.xs)),
+                                      UiIconButton(
+                                        icon: Icons.tune_rounded,
+                                        tooltip: 'Risk Governance Config',
+                                        variant: UiVariant.outline,
+                                        rounded: true,
+                                        size: isMobile ? UiSize.sm : UiSize.md,
+                                        onPressed: () {
+                                          UiToast.show(
+                                            context,
+                                            title: 'Risk Config',
+                                            message:
+                                                'Opening institutional risk parameters panel.',
+                                            intent: UiIntent.info,
+                                          );
+                                        },
+                                      ),
+                                    ] else ...[
+                                      UiIconButton(
+                                        icon: Icons.share_outlined,
+                                        tooltip: isAffiliate
+                                            ? 'Share Referral Link'
+                                            : 'Share Profile',
+                                        variant: UiVariant.outline,
+                                        rounded: true,
+                                        size: isMobile ? UiSize.sm : UiSize.md,
+                                        onPressed: () {
                                         final link = isAffiliate
                                             ? AppShareLinks.referral(
                                                 widget.referralCode ??
@@ -1307,20 +1352,25 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                                       },
                                     ),
                                     if (isViewingSelf &&
-                                        widget.onEditProfile != null)
+                                        widget.onEditProfile != null) ...[
+                                      SizedBox(width: context.sp(theme.spacing.xs)),
                                       UiButton(
                                         label: 'Edit Profile',
                                         leadingIcon: Icons.edit_outlined,
                                         variant: UiVariant.outline,
-                                        size: UiSize.md,
+                                        rounded: true,
+                                        size: isMobile ? UiSize.sm : UiSize.md,
                                         onPressed: widget.onEditProfile,
                                       ),
+                                    ],
                                     if (!isViewingSelf) ...[
+                                      SizedBox(width: context.sp(theme.spacing.xs)),
                                       UiIconButton(
                                         icon: Icons.mail_outline_rounded,
                                         tooltip: 'Direct Message',
                                         variant: UiVariant.outline,
-                                        size: UiSize.md,
+                                        rounded: true,
+                                        size: isMobile ? UiSize.sm : UiSize.md,
                                         onPressed: () {
                                           final AppTrader peer = AppTrader(
                                             id: targetAuthorId.isNotEmpty
@@ -1403,140 +1453,178 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                                           }
                                         },
                                       ),
-                                      UiIconButton(
-                                        icon: _isFollowing
-                                            ? Icons.check_rounded
-                                            : (isAffiliate
-                                                  ? Icons.stars_rounded
-                                                  : Icons
-                                                        .person_add_alt_1_rounded),
-                                        variant: _isFollowing
-                                            ? UiVariant.outline
-                                            : UiVariant.primary,
-                                        intent: isAffiliate
-                                            ? UiIntent.warning
-                                            : UiIntent.primary,
-                                        size: UiSize.md,
-                                        tooltip: isAffiliate
-                                            ? (_isFollowing
-                                                  ? 'Subscribed to @$_cleanHandle'
-                                                  : 'Subscribe to @$_cleanHandle')
-                                            : (_isFollowing
-                                                  ? 'Following @$_cleanHandle'
-                                                  : 'Follow @$_cleanHandle'),
-                                        onPressed: () async {
-                                          setState(() {
-                                            _isFollowing = !_isFollowing;
-                                            if (_isFollowing) {
-                                              _liveFollowers++;
-                                            } else {
-                                              if (_liveFollowers > 0) {
-                                                _liveFollowers--;
-                                              }
-                                            }
-                                          });
-
+                                      SizedBox(width: context.sp(theme.spacing.xs)),
+                                      Builder(
+                                        builder: (btnCtx) {
                                           final targetTid =
                                               targetAuthorId.isNotEmpty
                                               ? targetAuthorId
                                               : (widget.author?.id ?? '');
-                                          if (widget.repository != null &&
-                                              targetTid.isNotEmpty) {
-                                            widget.repository!.toggleFollow(
-                                              targetTid,
-                                            );
-                                          } else if (SupabaseConfig
-                                                  .isConfigured &&
-                                              targetTid.isNotEmpty) {
-                                            try {
-                                              final client =
-                                                  SupabaseConfig.client!;
-                                              final curUid =
-                                                  client.auth.currentUser?.id;
-                                              if (curUid != null &&
-                                                  curUid.isNotEmpty) {
-                                                if (_isFollowing) {
-                                                  await client
-                                                      .from('community_follows')
-                                                      .insert({
-                                                        'follower_id': curUid,
-                                                        'following_id':
-                                                            targetTid,
-                                                      });
-                                                } else {
-                                                  await client
-                                                      .from('community_follows')
-                                                      .delete()
-                                                      .eq('follower_id', curUid)
-                                                      .eq(
-                                                        'following_id',
-                                                        targetTid,
-                                                      );
-                                                }
+
+                                          Future<void> toggleProfileFollow() async {
+                                            setState(() {
+                                              _isFollowing = !_isFollowing;
+                                              if (_isFollowing) {
+                                                _liveFollowers++;
+                                              } else if (_liveFollowers > 0) {
+                                                _liveFollowers--;
                                               }
-                                            } catch (e) {
-                                              debugPrint(
-                                                '[TraderProfilePreviewPage] toggleFollow error: $e',
-                                              );
+                                            });
+
+                                            if (widget.repository != null &&
+                                                targetTid.isNotEmpty) {
+                                              await widget.repository!
+                                                  .toggleFollow(targetTid);
+                                            } else if (SupabaseConfig
+                                                    .isConfigured &&
+                                                targetTid.isNotEmpty) {
+                                              try {
+                                                final client =
+                                                    SupabaseConfig.client!;
+                                                final curUid =
+                                                    client.auth.currentUser?.id;
+                                                if (curUid != null &&
+                                                    curUid.isNotEmpty) {
+                                                  if (_isFollowing) {
+                                                    await client
+                                                        .from(
+                                                          'community_follows',
+                                                        )
+                                                        .insert({
+                                                          'follower_id': curUid,
+                                                          'following_id':
+                                                              targetTid,
+                                                        });
+                                                  } else {
+                                                    await client
+                                                        .from(
+                                                          'community_follows',
+                                                        )
+                                                        .delete()
+                                                        .eq(
+                                                          'follower_id',
+                                                          curUid,
+                                                        )
+                                                        .eq(
+                                                          'following_id',
+                                                          targetTid,
+                                                        );
+                                                  }
+                                                }
+                                              } catch (e) {
+                                                debugPrint(
+                                                  '[TraderProfilePreviewPage] toggleFollow error: $e',
+                                                );
+                                              }
                                             }
+
+                                            if (!mounted || !context.mounted) {
+                                              return;
+                                            }
+                                            UiToast.show(
+                                              context,
+                                              title: _isFollowing
+                                                  ? (isAffiliate
+                                                        ? 'Subscribed to @$_cleanHandle'
+                                                        : 'Following @$_cleanHandle')
+                                                  : (isAffiliate
+                                                        ? 'Unsubscribed from @$_cleanHandle'
+                                                        : 'Unfollowed @$_cleanHandle'),
+                                              message: _isFollowing
+                                                  ? (isAffiliate
+                                                        ? 'You will receive creator playbooks and updates.'
+                                                        : 'Now following @$_cleanHandle.')
+                                                  : 'You have unfollowed @$_cleanHandle.',
+                                              intent: _isFollowing
+                                                  ? UiIntent.success
+                                                  : UiIntent.neutral,
+                                            );
                                           }
 
-                                          if (!mounted || !context.mounted) {
-                                            return;
-                                          }
-                                          UiToast.show(
-                                            context,
-                                            title: _isFollowing
-                                                ? (isAffiliate
-                                                      ? 'Subscribed to @$_cleanHandle'
-                                                      : 'Following @$_cleanHandle')
-                                                : (isAffiliate
-                                                      ? 'Unsubscribed from @$_cleanHandle'
-                                                      : 'Unfollowed @$_cleanHandle'),
-                                            message: _isFollowing
-                                                ? (isAffiliate
-                                                      ? 'You will receive creator playbooks and updates.'
-                                                      : 'Now following @$_cleanHandle.')
-                                                : 'You have unfollowed @$_cleanHandle.',
-                                            intent: _isFollowing
-                                                ? UiIntent.success
-                                                : UiIntent.neutral,
-                                          );
-                                        },
-                                      ),
-                                      if (_isFollowing &&
-                                          widget.repository != null &&
-                                          (targetAuthorId.isNotEmpty ||
-                                              (widget.author?.id.isNotEmpty ??
-                                                  false))) ...[
-                                        SizedBox(
-                                          width: context.sp(theme.spacing.xs),
-                                        ),
-                                        ListenableBuilder(
-                                          listenable: widget.repository!,
-                                          builder: (ctx, _) {
-                                            final tid = targetAuthorId.isNotEmpty
-                                                ? targetAuthorId
-                                                : widget.author!.id;
-                                            final pref = widget.repository!
-                                                .traderNotifyPreferenceFor(
-                                                  tid,
+                                          Future<void> openBellSheet() async {
+                                            if (widget.repository == null ||
+                                                targetTid.isEmpty) {
+                                              return;
+                                            }
+                                            final loaded = await widget
+                                                .repository!
+                                                .loadTraderNotifyPreference(
+                                                  targetTid,
                                                   displayName:
-                                                      widget.author?.displayName ??
+                                                      widget
+                                                          .author
+                                                          ?.displayName ??
                                                       _cleanHandle,
                                                   handle: _cleanHandle,
                                                   avatarUrl:
                                                       widget.author?.avatarUrl,
                                                 );
-                                            return AppTraderNotifyBellButton(
+                                            if (!btnCtx.mounted) return;
+                                            await AppTraderNotifySheet.show(
+                                              btnCtx,
+                                              initial: loaded,
+                                              pushDisabledHint:
+                                                  PushService.instance
+                                                      .isConfigured &&
+                                                  PushService.instance.status !=
+                                                      'subscribed',
+                                              onEnablePush:
+                                                  PushService.instance.enable,
+                                              onSave: widget.repository!
+                                                  .setTraderNotifyPreference,
+                                              onUnfollow: toggleProfileFollow,
+                                              unfollowLabel: isAffiliate
+                                                  ? 'Unsubscribe from @$_cleanHandle'
+                                                  : 'Unfollow @$_cleanHandle',
+                                            );
+                                          }
+
+                                          Widget buildSplit(
+                                            TraderNotifyPreference? pref,
+                                          ) {
+                                            return AppFollowBellSplitButton(
+                                              isFollowing: _isFollowing,
+                                              handleLabel: '@$_cleanHandle',
+                                              followLabel: isAffiliate
+                                                  ? 'Subscribe'
+                                                  : 'Follow',
+                                              followingLabel: isAffiliate
+                                                  ? 'Subscribed'
+                                                  : 'Following',
+                                              followIcon: isAffiliate
+                                                  ? Icons.stars_rounded
+                                                  : Icons
+                                                        .person_add_alt_1_rounded,
+                                              followingIcon: isAffiliate
+                                                  ? Icons.stars_rounded
+                                                  : Icons.how_to_reg_rounded,
+                                              intent: isAffiliate
+                                                  ? UiIntent.warning
+                                                  : UiIntent.primary,
+                                              size: isMobile
+                                                  ? UiSize.sm
+                                                  : UiSize.md,
+                                              iconOnlyOnMobile: true,
                                               preference: pref,
-                                              size: UiSize.sm,
-                                              onPressed: () async {
-                                                final loaded = await widget
-                                                    .repository!
-                                                    .loadTraderNotifyPreference(
-                                                      tid,
-                                                      displayName: widget
+                                              onFollowTap: toggleProfileFollow,
+                                              onNotifyTap:
+                                                  widget.repository != null &&
+                                                      targetTid.isNotEmpty
+                                                  ? openBellSheet
+                                                  : null,
+                                            );
+                                          }
+
+                                          if (widget.repository != null &&
+                                              targetTid.isNotEmpty) {
+                                            return ListenableBuilder(
+                                              listenable: widget.repository!,
+                                              builder: (_, _) {
+                                                final pref = widget.repository!
+                                                    .traderNotifyPreferenceFor(
+                                                      targetTid,
+                                                      displayName:
+                                                          widget
                                                               .author
                                                               ?.displayName ??
                                                           _cleanHandle,
@@ -1545,30 +1633,18 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                                                           .author
                                                           ?.avatarUrl,
                                                     );
-                                                if (!ctx.mounted) return;
-                                                await AppTraderNotifySheet.show(
-                                                  ctx,
-                                                  initial: loaded,
-                                                  pushDisabledHint:
-                                                      PushService.instance
-                                                          .isConfigured &&
-                                                      PushService.instance
-                                                              .status !=
-                                                          'subscribed',
-                                                  onEnablePush: PushService
-                                                      .instance.enable,
-                                                  onSave: widget.repository!
-                                                      .setTraderNotifyPreference,
-                                                );
+                                                return buildSplit(pref);
                                               },
                                             );
-                                          },
-                                        ),
-                                      ],
+                                          }
+                                          return buildSplit(null);
+                                        },
+                                      ),
                                     ],
                                   ],
                                 ],
                               ),
+                            ),
                             ),
                           ),
                         ],
@@ -1605,11 +1681,11 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                                   fontSize: context.fs(isMobile ? 18 : 22),
                                 ),
                               ),
-                              if (isAdmin || effectiveVerified)
+                              if (isAdminIdentity || effectiveVerified)
                                 UiTooltip(
-                                  message: isAdmin
+                                  message: isAdminIdentity
                                       ? 'Desk Superadmin (Root Clearance)'
-                                      : (isAffiliate
+                                      : (isAffiliateIdentity
                                             ? 'Verified Affiliate Partner'
                                             : 'Verified market participant'),
                                   child: Icon(
@@ -1623,7 +1699,9 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                               UiBadge(
                                 label: roleBadgeText,
                                 intent: roleBadgeIntent,
-                                variant: UiBadgeVariant.soft,
+                                variant: isAdminIdentity
+                                    ? UiBadgeVariant.solid
+                                    : UiBadgeVariant.soft,
                                 size: UiSize.xs,
                               ),
                               if (effectiveStyle != null &&
@@ -1632,8 +1710,8 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                                     effectiveStyle,
                                     effectiveStrategy,
                                   ) &&
-                                  !isAdmin &&
-                                  !isAffiliate)
+                                  !isAdminIdentity &&
+                                  !isAffiliateIdentity)
                                 UiBadge(
                                   label: effectiveStyle,
                                   intent: UiIntent.success,
@@ -1840,12 +1918,60 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                                               effectiveFollowers,
                                             ),
                                             label: 'Followers',
+                                            onTap: targetAuthorId.isEmpty
+                                                ? null
+                                                : () => TraderConnectionsPage.show(
+                                                    context,
+                                                    profileUserId:
+                                                        targetAuthorId,
+                                                    displayName:
+                                                        effectiveDisplayName,
+                                                    handle: _cleanHandle,
+                                                    repository:
+                                                        widget.repository ??
+                                                        CommunityRepository
+                                                            .instance,
+                                                    isCurrentUser:
+                                                        isViewingSelf,
+                                                    initialTab:
+                                                        TraderConnectionsTab
+                                                            .followers,
+                                                    followersCount:
+                                                        effectiveFollowers,
+                                                    followingCount:
+                                                        effectiveFollowing,
+                                                    onOpenRef: widget.onOpenRef,
+                                                  ),
                                           ),
                                           _SocialStat(
                                             count: _formatCount(
                                               effectiveFollowing,
                                             ),
                                             label: 'Following',
+                                            onTap: targetAuthorId.isEmpty
+                                                ? null
+                                                : () => TraderConnectionsPage.show(
+                                                    context,
+                                                    profileUserId:
+                                                        targetAuthorId,
+                                                    displayName:
+                                                        effectiveDisplayName,
+                                                    handle: _cleanHandle,
+                                                    repository:
+                                                        widget.repository ??
+                                                        CommunityRepository
+                                                            .instance,
+                                                    isCurrentUser:
+                                                        isViewingSelf,
+                                                    initialTab:
+                                                        TraderConnectionsTab
+                                                            .following,
+                                                    followersCount:
+                                                        effectiveFollowers,
+                                                    followingCount:
+                                                        effectiveFollowing,
+                                                    onOpenRef: widget.onOpenRef,
+                                                  ),
                                           ),
                                           _SocialStat(
                                             count: _formatCount(effectivePosts),
@@ -1868,12 +1994,60 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                                               effectiveFollowing,
                                             ),
                                             label: 'Following',
+                                            onTap: targetAuthorId.isEmpty
+                                                ? null
+                                                : () => TraderConnectionsPage.show(
+                                                    context,
+                                                    profileUserId:
+                                                        targetAuthorId,
+                                                    displayName:
+                                                        effectiveDisplayName,
+                                                    handle: _cleanHandle,
+                                                    repository:
+                                                        widget.repository ??
+                                                        CommunityRepository
+                                                            .instance,
+                                                    isCurrentUser:
+                                                        isViewingSelf,
+                                                    initialTab:
+                                                        TraderConnectionsTab
+                                                            .following,
+                                                    followersCount:
+                                                        effectiveFollowers,
+                                                    followingCount:
+                                                        effectiveFollowing,
+                                                    onOpenRef: widget.onOpenRef,
+                                                  ),
                                           ),
                                           _SocialStat(
                                             count: _formatCount(
                                               effectiveFollowers,
                                             ),
                                             label: 'Followers',
+                                            onTap: targetAuthorId.isEmpty
+                                                ? null
+                                                : () => TraderConnectionsPage.show(
+                                                    context,
+                                                    profileUserId:
+                                                        targetAuthorId,
+                                                    displayName:
+                                                        effectiveDisplayName,
+                                                    handle: _cleanHandle,
+                                                    repository:
+                                                        widget.repository ??
+                                                        CommunityRepository
+                                                            .instance,
+                                                    isCurrentUser:
+                                                        isViewingSelf,
+                                                    initialTab:
+                                                        TraderConnectionsTab
+                                                            .followers,
+                                                    followersCount:
+                                                        effectiveFollowers,
+                                                    followingCount:
+                                                        effectiveFollowing,
+                                                    onOpenRef: widget.onOpenRef,
+                                                  ),
                                           ),
                                           _SocialStat(
                                             count: _formatCount(effectivePosts),
@@ -2414,13 +2588,17 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
         }
 
         if (isMobile) {
-          // On mobile screens, scroll edge-to-edge directly behind the floating
-          // translucent header and bottom dock without clipping or container box.
-          return SingleChildScrollView(
-            key: const ValueKey<String>('community-profile-scroll-frame'),
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: EdgeInsets.only(top: topInset, bottom: bottomInset),
-            child: profileContent,
+          // On mobile screens, paint an opaque theme background so modal
+          // profile sheets and pushed views never bleed through to routes
+          // underneath while still scrolling edge-to-edge cleanly.
+          return ColoredBox(
+            color: theme.colors.background,
+            child: SingleChildScrollView(
+              key: const ValueKey<String>('community-profile-scroll-frame'),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: EdgeInsets.only(top: topInset, bottom: bottomInset),
+              child: profileContent,
+            ),
           );
         }
 
@@ -2865,32 +3043,62 @@ class _MetaItem extends StatelessWidget {
 }
 
 class _SocialStat extends StatelessWidget {
-  const _SocialStat({required this.count, required this.label});
+  const _SocialStat({required this.count, required this.label, this.onTap});
 
   final String count;
   final String label;
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Row(
-    mainAxisSize: MainAxisSize.min,
-    children: <Widget>[
-      Text(
-        count,
-        style: context.uiText.bodyStrong.copyWith(fontWeight: FontWeight.w700),
-      ),
-      const SizedBox(width: 4),
-      Flexible(
-        child: Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: context.uiText.caption.copyWith(
-            color: context.ui.colors.foregroundMuted,
+  Widget build(BuildContext context) {
+    final theme = context.ui;
+    final Widget row = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(
+          count,
+          style: context.uiText.bodyStrong.copyWith(fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: context.uiText.caption.copyWith(
+              color: theme.colors.foregroundMuted,
+              decoration: onTap != null ? TextDecoration.none : null,
+            ),
+          ),
+        ),
+      ],
+    );
+
+    if (onTap == null) return row;
+
+    return Semantics(
+      button: true,
+      label: 'View $count $label',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: context.radius(theme.radii.sm),
+          hoverColor: theme.colors.surfaceHover,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 36),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: context.sp(theme.spacing.xxs),
+                vertical: context.sp(theme.spacing.xxs),
+              ),
+              child: row,
+            ),
           ),
         ),
       ),
-    ],
-  );
+    );
+  }
 }
 
 class _KpiPill extends StatelessWidget {

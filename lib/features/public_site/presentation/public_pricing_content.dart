@@ -298,7 +298,7 @@ class PublicPricingContent extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: context.uiText.heading.copyWith(
-                    fontSize: 16,
+                    fontSize: context.fs(16),
                     fontWeight: FontWeight.w600,
                     color: colors.foreground,
                   ),
@@ -328,7 +328,7 @@ class PublicPricingContent extends StatelessWidget {
                     plan.priceLabel(isAnnual: annual),
                     maxLines: 1,
                     style: context.uiText.display.copyWith(
-                      fontSize: 32,
+                      fontSize: context.fs(32),
                       fontWeight: FontWeight.w700,
                       letterSpacing: -0.8,
                       color: colors.foreground,
@@ -340,7 +340,7 @@ class PublicPricingContent extends StatelessWidget {
               Text(
                 '/month',
                 style: context.uiText.caption.copyWith(
-                  fontSize: 12,
+                  fontSize: context.fs(12),
                   color: colors.foregroundSubtle,
                 ),
               ),
@@ -350,7 +350,7 @@ class PublicPricingContent extends StatelessWidget {
           Text(
             billingCaption,
             style: context.uiText.caption.copyWith(
-              fontSize: 11.5,
+              fontSize: context.fs(11.5),
               color: annual && plan.monthlyAmount > 0
                   ? colors.bullish
                   : colors.foregroundSubtle,
@@ -370,7 +370,7 @@ class PublicPricingContent extends StatelessWidget {
           Text(
             introLine,
             style: context.uiText.caption.copyWith(
-              fontSize: 12,
+              fontSize: context.fs(12),
               color: colors.foregroundMuted,
             ),
           ),
@@ -380,7 +380,7 @@ class PublicPricingContent extends StatelessWidget {
             Text(
               sections[s].heading,
               style: context.uiText.caption.copyWith(
-                fontSize: 11.5,
+                fontSize: context.fs(11.5),
                 fontWeight: FontWeight.w600,
                 color: colors.foregroundSubtle,
               ),
@@ -407,7 +407,7 @@ class PublicPricingContent extends StatelessWidget {
                       child: Text(
                         item.label,
                         style: context.uiText.caption.copyWith(
-                          fontSize: 12.5,
+                          fontSize: context.fs(12.5),
                           color: colors.foreground,
                           height: 1.32,
                         ),
@@ -469,7 +469,7 @@ class PublicPricingContent extends StatelessWidget {
                 Text(
                   'AlphaJournal',
                   style: context.uiText.caption.copyWith(
-                    fontSize: 12,
+                    fontSize: context.fs(12),
                     fontWeight: FontWeight.w700,
                     color: colors.foreground,
                   ),
@@ -483,7 +483,7 @@ class PublicPricingContent extends StatelessWidget {
           titleText,
           textAlign: TextAlign.center,
           style: context.uiText.display.copyWith(
-            fontSize: compact ? 24 : 32,
+            fontSize: context.fs(compact ? 24 : 32),
             fontWeight: FontWeight.w700,
             letterSpacing: -0.6,
             color: colors.foreground,
@@ -498,7 +498,7 @@ class PublicPricingContent extends StatelessWidget {
               textAlign: TextAlign.center,
               style: context.uiText.body.copyWith(
                 color: colors.foregroundMuted,
-                fontSize: 13.5,
+                fontSize: context.fs(13.5),
                 height: 1.45,
               ),
             ),
@@ -567,7 +567,7 @@ class PublicPricingContent extends StatelessWidget {
                       child: Text(
                         monthlyLabel,
                         style: context.uiText.bodyStrong.copyWith(
-                          fontSize: 12.5,
+                          fontSize: context.fs(12.5),
                           color: !annual
                               ? colors.onPrimary
                               : colors.foregroundMuted,
@@ -617,7 +617,7 @@ class PublicPricingContent extends StatelessWidget {
                           Text(
                             annualLabel,
                             style: context.uiText.bodyStrong.copyWith(
-                              fontSize: 12.5,
+                              fontSize: context.fs(12.5),
                               color: annual
                                   ? colors.onPrimary
                                   : colors.foregroundMuted,
@@ -680,7 +680,7 @@ class PublicPricingContent extends StatelessWidget {
                 ? catalogue.text('matrix')
                 : 'Compare features across plans',
             textAlign: TextAlign.center,
-            style: context.uiText.heading.copyWith(fontSize: compact ? 20 : 24),
+            style: context.uiText.heading.copyWith(fontSize: context.fs(compact ? 20 : 24)),
           ),
           for (final category in catalogue.categories) ...[
             UiGap.v(theme.spacing.md),
@@ -747,7 +747,7 @@ class PublicPricingContent extends StatelessWidget {
                   : 'Frequently Asked Questions',
               textAlign: TextAlign.center,
               style: context.uiText.heading.copyWith(
-                fontSize: compact ? 20 : 24,
+                fontSize: context.fs(compact ? 20 : 24),
               ),
             ),
             UiGap.v(theme.spacing.md),
@@ -838,7 +838,7 @@ class _PublicPricingCtaButtonState extends State<_PublicPricingCtaButton> {
               widget.label,
               maxLines: 1,
               style: context.uiText.body.copyWith(
-                fontSize: 13.5,
+                fontSize: context.fs(13.5),
                 fontWeight: FontWeight.w600,
                 color: textColor,
               ),

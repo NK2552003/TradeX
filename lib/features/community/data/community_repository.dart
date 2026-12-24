@@ -327,11 +327,15 @@ class CommunityRepository extends ChangeNotifier {
   }
 
   /// Creates or fetches an existing Community Topic (and auto-joins the creator).
+  /// When [linkedStrategyId] is supplied or [isStrategyTopic] is true, links
+  /// the topic hub to the trader's strategy playbook.
   Future<CommunityTopic> createOrGetTopic({
     required String name,
     String emoji = '💬',
     String description = '',
     String category = 'markets',
+    String? linkedStrategyId,
+    bool isStrategyTopic = false,
   }) async {
     final String cleanName = name.trim();
     if (cleanName.length < 2 || cleanName.length > 48) {
@@ -341,7 +345,15 @@ class CommunityRepository extends ChangeNotifier {
     final String cleanEmoji = emoji.trim().isEmpty ? '💬' : emoji.trim();
     final String cleanDesc = description.trim();
     final String cleanCategory =
-        category.trim().isEmpty ? 'markets' : category.trim();
+        category.trim().isEmpty
+            ? (isStrategyTopic ? 'strategies' : 'markets')
+            : category.trim();
+    final String? cleanStrategyId =
+        linkedStrategyId != null && linkedStrategyId.trim().isNotEmpty
+            ? linkedStrategyId.trim()
+            : null;
+    final bool effectiveStrategyTopic =
+        isStrategyTopic || cleanStrategyId != null;
 
     CommunityTopic result = CommunityTopic(
       slug: slug,
@@ -351,6 +363,8 @@ class CommunityRepository extends ChangeNotifier {
       category: cleanCategory,
       membersCount: 1,
       isJoined: true,
+      linkedStrategyId: cleanStrategyId,
+      isStrategyTopic: effectiveStrategyTopic,
     );
 
     if (SupabaseConfig.isConfigured) {
@@ -360,15 +374,42 @@ class CommunityRepository extends ChangeNotifier {
         throw StateError('Sign in to create a topic.');
       }
       try {
-        final dynamic rpcRes = await client.rpc(
-          'create_or_get_community_topic',
-          params: <String, dynamic>{
-            'p_name': cleanName,
-            'p_emoji': cleanEmoji,
-            'p_description': cleanDesc,
-            'p_category': cleanCategory,
-          },
-        );
+        dynamic rpcRes;
+        if (effectiveStrategyTopic) {
+          try {
+            rpcRes = await client.rpc(
+              'create_community_strategy_topic',
+              params: <String, dynamic>{
+                'p_name': cleanName,
+                'p_emoji': cleanEmoji,
+                'p_description': cleanDesc,
+                'p_category': cleanCategory,
+                'p_strategy_id': cleanStrategyId,
+              },
+            );
+          } on PostgrestException catch (err) {
+            if (err.code != 'PGRST202' && err.code != '42883') rethrow;
+            rpcRes = await client.rpc(
+              'create_or_get_community_topic',
+              params: <String, dynamic>{
+                'p_name': cleanName,
+                'p_emoji': cleanEmoji,
+                'p_description': cleanDesc,
+                'p_category': cleanCategory,
+              },
+            );
+          }
+        } else {
+          rpcRes = await client.rpc(
+            'create_or_get_community_topic',
+            params: <String, dynamic>{
+              'p_name': cleanName,
+              'p_emoji': cleanEmoji,
+              'p_description': cleanDesc,
+              'p_category': cleanCategory,
+            },
+          );
+        }
         final Map<String, dynamic>? row = rpcRes is List && rpcRes.isNotEmpty
             ? Map<String, dynamic>.from(rpcRes.first as Map)
             : (rpcRes is Map ? Map<String, dynamic>.from(rpcRes) : null);
@@ -383,6 +424,10 @@ class CommunityRepository extends ChangeNotifier {
             postsCount: (row['posts_count'] as num?)?.toInt() ?? 0,
             isJoined: true,
             isVerified: row['is_verified'] == true,
+            linkedStrategyId:
+                row['linked_strategy_id']?.toString() ?? cleanStrategyId,
+            isStrategyTopic:
+                row['is_strategy_topic'] == true || effectiveStrategyTopic,
           );
         }
       } on PostgrestException catch (error) {
@@ -1401,6 +1446,7 @@ class CommunityRepository extends ChangeNotifier {
     _realtimeChannel = null;
     _followsChannel = null;
     _notificationsChannel = null;
+    _notificationsSubscribedUserId = null;
     _subscribedToRealtime = false;
     if (oldFeed != null) {
       unawaited(client.removeChannel(oldFeed).catchError((_) => ''));
@@ -5037,6 +5083,15 @@ class CommunityRepository extends ChangeNotifier {
       verified: authorProfile?['verified'] as bool? ?? false,
       subscriptionTier: subTier,
       tier: appTier,
+      subscriptionExpiresAt: authorProfile?['subscription_expires_at'] != null
+          ? DateTime.tryParse(
+              authorProfile!['subscription_expires_at'].toString(),
+            )
+          : null,
+      badgeRevokedAt: authorProfile?['badge_revoked_at'] != null
+          ? DateTime.tryParse(authorProfile!['badge_revoked_at'].toString())
+          : null,
+      subscriptionStatus: authorProfile?['subscription_status']?.toString(),
       isFollowing: isFollowing,
       followers:
           followersOverride ??
@@ -5452,6 +5507,7 @@ class CommunityRepository extends ChangeNotifier {
   List<CommunityNotificationItem> _notifications =
       <CommunityNotificationItem>[];
   RealtimeChannel? _notificationsChannel;
+  String? _notificationsSubscribedUserId;
   ValueChanged<CommunityNotificationItem>? onLiveNotificationReceived;
   bool _pushNotificationsPromptVisible = true;
   List<AppWritingPostAttachment> _attachableRecords =
@@ -5965,6 +6021,292 @@ class CommunityRepository extends ChangeNotifier {
     final direct = _followerAuthorIds.length;
     final override = _currentAuthorOverride?.followers ?? 0;
     return math.max(direct, override);
+  }
+
+  /// Whether [authorId] currently follows the signed-in user.
+  bool isFollowedBy(String authorId) =>
+      authorId.isNotEmpty && _followerAuthorIds.contains(authorId);
+
+  /// Whether the signed-in user and [authorId] mutually follow each other.
+  bool isMutualFollow(String authorId) =>
+      authorId.isNotEmpty && isFollowing(authorId) && isFollowedBy(authorId);
+
+  @visibleForTesting
+  void seedConnectionsForTest({
+    Iterable<String> followingIds = const <String>[],
+    Iterable<String> followerIds = const <String>[],
+    Iterable<CommunityAuthor> knownAuthors = const <CommunityAuthor>[],
+  }) {
+    _followedAuthorIds
+      ..clear()
+      ..addAll(followingIds);
+    _followerAuthorIds
+      ..clear()
+      ..addAll(followerIds);
+    if (knownAuthors.isNotEmpty) {
+      _suggestedTraders = knownAuthors.toList(growable: true);
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  /// Verifies the mutual-follow relationship between the signed-in user and
+  /// [targetUserId] (syncing live state from Supabase when configured).
+  Future<({bool viewerFollowsTarget, bool targetFollowsViewer})>
+  checkMutualFollow(String targetUserId) async {
+    final String cleanTarget = targetUserId.trim();
+    if (cleanTarget.isEmpty) {
+      return (viewerFollowsTarget: false, targetFollowsViewer: false);
+    }
+    final String viewerId = _resolveUserId();
+    if (viewerId.isNotEmpty && viewerId == cleanTarget) {
+      return (viewerFollowsTarget: true, targetFollowsViewer: true);
+    }
+
+    bool viewerFollows = isFollowing(cleanTarget);
+    bool targetFollows = isFollowedBy(cleanTarget);
+
+    if (!SupabaseConfig.isConfigured ||
+        !_isUuid(viewerId) ||
+        !_isUuid(cleanTarget)) {
+      return (
+        viewerFollowsTarget: viewerFollows,
+        targetFollowsViewer: targetFollows,
+      );
+    }
+
+    final client = SupabaseConfig.client!;
+    try {
+      final dynamic rpcRes = await client.rpc(
+        'check_mutual_follow',
+        params: <String, dynamic>{'p_target_user_id': cleanTarget},
+      );
+      final Map<String, dynamic>? row = rpcRes is List && rpcRes.isNotEmpty
+          ? Map<String, dynamic>.from(rpcRes.first as Map)
+          : (rpcRes is Map ? Map<String, dynamic>.from(rpcRes) : null);
+      if (row != null) {
+        viewerFollows = row['viewer_follows_target'] == true;
+        targetFollows = row['target_follows_viewer'] == true;
+      }
+    } on PostgrestException catch (err) {
+      if (err.code != 'PGRST202' && err.code != '42883') {
+        debugPrint('[CommunityRepository] check_mutual_follow error: $err');
+      }
+      // Fallback to direct pairwise existence queries on community_follows.
+      try {
+        final f1 = await client
+            .from('community_follows')
+            .select('follower_id')
+            .eq('follower_id', viewerId)
+            .eq('following_id', cleanTarget)
+            .maybeSingle();
+        final f2 = await client
+            .from('community_follows')
+            .select('follower_id')
+            .eq('follower_id', cleanTarget)
+            .eq('following_id', viewerId)
+            .maybeSingle();
+        viewerFollows = f1 != null;
+        targetFollows = f2 != null;
+      } catch (_) {}
+    } catch (_) {}
+
+    if (viewerFollows) {
+      _followedAuthorIds.add(cleanTarget);
+    } else {
+      _followedAuthorIds.remove(cleanTarget);
+    }
+    if (targetFollows) {
+      _followerAuthorIds.add(cleanTarget);
+    } else {
+      _followerAuthorIds.remove(cleanTarget);
+    }
+    if (!_disposed) notifyListeners();
+    return (
+      viewerFollowsTarget: viewerFollows,
+      targetFollowsViewer: targetFollows,
+    );
+  }
+
+  /// Fetches the `followers` or `following` list for [profileUserId].
+  ///
+  /// Privacy contract (enforced both client-side and via server RPC
+  /// `get_profile_connections`):
+  /// - A user can always view their own followers & following lists.
+  /// - Another user's followers & following lists are ONLY visible when BOTH
+  ///   users mutually follow each other (`viewerFollowsTarget && targetFollowsViewer`).
+  Future<ProfileConnectionsResult> fetchProfileConnections({
+    required String profileUserId,
+    required String kind, // 'followers' or 'following'
+    int limit = 60,
+    int offset = 0,
+  }) async {
+    final String cleanTarget = profileUserId.trim();
+    final String normalizedKind =
+        kind.trim().toLowerCase() == 'following' ? 'following' : 'followers';
+    final String viewerId = _resolveUserId();
+    final bool isSelf =
+        cleanTarget.isNotEmpty &&
+        (cleanTarget == viewerId || cleanTarget == currentAuthor.id);
+
+    if (cleanTarget.isEmpty) {
+      return const ProfileConnectionsResult(
+        allowed: false,
+        viewerFollowsTarget: false,
+        targetFollowsViewer: false,
+        traders: <CommunityAuthor>[],
+      );
+    }
+
+    if (!isSelf) {
+      final mutual = await checkMutualFollow(cleanTarget);
+      if (!mutual.viewerFollowsTarget || !mutual.targetFollowsViewer) {
+        return ProfileConnectionsResult(
+          allowed: false,
+          viewerFollowsTarget: mutual.viewerFollowsTarget,
+          targetFollowsViewer: mutual.targetFollowsViewer,
+          traders: const <CommunityAuthor>[],
+        );
+      }
+    }
+
+    // Offline / unconfigured fallback using in-memory repository state.
+    if (!SupabaseConfig.isConfigured || !_isUuid(cleanTarget)) {
+      if (isSelf) {
+        final Set<String> ids = normalizedKind == 'following'
+            ? _followedAuthorIds
+            : _followerAuthorIds;
+        final knownById = <String, CommunityAuthor>{
+          for (final a in allKnownAuthors) a.id: a,
+        };
+        final list = <CommunityAuthor>[
+          for (final id in ids)
+            if (knownById.containsKey(id))
+              knownById[id]!.copyWith(isFollowing: isFollowing(id)),
+        ];
+        return ProfileConnectionsResult(
+          allowed: true,
+          viewerFollowsTarget: true,
+          targetFollowsViewer: true,
+          traders: list,
+        );
+      }
+      // For a mutual non-self trader in offline/test mode, return known mutuals.
+      final list = allKnownAuthors
+          .where((a) => a.id != cleanTarget)
+          .take(limit)
+          .toList(growable: false);
+      return ProfileConnectionsResult(
+        allowed: true,
+        viewerFollowsTarget: true,
+        targetFollowsViewer: true,
+        traders: list,
+      );
+    }
+
+    final client = SupabaseConfig.client!;
+    try {
+      final dynamic rpcRes = await client.rpc(
+        'get_profile_connections',
+        params: <String, dynamic>{
+          'p_profile_id': cleanTarget,
+          'p_kind': normalizedKind,
+          'p_limit': limit,
+          'p_offset': offset,
+        },
+      );
+      if (rpcRes is List) {
+        final List<CommunityAuthor> traders = <CommunityAuthor>[];
+        for (final raw in rpcRes) {
+          if (raw is! Map) continue;
+          final map = Map<String, dynamic>.from(raw);
+          final id = map['id']?.toString() ?? '';
+          if (id.isEmpty) continue;
+          traders.add(
+            mapProfileToCommunityAuthor(
+              authorId: id,
+              authorProfile: map,
+              isFollowing: isFollowing(id),
+            ),
+          );
+        }
+        return ProfileConnectionsResult(
+          allowed: true,
+          viewerFollowsTarget: true,
+          targetFollowsViewer: true,
+          traders: traders,
+        );
+      }
+    } on PostgrestException catch (err) {
+      if (err.code == '42501') {
+        return ProfileConnectionsResult(
+          allowed: false,
+          viewerFollowsTarget: isFollowing(cleanTarget),
+          targetFollowsViewer: isFollowedBy(cleanTarget),
+          traders: const <CommunityAuthor>[],
+        );
+      }
+      if (err.code != 'PGRST202' && err.code != '42883') {
+        rethrow;
+      }
+      // Migration RPC not deployed yet -> fallback query (only reached after
+      // self or mutual-follow verification succeeded above).
+      final String filterCol =
+          normalizedKind == 'following' ? 'follower_id' : 'following_id';
+      final String targetCol =
+          normalizedKind == 'following' ? 'following_id' : 'follower_id';
+      final rows = await client
+          .from('community_follows')
+          .select(targetCol)
+          .eq(filterCol, cleanTarget)
+          .range(offset, offset + limit - 1);
+      final ids = <String>[
+        for (final r in (rows as List))
+          if ((r[targetCol]?.toString() ?? '').isNotEmpty)
+            r[targetCol].toString(),
+      ];
+      if (ids.isEmpty) {
+        return const ProfileConnectionsResult(
+          allowed: true,
+          viewerFollowsTarget: true,
+          targetFollowsViewer: true,
+          traders: <CommunityAuthor>[],
+        );
+      }
+      final profilesRes = await client
+          .from('profiles')
+          .select(
+            'id, handle, display_name, avatar_url, bio, role, verified, '
+            'subscription_tier, followers_count, following_count, posts_count',
+          )
+          .inFilter('id', ids);
+      final Map<String, Map<String, dynamic>> byId = <String, Map<String, dynamic>>{
+        for (final p in (profilesRes as List))
+          if (p is Map && (p['id']?.toString() ?? '').isNotEmpty)
+            p['id'].toString(): Map<String, dynamic>.from(p),
+      };
+      final List<CommunityAuthor> traders = <CommunityAuthor>[
+        for (final id in ids)
+          if (byId.containsKey(id))
+            mapProfileToCommunityAuthor(
+              authorId: id,
+              authorProfile: byId[id],
+              isFollowing: isFollowing(id),
+            ),
+      ];
+      return ProfileConnectionsResult(
+        allowed: true,
+        viewerFollowsTarget: true,
+        targetFollowsViewer: true,
+        traders: traders,
+      );
+    }
+
+    return const ProfileConnectionsResult(
+      allowed: true,
+      viewerFollowsTarget: true,
+      targetFollowsViewer: true,
+      traders: <CommunityAuthor>[],
+    );
   }
 
   List<CommunityAuthor> get allKnownAuthors {
@@ -7445,39 +7787,67 @@ class CommunityRepository extends ChangeNotifier {
         final originalName =
             filename ??
             (file != null ? file.path.split('/').last : 'attachment.png');
-        final Uint8List uploadBytes;
-        final String resolvedName;
-        final String resolvedMime;
+        final String? detectedRawMime =
+            AttachmentCompressionService.detectImageMime(rawBytes);
+        final String fallbackRawMime =
+            (contentType != null && contentType.trim().isNotEmpty)
+            ? contentType.trim()
+            : (detectedRawMime ??
+                  (originalName.toLowerCase().endsWith('.webp')
+                      ? 'image/webp'
+                      : originalName.toLowerCase().endsWith('.png')
+                      ? 'image/png'
+                      : originalName.toLowerCase().endsWith('.gif')
+                      ? 'image/gif'
+                      : (originalName.toLowerCase().endsWith('.jpg') ||
+                            originalName.toLowerCase().endsWith('.jpeg'))
+                      ? 'image/jpeg'
+                      : 'application/octet-stream'));
+        Uint8List uploadBytes;
+        String resolvedName;
+        String resolvedMime;
         if (alreadyCompressed) {
           uploadBytes = rawBytes;
           resolvedName = originalName;
-          resolvedMime =
-              contentType ??
-              (originalName.toLowerCase().endsWith('.webp')
-                  ? 'image/webp'
-                  : 'application/octet-stream');
+          resolvedMime = fallbackRawMime;
         } else {
-          final compressed =
-              await AttachmentCompressionService.compressAttachment(
-                bytes: rawBytes,
-                filename: originalName,
-                mimeType: contentType,
-              );
-          uploadBytes = compressed.bytes;
-          resolvedName = compressed.filename;
-          resolvedMime = compressed.mimeType;
+          try {
+            final compressed =
+                await AttachmentCompressionService.compressAttachment(
+                  bytes: rawBytes,
+                  filename: originalName,
+                  mimeType: contentType ?? detectedRawMime,
+                );
+            uploadBytes = compressed.bytes;
+            resolvedName = compressed.filename;
+            resolvedMime = compressed.mimeType;
+          } catch (compressError) {
+            debugPrint(
+              '[CommunityRepository] Compression fallback to original: $compressError',
+            );
+            if (rawBytes.length > 10 * 1024 * 1024) rethrow;
+            uploadBytes = rawBytes;
+            resolvedName = originalName;
+            resolvedMime = fallbackRawMime;
+          }
         }
 
         final ext = resolvedName.contains('.')
-            ? resolvedName.split('.').last
-            : 'webp';
+            ? resolvedName.split('.').last.toLowerCase().trim()
+            : (resolvedMime == 'image/png'
+                  ? 'png'
+                  : resolvedMime == 'image/jpeg'
+                  ? 'jpg'
+                  : resolvedMime == 'image/gif'
+                  ? 'gif'
+                  : 'webp');
         final digestHex = await AttachmentCompressionService.computeSha256Hex(
           uploadBytes,
         );
         final cleanName = '$digestHex.$ext';
         final actor = client.auth.currentUser?.id;
         if (actor == null) throw StateError('Sign in to upload an attachment.');
-        final storagePath = '$actor/$postId/$cleanName';
+        String storagePath = '$actor/$postId/$cleanName';
 
         try {
           await client.storage
@@ -7495,8 +7865,44 @@ class CommunityRepository extends ChangeNotifier {
                 ),
               );
         } on StorageException catch (error) {
-          // Reusing this batch on retry reuses the exact same immutable object.
-          if (error.statusCode != '409' && error.error != 'Duplicate') rethrow;
+          final String msg = error.message.toLowerCase();
+          final bool mimeRejected =
+              resolvedMime == 'image/webp' &&
+              fallbackRawMime != 'image/webp' &&
+              rawBytes.length <= 10 * 1024 * 1024 &&
+              (msg.contains('mime') ||
+                  msg.contains('type') ||
+                  error.statusCode == '415');
+          if (mimeRejected) {
+            final String rawExt = originalName.contains('.')
+                ? originalName.split('.').last.toLowerCase().trim()
+                : (fallbackRawMime == 'image/png' ? 'png' : 'jpg');
+            final String rawDigest =
+                await AttachmentCompressionService.computeSha256Hex(rawBytes);
+            storagePath = '$actor/$postId/$rawDigest.$rawExt';
+            try {
+              await client.storage
+                  .from('community-attachments')
+                  .uploadBinary(
+                    storagePath,
+                    rawBytes,
+                    fileOptions: FileOptions(
+                      contentType: fallbackRawMime,
+                      cacheControl: SupabaseStorageEgress
+                          .communityAttachments
+                          .uploadCacheControl,
+                      upsert: false,
+                    ),
+                  );
+            } on StorageException catch (retryError) {
+              if (retryError.statusCode != '409' &&
+                  retryError.error != 'Duplicate') {
+                rethrow;
+              }
+            }
+          } else if (error.statusCode != '409' && error.error != 'Duplicate') {
+            rethrow;
+          }
         }
         return SupabaseStorageEgress.resolvePublicCdnUrl(
           client: client,
@@ -10047,14 +10453,60 @@ class CommunityRepository extends ChangeNotifier {
     }
   }
 
+  /// Ensures the realtime notifications subscription is active for the
+  /// current signed-in user, re-attaching if the channel was dropped or if
+  /// the authenticated account changed.
+  void ensureRealtimeNotificationsSubscribed() {
+    if (_disposed || !SupabaseConfig.isConfigured) return;
+    final targetUserId = _resolveUserId();
+    if (!_isUuid(targetUserId)) return;
+    if (_notificationsChannel != null &&
+        _notificationsSubscribedUserId == targetUserId) {
+      return;
+    }
+    final old = _notificationsChannel;
+    _notificationsChannel = null;
+    _notificationsSubscribedUserId = null;
+    if (old != null) {
+      final client = SupabaseConfig.client;
+      if (client != null) {
+        unawaited(client.removeChannel(old).catchError((_) => ''));
+      }
+    }
+    subscribeToRealtimeNotifications();
+  }
+
+  CommunityAuthor? _findCachedAuthorById(String actorId) {
+    if (actorId.isEmpty) return null;
+    for (final p in _posts) {
+      if (p.author.id == actorId) return p.author;
+    }
+    for (final n in _notifications) {
+      if (n.actor?.id == actorId) return n.actor;
+    }
+    return null;
+  }
+
   void subscribeToRealtimeNotifications() {
-    if (!SupabaseConfig.isConfigured || _notificationsChannel != null) return;
+    if (_disposed || !SupabaseConfig.isConfigured) return;
     try {
-      final client = SupabaseConfig.client!;
+      final client = SupabaseConfig.client;
+      if (client == null) return;
       final targetUserId = _resolveUserId();
       if (!_isUuid(targetUserId)) return;
+      if (_notificationsChannel != null &&
+          _notificationsSubscribedUserId == targetUserId) {
+        return;
+      }
+      final previous = _notificationsChannel;
+      if (previous != null) {
+        _notificationsChannel = null;
+        _notificationsSubscribedUserId = null;
+        unawaited(client.removeChannel(previous).catchError((_) => ''));
+      }
 
-      _notificationsChannel = client
+      _notificationsSubscribedUserId = targetUserId;
+      final channel = client
           .channel('public:notifications:$targetUserId')
           .onPostgresChanges(
             event: PostgresChangeEvent.insert,
@@ -10068,6 +10520,8 @@ class CommunityRepository extends ChangeNotifier {
             callback: (payload) async {
               final newRow = payload.newRecord;
               if (newRow.isEmpty) return;
+              // Ignore rows already created as archived.
+              if (newRow['archived_at'] != null) return;
 
               CommunityAuthor? actor;
               final actorId = newRow['actor_id']?.toString();
@@ -10098,6 +10552,7 @@ class CommunityRepository extends ChangeNotifier {
                     );
                   }
                 } catch (_) {}
+                actor ??= _findCachedAuthorById(actorId);
               }
               if (_disposed) return;
 
@@ -10132,7 +10587,7 @@ class CommunityRepository extends ChangeNotifier {
                     data['post_image']?.toString(),
                 priority: newRow['priority']?.toString(),
                 data: data,
-                read: false,
+                read: newRow['read'] == true || newRow['read_at'] != null,
                 isFollowingBack:
                     actor != null && _followedAuthorIds.contains(actor.id),
               );
@@ -10164,7 +10619,9 @@ class CommunityRepository extends ChangeNotifier {
                 }
               }
 
-              onLiveNotificationReceived?.call(item);
+              if (!item.read) {
+                onLiveNotificationReceived?.call(item);
+              }
             },
           )
           .onPostgresChanges(
@@ -10181,17 +10638,36 @@ class CommunityRepository extends ChangeNotifier {
               final updated = payload.newRecord;
               final id = updated['id']?.toString();
               if (id == null || id.isEmpty) return;
+              final archived = DateTime.tryParse(
+                updated['archived_at']?.toString() ?? '',
+              );
               final idx = _notifications.indexWhere((n) => n.id == id);
-              if (idx == -1) return;
+
+              // Archived rows disappear from the active inbox immediately.
+              if (archived != null) {
+                if (idx != -1) {
+                  _notifications.removeAt(idx);
+                  _schedulePersistCache();
+                  notifyListeners();
+                }
+                return;
+              }
+
+              // Coalesced or uncached notification updated on the server:
+              // fetch the latest page so the user sees it immediately.
+              if (idx == -1) {
+                unawaited(fetchNotifications(force: true));
+                return;
+              }
+
               final existing = _notifications[idx];
               final isRead =
                   updated['read'] == true || updated['read_at'] != null;
-              final archived =
-                  DateTime.tryParse(updated['archived_at']?.toString() ?? '');
               final nextCount =
                   (updated['actor_count'] as num?)?.toInt().clamp(1, 9999) ??
                   existing.actorCount;
-              _notifications[idx] = existing.copyWith(
+              final bumped = nextCount > existing.actorCount && !isRead;
+              final nextItem = existing.copyWith(
                 title: updated['title']?.toString() ?? existing.title,
                 body: updated['body']?.toString() ?? existing.body,
                 actorCount: nextCount,
@@ -10200,11 +10676,53 @@ class CommunityRepository extends ChangeNotifier {
                 clearArchivedAt:
                     archived == null && updated.containsKey('archived_at'),
               );
+              if (bumped) {
+                _notifications.removeAt(idx);
+                _notifications.insert(0, nextItem);
+              } else {
+                _notifications[idx] = nextItem;
+              }
               _schedulePersistCache();
               notifyListeners();
+              if (bumped) {
+                onLiveNotificationReceived?.call(nextItem);
+              }
             },
           )
-          .subscribe();
+          .onPostgresChanges(
+            event: PostgresChangeEvent.delete,
+            schema: 'public',
+            table: 'notifications',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'user_id',
+              value: targetUserId,
+            ),
+            callback: (payload) {
+              if (_disposed) return;
+              final deletedId = payload.oldRecord['id']?.toString();
+              if (deletedId == null || deletedId.isEmpty) return;
+              final before = _notifications.length;
+              _notifications.removeWhere((n) => n.id == deletedId);
+              if (_notifications.length != before) {
+                _schedulePersistCache();
+                notifyListeners();
+              }
+            },
+          );
+
+      _notificationsChannel = channel;
+      channel.subscribe((status, [error]) {
+        if (_disposed) return;
+        if (status == RealtimeSubscribeStatus.channelError ||
+            status == RealtimeSubscribeStatus.timedOut ||
+            status == RealtimeSubscribeStatus.closed) {
+          if (identical(_notificationsChannel, channel)) {
+            _notificationsChannel = null;
+            _notificationsSubscribedUserId = null;
+          }
+        }
+      });
     } catch (e) {
       debugPrint(
         '[CommunityRepository] Realtime notifications subscription error: $e',

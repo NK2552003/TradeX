@@ -1700,7 +1700,7 @@ class _RailNavIconButton extends StatelessWidget {
                                       ? '9+'
                                       : '${item.badgeCount}',
                                   style: TextStyle(
-                                    fontSize: 9,
+                                    fontSize: ctx.fs(9),
                                     fontWeight: FontWeight.w700,
                                     color: colors.onDestructive,
                                     height: 1.0,

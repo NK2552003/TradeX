@@ -220,7 +220,7 @@ class _PublicationReaderState extends State<PublicationReader> {
                 style: context.uiText.body.copyWith(
                   color: colors.foregroundMuted,
                   height: 1.5,
-                  fontSize: 14.0,
+                  fontSize: context.fs(14.0),
                 ),
               ),
               UiGap.v(context.ui.spacing.md),

@@ -959,16 +959,88 @@ class _AppScaffoldState extends State<AppScaffold> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      useSafeArea: true,
       backgroundColor: Colors.transparent,
+      barrierColor: context.ui.colors.overlay,
       builder: (BuildContext ctx) {
         final theme = ctx.ui;
+        final double radius = ctx.sz(theme.radii.xl);
         return ClipRRect(
-          borderRadius: BorderRadius.vertical(
-            top: Radius.circular(ctx.sp(theme.radii.xl)),
-          ),
-          child: SizedBox(
-            height: MediaQuery.sizeOf(ctx).height * 0.88,
-            child: profile,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(radius)),
+          child: Material(
+            color: theme.colors.background,
+            surfaceTintColor: Colors.transparent,
+            child: SizedBox(
+              height: MediaQuery.sizeOf(ctx).height * 0.90,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Container(
+                    padding: EdgeInsets.fromLTRB(
+                      ctx.sp(theme.spacing.md),
+                      ctx.sp(theme.spacing.xs),
+                      ctx.sp(theme.spacing.xs),
+                      ctx.sp(theme.spacing.xs),
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.colors.surface,
+                      border: Border(
+                        bottom: BorderSide(
+                          color: theme.colors.border,
+                          width: theme.borders.hairline,
+                        ),
+                      ),
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Center(
+                          child: Container(
+                            width: ctx.sz(36),
+                            height: ctx.sz(4),
+                            margin: EdgeInsets.only(
+                              bottom: ctx.sp(theme.spacing.xs),
+                            ),
+                            decoration: BoxDecoration(
+                              color: theme.colors.borderStrong,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                        ),
+                        Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                author.displayName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: ctx.uiText.subheading.copyWith(
+                                  color: theme.colors.foreground,
+                                ),
+                              ),
+                            ),
+                            UiIconButton(
+                              icon: Icons.close_rounded,
+                              tooltip: 'Close profile',
+                              size: UiSize.sm,
+                              variant: UiVariant.ghost,
+                              onPressed: () => Navigator.of(ctx).pop(),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: MediaQuery.removePadding(
+                      context: ctx,
+                      removeTop: true,
+                      child: profile,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         );
       },

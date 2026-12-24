@@ -175,7 +175,7 @@ class _CommunityCardShareDialogState extends State<CommunityCardShareDialog> {
                                 color: colors.primary,
                                 fontWeight: FontWeight.w800,
                                 letterSpacing: 1.2,
-                                fontSize: 9,
+                                fontSize: context.fs(9),
                               ),
                             ),
                           ),
@@ -247,7 +247,7 @@ class _CommunityCardShareDialogState extends State<CommunityCardShareDialog> {
                               overflow: TextOverflow.ellipsis,
                               style: context.uiText.label.copyWith(
                                 color: colors.foregroundSubtle,
-                                fontSize: 10,
+                                fontSize: context.fs(10),
                               ),
                             ),
                           ),
@@ -256,7 +256,7 @@ class _CommunityCardShareDialogState extends State<CommunityCardShareDialog> {
                             'Verified on AlphaJournal',
                             style: context.uiText.label.copyWith(
                               color: colors.foregroundSubtle,
-                              fontSize: 10,
+                              fontSize: context.fs(10),
                             ),
                           ),
                         ],

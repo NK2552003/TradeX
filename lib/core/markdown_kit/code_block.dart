@@ -504,7 +504,7 @@ class _CodeBlockState extends State<_CodeBlock> {
   Widget _highlighted(BuildContext context) {
     final style = TextStyle(
       fontFamily: 'monospace',
-      fontSize: 13,
+      fontSize: context.fs(13),
       height: 1.5,
       color: context.uiColors.foreground,
     );
@@ -854,7 +854,7 @@ class _MermaidFullscreenViewState extends State<_MermaidFullscreenView> {
                       style: TextStyle(
                         color: fg,
                         fontWeight: FontWeight.w700,
-                        fontSize: 16,
+                        fontSize: context.fs(16),
                       ),
                     ),
                   ),
@@ -908,7 +908,7 @@ class _MermaidFullscreenViewState extends State<_MermaidFullscreenView> {
                 'Pinch or scroll to zoom · drag to pan',
                 style: TextStyle(
                   color: fg.withValues(alpha: 0.55),
-                  fontSize: 12,
+                  fontSize: context.fs(12),
                 ),
               ),
             ),

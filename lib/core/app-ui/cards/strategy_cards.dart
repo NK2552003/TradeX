@@ -438,7 +438,7 @@ class PlaybookCard extends StatelessWidget {
                     child: Text(
                       strategy.name,
                       style: context.uiText.heading.copyWith(
-                        fontSize: 15,
+                        fontSize: context.fs(15),
                         fontWeight: FontWeight.bold,
                       ),
                       maxLines: 1,
@@ -515,7 +515,7 @@ class PlaybookCard extends StatelessWidget {
                                 ? 'SIMULATED P&L'
                                 : 'REALIZED P&L',
                             style: context.uiText.caption.copyWith(
-                              fontSize: 9,
+                              fontSize: context.fs(9),
                               fontWeight: FontWeight.bold,
                               color: colors.foregroundSubtle,
                             ),
@@ -535,7 +535,7 @@ class PlaybookCard extends StatelessWidget {
                           Text(
                             'WIN RATE',
                             style: context.uiText.caption.copyWith(
-                              fontSize: 9,
+                              fontSize: context.fs(9),
                               fontWeight: FontWeight.bold,
                               color: colors.foregroundSubtle,
                             ),
@@ -555,7 +555,7 @@ class PlaybookCard extends StatelessWidget {
                           Text(
                             'AVG R',
                             style: context.uiText.caption.copyWith(
-                              fontSize: 9,
+                              fontSize: context.fs(9),
                               fontWeight: FontWeight.bold,
                               color: colors.foregroundSubtle,
                             ),
@@ -602,7 +602,7 @@ class PlaybookCard extends StatelessWidget {
                             Text(
                               'Add invalidation & trailing logic',
                               style: context.uiText.caption.copyWith(
-                                fontSize: 10,
+                                fontSize: context.fs(10),
                                 color: colors.foregroundSubtle,
                               ),
                             ),
@@ -716,7 +716,7 @@ class PlaybookCard extends StatelessWidget {
                           Text(
                             t.startsWith('#') ? t : '#$t',
                             style: context.uiText.caption.copyWith(
-                              fontSize: 11,
+                              fontSize: context.fs(11),
                               color: colors.foregroundSubtle,
                             ),
                           ),

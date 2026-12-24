@@ -221,7 +221,7 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
                                 Text(
                                   'AlphaJournal',
                                   style: context.uiText.bodyStrong.copyWith(
-                                    fontSize: 16,
+                                    fontSize: context.fs(16),
                                   ),
                                 ),
                               ],
@@ -238,7 +238,7 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
                         Text(
                           'Complete your account setup',
                           style: context.uiText.display.copyWith(
-                            fontSize: 24,
+                            fontSize: context.fs(24),
                             fontWeight: FontWeight.w500,
                           ),
                         ),
@@ -247,7 +247,7 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
                           'Signed in as ${widget.email.isNotEmpty ? widget.email : widget.displayName}. Before entering your workspace, confirm your Date of Birth (18+) and accept our legal agreements.',
                           style: context.uiText.body.copyWith(
                             color: colors.foregroundMuted,
-                            fontSize: 13.5,
+                            fontSize: context.fs(13.5),
                           ),
                         ),
                         SizedBox(height: context.sp(theme.spacing.md)),
@@ -305,6 +305,8 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
                                 key: const ValueKey<String>(
                                   'oauth-accept-terms-checkbox',
                                 ),
+                                asCard: true,
+                                density: UiDensity.compact,
                                 value: _acceptedTerms,
                                 error: termsMissing,
                                 errorText: termsMissing
@@ -322,7 +324,7 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
                                     text: 'I accept the ',
                                     style: context.uiText.caption.copyWith(
                                       color: colors.foreground,
-                                      fontSize: 12.5,
+                                      fontSize: context.fs(12.5),
                                     ),
                                     children: [
                                       WidgetSpan(
@@ -340,7 +342,7 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
                                                   .copyWith(
                                                     color: colors.primary,
                                                     fontWeight: FontWeight.w600,
-                                                    fontSize: 12.5,
+                                                    fontSize: context.fs(12.5),
                                                     decoration: TextDecoration
                                                         .underline,
                                                   ),
@@ -357,6 +359,8 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
                                 key: const ValueKey<String>(
                                   'oauth-accept-privacy-checkbox',
                                 ),
+                                asCard: true,
+                                density: UiDensity.compact,
                                 value: _acceptedPrivacy,
                                 error: privacyMissing,
                                 errorText: privacyMissing
@@ -375,7 +379,7 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
                                     text: 'I consent to the ',
                                     style: context.uiText.caption.copyWith(
                                       color: colors.foreground,
-                                      fontSize: 12.5,
+                                      fontSize: context.fs(12.5),
                                     ),
                                     children: [
                                       WidgetSpan(
@@ -393,7 +397,7 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
                                                   .copyWith(
                                                     color: colors.primary,
                                                     fontWeight: FontWeight.w600,
-                                                    fontSize: 12.5,
+                                                    fontSize: context.fs(12.5),
                                                     decoration: TextDecoration
                                                         .underline,
                                                   ),
@@ -405,7 +409,7 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
                                         text: ' & DPDP Act, 2023 Notice',
                                         style: context.uiText.caption.copyWith(
                                           color: colors.foreground,
-                                          fontSize: 12.5,
+                                          fontSize: context.fs(12.5),
                                         ),
                                       ),
                                     ],

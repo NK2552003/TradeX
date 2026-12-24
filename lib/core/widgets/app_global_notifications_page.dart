@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 
 import 'package:alphajournal/core/app-ui/app_ui.dart';
@@ -58,9 +60,14 @@ class _AppGlobalNotificationsPageState
   }
 
   Future<void> _handleItemTap(CommunityNotificationItem item) async {
-    final outcome = await NotificationRouter.instance.openItem(item);
+    if (!item.read) {
+      unawaited(widget.repository.markNotificationRead(item.id));
+    }
+    final outcome = await NotificationRouter.instance.openItem(
+      item,
+      skipDedup: true,
+    );
     if (outcome == NotificationRouteOutcome.noHost) {
-      await widget.repository.markNotificationRead(item.id);
       final discId = item.discussionId;
       if (discId != null && discId.isNotEmpty) {
         widget.onOpenRef?.call(
@@ -89,14 +96,18 @@ class _AppGlobalNotificationsPageState
       return const NotificationsSettingsPage();
     }
     final double dockInset = AppMobileDockMetrics.bottomClearance(context);
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 760),
-        child: AppNotificationsCenterBody(
-          repository: widget.repository,
-          bottomPadding: dockInset + 20,
-          onOpenSettings: _openSettings,
-          onItemTap: _handleItemTap,
+    final theme = context.ui;
+    return ColoredBox(
+      color: theme.colors.background,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: context.sz(760)),
+          child: AppNotificationsCenterBody(
+            repository: widget.repository,
+            bottomPadding: dockInset + context.sp(theme.spacing.lg),
+            onOpenSettings: _openSettings,
+            onItemTap: _handleItemTap,
+          ),
         ),
       ),
     );

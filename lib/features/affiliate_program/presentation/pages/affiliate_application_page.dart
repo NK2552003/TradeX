@@ -695,7 +695,7 @@ class _AffiliateApplicationPageState extends State<AffiliateApplicationPage> {
                             textAlign: TextAlign.center,
                             style: context.uiText.caption.copyWith(
                               color: theme.colors.foregroundSubtle,
-                              fontSize: 11.5,
+                              fontSize: context.fs(11.5),
                             ),
                           ),
                         ],
@@ -719,7 +719,7 @@ class _AffiliateApplicationPageState extends State<AffiliateApplicationPage> {
                           overflow: TextOverflow.ellipsis,
                           style: context.uiText.caption.copyWith(
                             color: colors.foregroundSubtle,
-                            fontSize: 11.5,
+                            fontSize: context.fs(11.5),
                           ),
                         ),
                       ),
@@ -741,7 +741,7 @@ class _AffiliateApplicationPageState extends State<AffiliateApplicationPage> {
       children: <Widget>[
         Text(
           'Personal information',
-          style: context.uiText.bodyStrong.copyWith(fontSize: 16),
+          style: context.uiText.bodyStrong.copyWith(fontSize: context.fs(16)),
         ),
         SizedBox(height: context.sp(theme.spacing.xxs)),
         Text(
@@ -863,7 +863,7 @@ class _AffiliateApplicationPageState extends State<AffiliateApplicationPage> {
       children: <Widget>[
         Text(
           'Audience and content presence',
-          style: context.uiText.bodyStrong.copyWith(fontSize: 16),
+          style: context.uiText.bodyStrong.copyWith(fontSize: context.fs(16)),
         ),
         SizedBox(height: context.sp(theme.spacing.xxs)),
         Text(
@@ -992,7 +992,7 @@ class _AffiliateApplicationPageState extends State<AffiliateApplicationPage> {
       children: <Widget>[
         Text(
           'Payout and tax details',
-          style: context.uiText.bodyStrong.copyWith(fontSize: 16),
+          style: context.uiText.bodyStrong.copyWith(fontSize: context.fs(16)),
         ),
         SizedBox(height: context.sp(theme.spacing.xxs)),
         Text(
@@ -1257,7 +1257,7 @@ class _AffiliateApplicationPageState extends State<AffiliateApplicationPage> {
                     Text(
                       'AlphaJournal',
                       style: context.uiText.bodyStrong.copyWith(
-                        fontSize: 16,
+                        fontSize: context.fs(16),
                         letterSpacing: -0.2,
                       ),
                     ),
@@ -1302,7 +1302,7 @@ class _AffiliateApplicationPageState extends State<AffiliateApplicationPage> {
                           textAlign: TextAlign.center,
                           style: context.uiText.body.copyWith(
                             color: colors.foregroundMuted,
-                            fontSize: 13.5,
+                            fontSize: context.fs(13.5),
                           ),
                         ),
                         SizedBox(height: context.sp(theme.spacing.md)),
@@ -1336,7 +1336,7 @@ class _AffiliateApplicationPageState extends State<AffiliateApplicationPage> {
                           textAlign: TextAlign.center,
                           style: context.uiText.body.copyWith(
                             color: theme.colors.foregroundMuted,
-                            fontSize: 13.0,
+                            fontSize: context.fs(13.0),
                           ),
                         ),
                         SizedBox(height: context.sp(theme.spacing.lg)),

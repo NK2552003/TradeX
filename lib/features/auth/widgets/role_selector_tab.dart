@@ -90,7 +90,7 @@ class RoleSelectorTab extends StatelessWidget {
                       style: context.uiText.caption.copyWith(
                         color: colors.foregroundMuted,
                         fontWeight: FontWeight.w600,
-                        fontSize: 11.5,
+                        fontSize: context.fs(11.5),
                       ),
                     ),
                   ),

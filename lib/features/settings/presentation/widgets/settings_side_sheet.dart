@@ -183,7 +183,7 @@ Future<T?> showSettingsSideSheet<T>(
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: ctx.uiText.heading.copyWith(
-                                              fontSize: 16.5,
+                                              fontSize: ctx.fs(16.5),
                                               fontWeight: FontWeight.w600,
                                             ),
                                           ),
@@ -199,7 +199,7 @@ Future<T?> showSettingsSideSheet<T>(
                                                   .copyWith(
                                                     color:
                                                         colors.foregroundMuted,
-                                                    fontSize: 12.0,
+                                                    fontSize: ctx.fs(12),
                                                   ),
                                             ),
                                           ],

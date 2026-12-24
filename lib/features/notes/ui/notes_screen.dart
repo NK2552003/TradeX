@@ -851,7 +851,7 @@ class NotesScreenState extends State<NotesScreen> {
           style: context.uiText.caption.copyWith(
             color: isSelected ? colors.background : colors.foregroundMuted,
             fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-            fontSize: 12,
+            fontSize: context.fs(12),
           ),
         ),
       ),
@@ -1155,7 +1155,7 @@ class NotesScreenState extends State<NotesScreen> {
                 fontWeight: _onlyWithJournal
                     ? FontWeight.bold
                     : FontWeight.w500,
-                fontSize: 12,
+                fontSize: context.fs(12),
               ),
             ),
           ],
@@ -1190,7 +1190,7 @@ class NotesScreenState extends State<NotesScreen> {
                 t,
                 style: TextStyle(
                   fontFamily: 'monospace',
-                  fontSize: 11,
+                  fontSize: context.fs(11),
                   fontWeight: FontWeight.w600,
                   color: _ticker == t
                       ? colors.background

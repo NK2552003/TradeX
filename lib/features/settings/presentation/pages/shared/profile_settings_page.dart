@@ -1,9 +1,10 @@
 import 'dart:typed_data';
-import 'package:file_picker/file_picker.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:image_picker/image_picker.dart' show ImageSource;
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show StorageException, PostgrestException;
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/data/session_trader.dart';
+import 'package:alphajournal/core/utils/app_image_picker.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/auth/models/user_profile_model.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
@@ -436,71 +437,128 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     }
   }
 
+  static String _friendlyUploadError(Object error) {
+    if (error is FormatException) return error.message;
+    if (error is StateError) return error.message;
+    if (error is StorageException) {
+      final msg = error.message.toLowerCase();
+      if (msg.contains('row-level security') ||
+          msg.contains('unauthorized') ||
+          error.statusCode == '403') {
+        return 'Upload permission denied. Please sign in again or contact support.';
+      }
+      if (msg.contains('size') ||
+          msg.contains('payload') ||
+          error.statusCode == '413') {
+        return 'Photo exceeds the 5 MB limit. Please choose a smaller image.';
+      }
+      if (msg.contains('mime') || error.statusCode == '415') {
+        return 'Unsupported image format. Please choose a JPG, PNG, or WEBP photo.';
+      }
+      return 'Storage upload failed (${error.message}). Please try again.';
+    }
+    if (error is PostgrestException) {
+      return 'Could not save photo to your profile. Please try again.';
+    }
+    return 'Upload failed. Check your connection and image format, then try again.';
+  }
+
+  Future<({Uint8List bytes, String contentType})?> _pickImageBytes({
+    required ImageSource source,
+  }) async {
+    try {
+      final AppPickedImage? picked = await AppImagePicker.pickSingleImage(
+        source: source,
+        maxBytes: 10 * 1024 * 1024,
+        maxDimension: 1024,
+        imageQuality: 90,
+      );
+      if (picked == null) return null;
+      return (bytes: picked.bytes, contentType: picked.mimeType);
+    } catch (e) {
+      debugPrint('[ProfileSettingsPage] Image picking unavailable ($source): $e');
+      if (source == ImageSource.camera) {
+        if (mounted) {
+          UiToast.show(
+            context,
+            title: 'Camera Unavailable',
+            message:
+                'Camera could not be accessed on this device. Please select an image from your files.',
+            intent: UiIntent.warning,
+          );
+        }
+        return null;
+      }
+      rethrow;
+    }
+  }
+
   Future<void> _handleImageSelection({
     required ImageSource source,
     BuildContext? dialogContext,
-    ValueChanged<String?>? onUploadStatusChanged,
+    void Function({
+      required bool uploading,
+      double? progress,
+      String? stage,
+      String? error,
+      Uint8List? previewBytes,
+    })?
+    onUploadStateChanged,
   }) async {
-    void notifyUploadStatus(String? status) {
-      if (dialogContext?.mounted ?? true) onUploadStatusChanged?.call(status);
+    void emit({
+      required bool uploading,
+      double? progress,
+      String? stage,
+      String? error,
+      Uint8List? previewBytes,
+    }) {
+      if (dialogContext?.mounted ?? true) {
+        onUploadStateChanged?.call(
+          uploading: uploading,
+          progress: progress,
+          stage: stage,
+          error: error,
+          previewBytes: previewBytes,
+        );
+      }
     }
 
     try {
-      Uint8List? imageBytes;
-      String contentType = 'image/jpeg';
-
-      try {
-        final ImagePicker picker = ImagePicker();
-        final XFile? picked = await picker.pickImage(
-          source: source,
-          maxWidth: 1024,
-          maxHeight: 1024,
-          imageQuality: 90,
-        );
-        if (picked != null) {
-          imageBytes = await picked.readAsBytes();
-          final String ext = picked.name.split('.').last.toLowerCase();
-          contentType = ext == 'png'
-              ? 'image/png'
-              : (ext == 'webp' ? 'image/webp' : 'image/jpeg');
-        }
-      } catch (_) {
-        debugPrint('[ProfileSettingsPage] Image picker unavailable.');
-        if (source == ImageSource.gallery) {
-          final PlatformFile? file = await FilePicker.pickFile(
-            type: FileType.image,
-          );
-          if (file != null) {
-            imageBytes = await file.readAsBytes();
-            final String ext = (file.extension ?? '').toLowerCase();
-            contentType = ext == 'png'
-                ? 'image/png'
-                : (ext == 'webp' ? 'image/webp' : 'image/jpeg');
-          }
-        } else {
-          if (mounted) {
-            UiToast.show(
-              context,
-              title: 'Camera Unavailable',
-              message:
-                  'Camera could not be accessed on this device. Please select an image from your files.',
-              intent: UiIntent.warning,
-            );
-          }
-          return;
-        }
-      }
-
-      if (imageBytes == null || imageBytes.isEmpty) {
+      emit(
+        uploading: true,
+        progress: 0.05,
+        stage: source == ImageSource.camera
+            ? 'Opening camera…'
+            : 'Opening file picker…',
+      );
+      final picked = await _pickImageBytes(source: source);
+      if (picked == null || picked.bytes.isEmpty) {
         // User cancelled picker
+        emit(uploading: false, progress: null, stage: null, error: null);
         return;
       }
 
       if (!mounted) return;
       setState(() => _saving = true);
-      notifyUploadStatus('uploading');
+      emit(
+        uploading: true,
+        progress: 0.12,
+        stage: 'Preparing photo…',
+        previewBytes: picked.bytes,
+      );
 
-      final String newUrl = await _repo.uploadAvatar(imageBytes, contentType);
+      final String newUrl = await _repo.uploadAvatar(
+        picked.bytes,
+        picked.contentType,
+        onProgress: (double progress, String stage) {
+          emit(
+            uploading: true,
+            progress: progress,
+            stage: stage,
+            previewBytes: picked.bytes,
+          );
+        },
+      );
 
       if (mounted) {
         final String? uid = _profile?.id;
@@ -511,7 +569,12 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
           _profile = _profile?.copyWith(avatarUrl: newUrl);
           _saving = false;
         });
-        notifyUploadStatus(null);
+        emit(
+          uploading: false,
+          progress: 1.0,
+          stage: 'Photo updated!',
+          previewBytes: picked.bytes,
+        );
         if (dialogContext != null && dialogContext.mounted) {
           Navigator.of(dialogContext).pop();
         }
@@ -522,17 +585,21 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
           intent: UiIntent.success,
         );
       }
-    } catch (_) {
-      debugPrint('[ProfileSettingsPage] Profile photo upload failed.');
-      notifyUploadStatus(
-        'Upload failed. Check your connection and image format, then try again.',
+    } catch (e) {
+      debugPrint('[ProfileSettingsPage] Profile photo upload failed: $e');
+      final String friendly = _friendlyUploadError(e);
+      emit(
+        uploading: false,
+        progress: null,
+        stage: null,
+        error: friendly,
       );
       if (mounted) {
         setState(() => _saving = false);
         UiToast.show(
           context,
           title: 'Upload Failed',
-          message: 'Could not update the profile photo. Please try again.',
+          message: friendly,
           intent: UiIntent.danger,
         );
       }
@@ -582,157 +649,283 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
 
     showDialog(
       context: context,
+      barrierDismissible: true,
       builder: (_) {
         bool uploading = false;
+        double? uploadProgress;
+        String? uploadStage;
         String? uploadError;
+        Uint8List? previewBytes;
+
         return StatefulBuilder(
-          builder: (ctx, setDialogState) => UiDialog(
-            title: 'Update Profile Photo',
-            content: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Center(
-                      child: Stack(
-                        alignment: Alignment.bottomRight,
-                        children: [
-                          UiAvatar(
-                            name: _displayNameController.text.isNotEmpty
-                                ? _displayNameController.text
-                                : (_profile?.displayName ?? ''),
-                            imageUrl: _profile?.avatarUrl,
-                            size: UiSize.xl,
-                          ),
-                          Container(
-                            padding: const EdgeInsets.all(6),
-                            decoration: BoxDecoration(
-                              color: context.ui.colors.primary,
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: context.ui.colors.surface,
-                                width: 2,
+          builder: (ctx, setDialogState) {
+            void applyState({
+              required bool isUploading,
+              double? progress,
+              String? stage,
+              String? error,
+              Uint8List? bytes,
+            }) {
+              if (!ctx.mounted) return;
+              setDialogState(() {
+                uploading = isUploading;
+                uploadProgress = progress;
+                uploadStage = stage;
+                uploadError = error;
+                if (bytes != null) previewBytes = bytes;
+              });
+            }
+
+            final int pct = ((uploadProgress ?? 0).clamp(0.0, 1.0) * 100)
+                .round();
+
+            return UiDialog(
+              title: 'Update Profile Photo',
+              content: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            if (uploading)
+                              SizedBox(
+                                width: ctx.sz(84),
+                                height: ctx.sz(84),
+                                child: CircularProgressIndicator(
+                                  value: uploadProgress,
+                                  strokeWidth: 3,
+                                  color: ctx.ui.colors.primary,
+                                  backgroundColor: ctx.ui.colors.surfaceMuted,
+                                ),
+                              ),
+                            Stack(
+                              alignment: Alignment.bottomRight,
+                              children: [
+                                if (previewBytes != null)
+                                  ClipOval(
+                                    child: Image.memory(
+                                      previewBytes!,
+                                      width: ctx.sz(72),
+                                      height: ctx.sz(72),
+                                      fit: BoxFit.cover,
+                                      semanticLabel: 'Selected photo preview',
+                                    ),
+                                  )
+                                else
+                                  UiAvatar(
+                                    name: _displayNameController.text.isNotEmpty
+                                        ? _displayNameController.text
+                                        : (_profile?.displayName ?? ''),
+                                    imageUrl: _profile?.avatarUrl,
+                                    size: UiSize.xl,
+                                  ),
+                                Container(
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: BoxDecoration(
+                                    color: ctx.ui.colors.primary,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: ctx.ui.colors.surface,
+                                      width: 2,
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    Icons.camera_alt,
+                                    size: ctx.sz(14),
+                                    color: ctx.ui.colors.onPrimary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      SizedBox(height: ctx.sp(ctx.ui.spacing.md)),
+                      Text(
+                        'Upload a photo from your device or capture a new one using your camera. JPG, PNG, or WEBP supported (up to 10 MB).',
+                        style: ctx.uiText.caption.copyWith(
+                          color: ctx.ui.colors.foregroundMuted,
+                          height: 1.4,
+                        ),
+                        textAlign: TextAlign.center,
+                      ),
+                      if (uploading) ...[
+                        SizedBox(height: ctx.sp(ctx.ui.spacing.md)),
+                        Container(
+                          padding: EdgeInsets.all(ctx.sp(ctx.ui.spacing.sm)),
+                          decoration: BoxDecoration(
+                            color: ctx.ui.colors.surfaceMuted,
+                            borderRadius: ctx.radius(ctx.ui.radii.md),
+                            border: Border.all(
+                              color: ctx.ui.colors.primary.withValues(
+                                alpha: 0.35,
                               ),
                             ),
-                            child: Icon(
-                              Icons.camera_alt,
-                              size: context.sz(14),
-                              color: context.ui.colors.onPrimary,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      uploadStage ?? 'Uploading photo…',
+                                      style: ctx.uiText.captionStrong.copyWith(
+                                        color: ctx.ui.colors.foreground,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    '$pct%',
+                                    style: ctx.uiText.captionStrong.copyWith(
+                                      color: ctx.ui.colors.primary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              SizedBox(height: ctx.sp(ctx.ui.spacing.xs)),
+                              ClipRRect(
+                                borderRadius: ctx.radius(ctx.ui.radii.full),
+                                child: LinearProgressIndicator(
+                                  value: uploadProgress,
+                                  minHeight: ctx.sz(6),
+                                  backgroundColor: ctx.ui.colors.surface,
+                                  color: ctx.ui.colors.primary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      SizedBox(height: ctx.sp(ctx.ui.spacing.lg)),
+
+                      // Primary Actions: Choose from Device / Take Photo
+                      Row(
+                        children: [
+                          Expanded(
+                            child: UiButton(
+                              label: uploading ? 'Uploading…' : 'Choose File',
+                              leadingIcon: Icons.photo_library_outlined,
+                              variant: UiVariant.solid,
+                              intent: UiIntent.primary,
+                              loading: uploading,
+                              onPressed: uploading
+                                  ? null
+                                  : () => _handleImageSelection(
+                                      source: ImageSource.gallery,
+                                      dialogContext: ctx,
+                                      onUploadStateChanged: ({
+                                        required bool uploading,
+                                        double? progress,
+                                        String? stage,
+                                        String? error,
+                                        Uint8List? previewBytes,
+                                      }) => applyState(
+                                        isUploading: uploading,
+                                        progress: progress,
+                                        stage: stage,
+                                        error: error,
+                                        bytes: previewBytes,
+                                      ),
+                                    ),
+                            ),
+                          ),
+                          SizedBox(width: ctx.sp(ctx.ui.spacing.sm)),
+                          Expanded(
+                            child: UiButton(
+                              label: 'Take Photo',
+                              leadingIcon: Icons.camera_alt_outlined,
+                              variant: UiVariant.outline,
+                              onPressed: uploading
+                                  ? null
+                                  : () => _handleImageSelection(
+                                      source: ImageSource.camera,
+                                      dialogContext: ctx,
+                                      onUploadStateChanged: ({
+                                        required bool uploading,
+                                        double? progress,
+                                        String? stage,
+                                        String? error,
+                                        Uint8List? previewBytes,
+                                      }) => applyState(
+                                        isUploading: uploading,
+                                        progress: progress,
+                                        stage: stage,
+                                        error: error,
+                                        bytes: previewBytes,
+                                      ),
+                                    ),
                             ),
                           ),
                         ],
                       ),
-                    ),
-                    SizedBox(height: context.sp(context.ui.spacing.md)),
-                    Text(
-                      'Upload a photo from your device or capture a new one using your camera. JPG, PNG, or WEBP supported.',
-                      style: context.uiText.caption.copyWith(
-                        color: context.ui.colors.foregroundMuted,
-                        height: 1.4,
-                      ),
-                      textAlign: TextAlign.center,
-                    ),
-                    SizedBox(height: context.sp(context.ui.spacing.lg)),
+                      SizedBox(height: ctx.sp(ctx.ui.spacing.md)),
 
-                    // Primary Actions: Choose from Device / Take Photo
-                    Row(
-                      children: [
-                        Expanded(
+                      // Drag & Drop / Clickable dropzone with determinate progress
+                      UiDropzone(
+                        title: uploading
+                            ? (uploadStage ?? 'Uploading photo…')
+                            : 'Drop image here',
+                        message: uploading
+                            ? '$pct% complete — please wait…'
+                            : 'or click to browse local files',
+                        icon: Icons.cloud_upload_outlined,
+                        uploading: uploading,
+                        progress: uploadProgress,
+                        error: uploadError,
+                        onPick: uploading
+                            ? null
+                            : () => _handleImageSelection(
+                                source: ImageSource.gallery,
+                                dialogContext: ctx,
+                                onUploadStateChanged: ({
+                                  required bool uploading,
+                                  double? progress,
+                                  String? stage,
+                                  String? error,
+                                  Uint8List? previewBytes,
+                                }) => applyState(
+                                  isUploading: uploading,
+                                  progress: progress,
+                                  stage: stage,
+                                  error: error,
+                                  bytes: previewBytes,
+                                ),
+                              ),
+                      ),
+
+                      if (hasCustomAvatar) ...[
+                        SizedBox(height: ctx.sp(ctx.ui.spacing.sm)),
+                        Center(
                           child: UiButton(
-                            label: 'Choose File',
-                            leadingIcon: Icons.photo_library_outlined,
-                            variant: UiVariant.solid,
-                            intent: UiIntent.primary,
+                            label: 'Remove current photo',
+                            leadingIcon: Icons.delete_outline,
+                            variant: UiVariant.ghost,
+                            intent: UiIntent.danger,
                             onPressed: uploading
                                 ? null
-                                : () => _handleImageSelection(
-                                    source: ImageSource.gallery,
-                                    dialogContext: ctx,
-                                    onUploadStatusChanged: (status) =>
-                                        setDialogState(() {
-                                          uploading = status == 'uploading';
-                                          uploadError = uploading
-                                              ? null
-                                              : status;
-                                        }),
-                                  ),
-                          ),
-                        ),
-                        SizedBox(width: context.sp(context.ui.spacing.sm)),
-                        Expanded(
-                          child: UiButton(
-                            label: 'Take Photo',
-                            leadingIcon: Icons.camera_alt_outlined,
-                            variant: UiVariant.outline,
-                            onPressed: uploading
-                                ? null
-                                : () => _handleImageSelection(
-                                    source: ImageSource.camera,
-                                    dialogContext: ctx,
-                                    onUploadStatusChanged: (status) =>
-                                        setDialogState(() {
-                                          uploading = status == 'uploading';
-                                          uploadError = uploading
-                                              ? null
-                                              : status;
-                                        }),
-                                  ),
+                                : () => _handleRemovePhoto(ctx),
                           ),
                         ),
                       ],
-                    ),
-                    SizedBox(height: context.sp(context.ui.spacing.md)),
-
-                    // Drag & Drop / Clickable dropzone
-                    UiDropzone(
-                      title: 'Drop image here',
-                      message: uploading
-                          ? 'Compressing and uploading your photo…'
-                          : 'or click to browse local files',
-                      icon: Icons.cloud_upload_outlined,
-                      uploading: uploading,
-                      error: uploadError,
-                      onPick: uploading
-                          ? null
-                          : () => _handleImageSelection(
-                              source: ImageSource.gallery,
-                              dialogContext: ctx,
-                              onUploadStatusChanged: (status) =>
-                                  setDialogState(() {
-                                    uploading = status == 'uploading';
-                                    uploadError = uploading ? null : status;
-                                  }),
-                            ),
-                    ),
-
-                    if (hasCustomAvatar) ...[
-                      SizedBox(height: context.sp(context.ui.spacing.sm)),
-                      Center(
-                        child: UiButton(
-                          label: 'Remove current photo',
-                          leadingIcon: Icons.delete_outline,
-                          variant: UiVariant.ghost,
-                          intent: UiIntent.danger,
-                          onPressed: uploading
-                              ? null
-                              : () => _handleRemovePhoto(ctx),
-                        ),
-                      ),
                     ],
-                  ],
+                  ),
                 ),
               ),
-            ),
-            actions: [
-              UiButton(
-                label: 'Cancel',
-                variant: UiVariant.outline,
-                onPressed: uploading ? null : () => Navigator.of(ctx).pop(),
-              ),
-            ],
-          ),
+              actions: [
+                UiButton(
+                  label: 'Cancel',
+                  variant: UiVariant.outline,
+                  onPressed: uploading ? null : () => Navigator.of(ctx).pop(),
+                ),
+              ],
+            );
+          },
         );
       },
     );
@@ -897,7 +1090,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
         adminAuditHashingEnabled: _adminAuditHashingEnabled,
         isCurrentUser: true,
         subscriptionTier: _profile?.subscriptionTier,
-        verified: _profile?.verified,
+        verified: _profile?.hasActiveVerifiedBadge,
         repository: widget.communityRepository,
         author: CommunityAuthor(
           id: _profile?.id ?? '',
@@ -924,11 +1117,12 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
           following: _profile?.following ?? 0,
           winRate: liveWinRate,
           postsCount: livePosts,
-          verified: _profile?.verified ?? false,
+          verified: _profile?.hasActiveVerifiedBadge ?? false,
           subscriptionTier: _profile?.subscriptionTier ?? 'free',
-          tier: _profile != null
-              ? appTierFromId(_profile!.subscriptionTier)
-              : AppTier.free,
+          subscriptionExpiresAt: _profile?.subscriptionExpiresAt,
+          badgeRevokedAt: _profile?.badgeRevokedAt,
+          subscriptionStatus: _profile?.subscriptionStatus,
+          tier: _profile?.effectiveTier ?? AppTier.free,
           referralCode: _referralCodeController.text.trim().isNotEmpty
               ? _referralCodeController.text.trim()
               : _profile?.referralCode,

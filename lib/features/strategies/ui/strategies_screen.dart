@@ -856,7 +856,7 @@ class StrategiesScreenState extends State<StrategiesScreen> {
           Text(
             '$activeCount Active',
             style: context.uiText.heading.copyWith(
-              fontSize: 18,
+              fontSize: context.fs(18),
               fontWeight: FontWeight.bold,
               color: colors.foreground,
             ),
@@ -886,14 +886,17 @@ class StrategiesScreenState extends State<StrategiesScreen> {
             Text(
               '$liveCount Live',
               style: TextStyle(
-                fontSize: 11,
+                fontSize: context.fs(11),
                 color: colors.success,
                 fontWeight: FontWeight.w600,
               ),
             ),
             Text(
               ' • ',
-              style: TextStyle(color: colors.foregroundSubtle, fontSize: 11),
+              style: TextStyle(
+                color: colors.foregroundSubtle,
+                fontSize: context.fs(11),
+              ),
             ),
             Container(
               width: 6,
@@ -907,18 +910,24 @@ class StrategiesScreenState extends State<StrategiesScreen> {
             Text(
               '$testingCount Testing',
               style: TextStyle(
-                fontSize: 11,
+                fontSize: context.fs(11),
                 color: colors.warning,
                 fontWeight: FontWeight.w600,
               ),
             ),
             Text(
               ' • ',
-              style: TextStyle(color: colors.foregroundSubtle, fontSize: 11),
+              style: TextStyle(
+                color: colors.foregroundSubtle,
+                fontSize: context.fs(11),
+              ),
             ),
             Text(
               '$draftCount Draft',
-              style: TextStyle(fontSize: 11, color: colors.foregroundSubtle),
+              style: TextStyle(
+                fontSize: context.fs(11),
+                color: colors.foregroundSubtle,
+              ),
             ),
           ],
         ),
@@ -934,7 +943,7 @@ class StrategiesScreenState extends State<StrategiesScreen> {
           Text(
             topSetup?.name ?? 'None yet',
             style: context.uiText.heading.copyWith(
-              fontSize: 18,
+              fontSize: context.fs(18),
               fontWeight: FontWeight.bold,
               color: colors.foreground,
             ),
@@ -976,7 +985,7 @@ class StrategiesScreenState extends State<StrategiesScreen> {
             child: Text(
               topSetup != null ? AppTokens.rr(topSetup.avgR) : '—',
               style: TextStyle(
-                fontSize: 10,
+                fontSize: context.fs(10),
                 fontWeight: FontWeight.bold,
                 color: colors.success,
               ),
@@ -995,7 +1004,7 @@ class StrategiesScreenState extends State<StrategiesScreen> {
           Text(
             '${adherenceRate.toStringAsFixed(1)}%',
             style: context.uiText.heading.copyWith(
-              fontSize: 18,
+              fontSize: context.fs(18),
               fontWeight: FontWeight.bold,
               color: colors.warning,
             ),
@@ -1048,7 +1057,7 @@ class StrategiesScreenState extends State<StrategiesScreen> {
           Text(
             '$totalTrades Trades',
             style: context.uiText.heading.copyWith(
-              fontSize: 18,
+              fontSize: context.fs(18),
               fontWeight: FontWeight.bold,
               color: colors.foreground,
             ),
@@ -1123,7 +1132,7 @@ class StrategiesScreenState extends State<StrategiesScreen> {
           style: context.uiText.caption.copyWith(
             color: isSelected ? colors.background : colors.foregroundMuted,
             fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-            fontSize: 12,
+            fontSize: context.fs(12),
           ),
         ),
       ),

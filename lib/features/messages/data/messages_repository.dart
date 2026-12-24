@@ -2700,13 +2700,33 @@ class MessagesRepository extends ChangeNotifier {
     }
 
     if (_canUseSupabase || storageUploadOverride != null) {
-      final compressed = await AttachmentCompressionService.compressAttachment(
-        bytes: bytes,
-        filename: filename,
-        mimeType: filename.startsWith('voice_') && filename.endsWith('.webm')
-            ? 'audio/webm'
-            : null,
-      );
+      final String? detectedRawMime =
+          AttachmentCompressionService.detectImageMime(bytes);
+      final String? hintedMime =
+          filename.startsWith('voice_') && filename.endsWith('.webm')
+          ? 'audio/webm'
+          : detectedRawMime;
+      CompressedAttachment compressed;
+      try {
+        compressed = await AttachmentCompressionService.compressAttachment(
+          bytes: bytes,
+          filename: filename,
+          mimeType: hintedMime,
+        );
+      } catch (compressError) {
+        debugPrint(
+          '[MessagesRepository] Compression fallback to original: $compressError',
+        );
+        if (bytes.length > 10 * 1024 * 1024) rethrow;
+        compressed = CompressedAttachment(
+          bytes: bytes,
+          filename: filename,
+          mimeType: hintedMime ?? 'application/octet-stream',
+          isImage: detectedRawMime != null,
+          originalByteSize: bytes.length,
+          compressedByteSize: bytes.length,
+        );
+      }
 
       final ext = compressed.filename.contains('.')
           ? compressed.filename.split('.').last.toLowerCase().trim()

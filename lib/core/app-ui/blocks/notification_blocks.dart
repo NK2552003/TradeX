@@ -24,6 +24,7 @@ enum NotificationInboxFilter {
   live('Live'),
   messages('Messages'),
   markets('Markets'),
+  billing('Billing'),
   system('System');
 
   const NotificationInboxFilter(this.label);
@@ -40,11 +41,11 @@ enum NotificationInboxFilter {
       live => t.isLiveAlert,
       messages => t.isMessageAlert,
       markets => t.isMarketAlert,
+      billing => t.isSubscriptionAlert,
       system =>
         t == CommunityNotificationType.security ||
             t == CommunityNotificationType.system ||
-            t == CommunityNotificationType.subscriptionUpdate ||
-            t == CommunityNotificationType.paymentFailed ||
+            t.isSubscriptionAlert ||
             t == CommunityNotificationType.affiliateUpdate ||
             t == CommunityNotificationType.exportReady ||
             t == CommunityNotificationType.aiInsight ||
@@ -60,7 +61,8 @@ enum NotificationInboxFilter {
 Color _accentForType(CommunityNotificationType type, UiColors colors) {
   return switch (type) {
     CommunityNotificationType.security ||
-    CommunityNotificationType.paymentFailed => colors.bearish,
+    CommunityNotificationType.paymentFailed ||
+    CommunityNotificationType.subscriptionBadgeRevoked => colors.bearish,
     CommunityNotificationType.liveRoomStarted ||
     CommunityNotificationType.liveRoomReminder => colors.bearish,
     CommunityNotificationType.like ||
@@ -71,9 +73,11 @@ Color _accentForType(CommunityNotificationType type, UiColors colors) {
     CommunityNotificationType.priceAlert ||
     CommunityNotificationType.watchlistMover ||
     CommunityNotificationType.tradeExecution ||
+    CommunityNotificationType.subscriptionUpdate ||
     CommunityNotificationType.milestone ||
     CommunityNotificationType.followerMilestone => colors.bullish,
     CommunityNotificationType.marginAlert ||
+    CommunityNotificationType.subscriptionExpiringSoon ||
     CommunityNotificationType.experienceCheckin ||
     CommunityNotificationType.reviewResolved => colors.warning,
     CommunityNotificationType.marketBrief ||
@@ -197,24 +201,24 @@ class _AppLiveNotificationBannerState extends State<AppLiveNotificationBanner>
           ),
           child: Stack(
             children: <Widget>[
-              Positioned.directional(
-                textDirection: Directionality.of(context),
-                start: 0,
-                top: 0,
-                bottom: 0,
-                width: 3.5,
-                child: ColoredBox(color: accent),
-              ),
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(
-                      context.sp(theme.spacing.md) + 4,
-                      context.sp(theme.spacing.sm) + 2,
-                      context.sp(theme.spacing.sm) + 2,
-                      context.sp(theme.spacing.sm) + 2,
-                    ),
+                Positioned.directional(
+                  textDirection: Directionality.of(context),
+                  start: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: context.sz(3.5),
+                  child: ColoredBox(color: accent),
+                ),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        context.sp(theme.spacing.md) + context.sp(4),
+                        context.sp(theme.spacing.sm) + context.sp(2),
+                        context.sp(theme.spacing.sm) + context.sp(2),
+                        context.sp(theme.spacing.sm) + context.sp(2),
+                      ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -317,7 +321,7 @@ class _AppLiveNotificationBannerState extends State<AppLiveNotificationBanner>
                       animation: _progress,
                       builder: (_, _) => LinearProgressIndicator(
                         value: (1.0 - _progress.value).clamp(0.0, 1.0),
-                        minHeight: 2.2,
+                        minHeight: context.sz(2.2),
                         backgroundColor: colors.border.withValues(alpha: 0.25),
                         valueColor: AlwaysStoppedAnimation<Color>(accent),
                       ),
@@ -334,7 +338,9 @@ class _AppLiveNotificationBannerState extends State<AppLiveNotificationBanner>
     // Desktop & tablet: float the banner in the top-right corner (clear of the
     // sidebar) with a gentle slide/fade; phones keep the centered top banner.
     final Widget banner = ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: wide ? context.sz(400) : 460),
+      constraints: BoxConstraints(
+        maxWidth: wide ? context.sz(400) : context.sz(460),
+      ),
       child: GestureDetector(
         onTap: () {
           _dismiss();
@@ -371,9 +377,9 @@ class _AppLiveNotificationBannerState extends State<AppLiveNotificationBanner>
         bottom: false,
         child: Padding(
           padding: EdgeInsets.fromLTRB(
-            12,
-            wide ? context.sp(theme.spacing.md) : 8,
-            wide ? context.sp(theme.spacing.md) : 12,
+            context.sp(theme.spacing.sm),
+            wide ? context.sp(theme.spacing.md) : context.sp(theme.spacing.xs),
+            wide ? context.sp(theme.spacing.md) : context.sp(theme.spacing.sm),
             0,
           ),
           child: Align(
@@ -477,9 +483,17 @@ class _NotificationAvatarBadge extends StatelessWidget {
     }
 
     if (actor == null) return base;
+    final double miniBadgeSize = (size * 0.43).clamp(
+      context.sz(16),
+      context.sz(22),
+    );
+    final double miniIconSize = (miniBadgeSize * 0.56).clamp(
+      context.sz(9),
+      context.sz(13),
+    );
     return SizedBox(
-      width: size + 2,
-      height: size + 2,
+      width: size + context.sz(2),
+      height: size + context.sz(2),
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -488,14 +502,21 @@ class _NotificationAvatarBadge extends StatelessWidget {
             right: -1,
             bottom: -1,
             child: Container(
-              width: 18,
-              height: 18,
+              width: miniBadgeSize,
+              height: miniBadgeSize,
               decoration: BoxDecoration(
                 color: accent,
                 shape: BoxShape.circle,
-                border: Border.all(color: colors.surface, width: 1.5),
+                border: Border.all(
+                  color: colors.surface,
+                  width: context.sz(1.5),
+                ),
               ),
-              child: Icon(item.icon, size: 10, color: colors.onPrimary),
+              child: Icon(
+                item.icon,
+                size: miniIconSize,
+                color: colors.onPrimary,
+              ),
             ),
           ),
         ],
@@ -536,7 +557,7 @@ class AppNotificationTile extends StatelessWidget {
       context,
       barrierLabel: 'Close notification actions',
       builder: (ctx) => AppCompactBottomSheet(
-        leading: _NotificationAvatarBadge(item: item, size: 36),
+        leading: _NotificationAvatarBadge(item: item, size: ctx.sz(36)),
         title: item.title?.trim().isNotEmpty == true
             ? item.title!
             : (item.actor?.displayName ?? 'AlphaJournal'),
@@ -646,37 +667,55 @@ class AppNotificationTile extends StatelessWidget {
 
     Widget? trailing;
     if (item.type.isFollowAlert && actor != null && onFollowToggle != null) {
-      if (item.isFollowingBack && onTraderBellTap != null) {
-        trailing = Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppTraderNotifyBellButton(
-              preference: traderNotifyPref ??
-                  TraderNotifyPreference(
-                    traderId: actor.id,
-                    displayName: actor.displayName,
-                    handle: actor.cleanHandle,
-                    avatarUrl: actor.avatarUrl,
-                  ),
-              size: UiSize.xs,
-              onPressed: onTraderBellTap,
+      trailing = AppFollowBellSplitButton(
+        isFollowing: item.isFollowingBack,
+        handleLabel: actor.displayHandle,
+        followLabel: 'Follow back',
+        followingLabel: 'Following',
+        size: UiSize.xs,
+        iconOnlyOnMobile: true,
+        intent: UiIntent.primary,
+        preference: traderNotifyPref ??
+            TraderNotifyPreference(
+              traderId: actor.id,
+              displayName: actor.displayName,
+              handle: actor.cleanHandle,
+              avatarUrl: actor.avatarUrl,
             ),
-          ],
-        );
-      } else {
-        trailing = UiButton(
-          label: item.isFollowingBack ? 'Following' : 'Follow back',
-          size: UiSize.xs,
-          variant: item.isFollowingBack ? UiVariant.outline : UiVariant.primary,
-          onPressed: onFollowToggle,
-        );
-      }
+        onFollowTap: onFollowToggle,
+        onNotifyTap: onTraderBellTap,
+      );
     } else if (item.type == CommunityNotificationType.liveRoomStarted) {
       trailing = UiButton(
         label: 'Join Live',
         size: UiSize.xs,
         variant: UiVariant.primary,
         intent: UiIntent.bearish,
+        onPressed: onTap,
+      );
+    } else if (item.type == CommunityNotificationType.subscriptionBadgeRevoked ||
+        item.type == CommunityNotificationType.paymentFailed) {
+      trailing = UiButton(
+        label: 'Renew',
+        size: UiSize.xs,
+        variant: UiVariant.primary,
+        intent: UiIntent.bearish,
+        onPressed: onTap,
+      );
+    } else if (item.type == CommunityNotificationType.subscriptionExpiringSoon) {
+      trailing = UiButton(
+        label: 'Renew',
+        size: UiSize.xs,
+        variant: UiVariant.soft,
+        intent: UiIntent.warning,
+        onPressed: onTap,
+      );
+    } else if (item.type == CommunityNotificationType.subscriptionUpdate) {
+      trailing = UiButton(
+        label: 'Billing',
+        size: UiSize.xs,
+        variant: UiVariant.soft,
+        intent: UiIntent.bullish,
         onPressed: onTap,
       );
     } else if (item.type == CommunityNotificationType.experienceCheckin) {
@@ -699,16 +738,32 @@ class AppNotificationTile extends StatelessWidget {
       );
     }
 
-    final Widget row = Material(
-      color: isUnread
-          ? accent.withValues(alpha: 0.065)
-          : Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: () => _openPeekSheet(context),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: context.sz(64)),
-          child: Padding(
+    final double effectiveTextScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final bool stackTrailingBelow =
+        trailing != null && effectiveTextScale >= 1.25 && context.uiRes.isMobile;
+    final int bodyMaxLines = effectiveTextScale >= 1.25 ? 4 : 3;
+
+    final Color tileBg = isUnread
+        ? Color.alphaBlend(accent.withValues(alpha: 0.065), colors.surface)
+        : colors.surface;
+
+    final Widget row = Semantics(
+      button: true,
+      label: '$primaryName $bodyText',
+      child: Material(
+        color: tileBg,
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: () => _openPeekSheet(context),
+          hoverColor: colors.surfaceHover,
+          splashColor: accent.withValues(alpha: 0.12),
+          highlightColor: accent.withValues(alpha: 0.07),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: context.sz(64),
+              minWidth: double.infinity,
+            ),
+            child: Padding(
             padding: EdgeInsets.symmetric(
               horizontal: context.sp(theme.spacing.md),
               vertical: context.sp(theme.spacing.sm),
@@ -727,7 +782,7 @@ class AppNotificationTile extends StatelessWidget {
                         TextSpan(
                           style: context.uiText.body.copyWith(
                             fontSize: context.fs(13.5),
-                            height: 1.32,
+                            height: 1.35,
                             color: colors.foreground,
                           ),
                           children: [
@@ -747,7 +802,7 @@ class AppNotificationTile extends StatelessWidget {
                             ),
                           ],
                         ),
-                        maxLines: 3,
+                        maxLines: bodyMaxLines,
                         overflow: TextOverflow.ellipsis,
                       ),
                       if (item.postSnippet != null &&
@@ -794,12 +849,51 @@ class AppNotificationTile extends StatelessWidget {
                               variant: UiBadgeVariant.soft,
                               size: UiSize.xs,
                             ),
+                          if (item.type ==
+                              CommunityNotificationType.subscriptionBadgeRevoked)
+                            const UiBadge(
+                              label: 'BADGE REMOVED',
+                              intent: UiIntent.bearish,
+                              variant: UiBadgeVariant.soft,
+                              size: UiSize.xs,
+                            ),
+                          if (item.type ==
+                              CommunityNotificationType.subscriptionExpiringSoon)
+                            const UiBadge(
+                              label: 'EXPIRING SOON',
+                              intent: UiIntent.warning,
+                              variant: UiBadgeVariant.soft,
+                              size: UiSize.xs,
+                            ),
+                          if (item.type ==
+                              CommunityNotificationType.paymentFailed)
+                            const UiBadge(
+                              label: 'PAYMENT FAILED',
+                              intent: UiIntent.bearish,
+                              variant: UiBadgeVariant.soft,
+                              size: UiSize.xs,
+                            ),
+                          if (item.type ==
+                              CommunityNotificationType.subscriptionUpdate)
+                            const UiBadge(
+                              label: 'SUBSCRIPTION',
+                              intent: UiIntent.bullish,
+                              variant: UiBadgeVariant.soft,
+                              size: UiSize.xs,
+                            ),
                         ],
                       ),
+                      if (stackTrailingBelow) ...[
+                        SizedBox(height: context.sp(theme.spacing.xs)),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: trailing,
+                        ),
+                      ],
                     ],
                   ),
                 ),
-                if (trailing != null) ...[
+                if (trailing != null && !stackTrailingBelow) ...[
                   SizedBox(width: context.sp(theme.spacing.xs)),
                   trailing,
                 ],
@@ -822,6 +916,7 @@ class AppNotificationTile extends StatelessWidget {
           ),
         ),
       ),
+    ),
     );
 
     if (onToggleRead == null && onArchive == null) return row;
@@ -844,7 +939,7 @@ class AppNotificationTile extends StatelessWidget {
       background: Container(
         color: colors.primary.withValues(alpha: 0.16),
         alignment: Alignment.centerLeft,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
+        padding: EdgeInsets.symmetric(horizontal: context.sp(theme.spacing.lg)),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -853,9 +948,9 @@ class AppNotificationTile extends StatelessWidget {
                   ? Icons.mark_email_unread_outlined
                   : Icons.mark_email_read_outlined,
               color: colors.primary,
-              size: 20,
+              size: context.sz(20),
             ),
-            const SizedBox(width: 6),
+            SizedBox(width: context.sp(theme.spacing.xs)),
             Text(
               item.read ? 'Unread' : 'Read',
               style: context.uiText.caption.copyWith(
@@ -869,7 +964,7 @@ class AppNotificationTile extends StatelessWidget {
       secondaryBackground: Container(
         color: colors.bearish.withValues(alpha: 0.16),
         alignment: Alignment.centerRight,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
+        padding: EdgeInsets.symmetric(horizontal: context.sp(theme.spacing.lg)),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -880,8 +975,12 @@ class AppNotificationTile extends StatelessWidget {
                 fontWeight: FontWeight.w700,
               ),
             ),
-            const SizedBox(width: 6),
-            Icon(Icons.archive_outlined, color: colors.bearish, size: 20),
+            SizedBox(width: context.sp(theme.spacing.xs)),
+            Icon(
+              Icons.archive_outlined,
+              color: colors.bearish,
+              size: context.sz(20),
+            ),
           ],
         ),
       ),
@@ -1070,6 +1169,9 @@ class _AppNotificationsCenterBodyState
       pushDisabledHint: _push.isConfigured && _push.status != 'subscribed',
       onEnablePush: _push.enable,
       onSave: widget.repository.setTraderNotifyPreference,
+      onUnfollow: () async {
+        await widget.repository.toggleFollow(actor.id);
+      },
     );
   }
 
@@ -1159,7 +1261,12 @@ class _AppNotificationsCenterBodyState
         // Quick utility chips: Unread only · Desk Focus Mode · Mark tab read · Archive read
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
+          padding: EdgeInsets.fromLTRB(
+            context.sp(theme.spacing.md),
+            context.sp(theme.spacing.xxs),
+            context.sp(theme.spacing.md),
+            context.sp(theme.spacing.xs),
+          ),
           child: Row(
             children: [
               UiBadge(
@@ -1173,7 +1280,7 @@ class _AppNotificationsCenterBodyState
                 size: UiSize.sm,
                 onTap: () => setState(() => _unreadOnly = !_unreadOnly),
               ),
-              const SizedBox(width: 8),
+              SizedBox(width: context.sp(theme.spacing.xs)),
               UiBadge(
                 label: focusActive ? 'Focus ON (2h)' : 'Desk Focus',
                 icon: focusActive
@@ -1186,7 +1293,7 @@ class _AppNotificationsCenterBodyState
                 onTap: () => _toggleFocusMode(prefs),
               ),
               if (unreadInTab.isNotEmpty) ...[
-                const SizedBox(width: 8),
+                SizedBox(width: context.sp(theme.spacing.xs)),
                 UiBadge(
                   label: _filter == NotificationInboxFilter.all
                       ? 'Mark all read'
@@ -1199,7 +1306,7 @@ class _AppNotificationsCenterBodyState
                 ),
               ],
               if (allItems.any((n) => n.read)) ...[
-                const SizedBox(width: 8),
+                SizedBox(width: context.sp(theme.spacing.xs)),
                 UiBadge(
                   label: 'Archive read',
                   icon: Icons.archive_outlined,
@@ -1215,7 +1322,12 @@ class _AppNotificationsCenterBodyState
         // Collapsible search field
         if (_searchOpen)
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+            padding: EdgeInsets.fromLTRB(
+              context.sp(theme.spacing.md),
+              0,
+              context.sp(theme.spacing.md),
+              context.sp(theme.spacing.xs),
+            ),
             child: UiSearchField(
               value: _searchQuery,
               hintText: 'Filter by trader, ticker, or message…',
@@ -1226,7 +1338,12 @@ class _AppNotificationsCenterBodyState
         // Scrollable category filter pills
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
+          padding: EdgeInsets.fromLTRB(
+            context.sp(theme.spacing.md),
+            context.sp(theme.spacing.xxs),
+            context.sp(theme.spacing.md),
+            context.sp(theme.spacing.xs),
+          ),
           child: Row(
             children: [
               for (final filter in NotificationInboxFilter.values) ...[
@@ -1250,7 +1367,7 @@ class _AppNotificationsCenterBodyState
                     );
                   },
                 ),
-                const SizedBox(width: 6),
+                SizedBox(width: context.sp(theme.spacing.xs)),
               ],
             ],
           ),
@@ -1260,7 +1377,12 @@ class _AppNotificationsCenterBodyState
         // Push opt-in strip (platform-aware copy — never says "browser" on native!)
         if (showPushStrip)
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+            padding: EdgeInsets.fromLTRB(
+              context.sp(theme.spacing.md),
+              context.sp(theme.spacing.sm),
+              context.sp(theme.spacing.md),
+              context.sp(theme.spacing.xxs),
+            ),
             child: UiCallout(
               intent: _push.status == 'denied' ? UiIntent.warning : UiIntent.info,
               title: _push.status == 'denied'
@@ -1321,9 +1443,9 @@ class _AppNotificationsCenterBodyState
                   child: ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: EdgeInsets.fromLTRB(
-                      20,
-                      48,
-                      20,
+                      context.sp(theme.spacing.lg),
+                      context.sp(theme.spacing.xxl),
+                      context.sp(theme.spacing.lg),
                       widget.bottomPadding,
                     ),
                     children: [
@@ -1435,7 +1557,12 @@ class _AppNotificationsCenterBodyState
                       if (widget.repository.hasMoreNotifications &&
                           allItems.length >= 40)
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+                          padding: EdgeInsets.fromLTRB(
+                            context.sp(theme.spacing.md),
+                            context.sp(theme.spacing.md),
+                            context.sp(theme.spacing.md),
+                            context.sp(theme.spacing.xs),
+                          ),
                           child: UiButton(
                             label: 'Load earlier notifications',
                             variant: UiVariant.outline,

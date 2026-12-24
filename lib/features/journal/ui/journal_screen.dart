@@ -1264,7 +1264,7 @@ class JournalScreenState extends State<JournalScreen> {
             style: context.uiText.caption.copyWith(
               color: isSelected ? colors.background : colors.foregroundMuted,
               fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-              fontSize: 12,
+              fontSize: context.fs(12),
             ),
           ),
         ),
@@ -1331,7 +1331,7 @@ class JournalScreenState extends State<JournalScreen> {
                       style: context.uiText.caption.copyWith(
                         color: colors.foreground,
                         fontWeight: FontWeight.w600,
-                        fontSize: 12,
+                        fontSize: context.fs(12),
                       ),
                     ),
                   ),
@@ -1368,7 +1368,7 @@ class JournalScreenState extends State<JournalScreen> {
                     style: context.uiText.caption.copyWith(
                       color: colors.foreground,
                       fontWeight: FontWeight.w600,
-                      fontSize: 12,
+                      fontSize: context.fs(12),
                     ),
                   ),
                 ),

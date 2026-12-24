@@ -62,16 +62,16 @@ class UiPalette {
     Color(0xFF5C9CB8),
   ];
 
-  // High-contrast jewel series for light surfaces (WCAG AA+ on white/alabaster)
+  // High-contrast crisp series for light surfaces (WCAG AA+ on white/cool-alabaster)
   static const List<Color> seriesLight = <Color>[
-    Color(0xFF3E52BD),
-    Color(0xFF187A71),
-    Color(0xFF9C5E09),
-    Color(0xFFA63960),
-    Color(0xFF6348A8),
-    Color(0xFF157347),
-    Color(0xFFB3531D),
-    Color(0xFF236685),
+    Color(0xFF1D4ED8),
+    Color(0xFF0D9488),
+    Color(0xFFD97706),
+    Color(0xFFDB2777),
+    Color(0xFF7C3AED),
+    Color(0xFF059669),
+    Color(0xFFEA580C),
+    Color(0xFF0284C7),
   ];
 }
 
@@ -137,30 +137,30 @@ class UiColors {
   Color get error => destructive;
 
   factory UiColors.light() => const UiColors(
-    background: Color(0xFFF5F4F1),
+    background: Color(0xFFF7F9FC),
     surface: UiPalette.white,
-    surfaceMuted: Color(0xFFECEAE5),
-    surfaceHover: Color(0xFFE3E0DA),
-    overlay: Color(0x9911100F),
-    border: Color(0xFFCFCCC4),
-    borderStrong: Color(0xFFA6A096),
-    foreground: Color(0xFF0D0C0B),
-    foregroundMuted: Color(0xFF3A3632),
-    foregroundSubtle: Color(0xFF524D47),
-    primary: Color(0xFF11100F),
-    primaryHover: Color(0xFF2B2826),
+    surfaceMuted: Color(0xFFEEF2F7),
+    surfaceHover: Color(0xFFE3E9F2),
+    overlay: Color(0x8C0F172A),
+    border: Color(0xFFDCE3EE),
+    borderStrong: Color(0xFFB5C2D4),
+    foreground: Color(0xFF0F172A),
+    foregroundMuted: Color(0xFF475569),
+    foregroundSubtle: Color(0xFF64748B),
+    primary: Color(0xFF1D4ED8),
+    primaryHover: Color(0xFF1E40AF),
     onPrimary: UiPalette.white,
-    secondary: Color(0xFFEAE7E2),
-    onSecondary: Color(0xFF0D0C0B),
-    bullish: Color(0xFF147246),
-    bearish: Color(0xFFB42318),
-    warning: Color(0xFF965800),
-    info: Color(0xFF1A5E7E),
-    destructive: Color(0xFFB42318),
+    secondary: Color(0xFFEBF1FA),
+    onSecondary: Color(0xFF0F172A),
+    bullish: Color(0xFF057A55),
+    bearish: Color(0xFFDC2626),
+    warning: Color(0xFFB45309),
+    info: Color(0xFF0369A1),
+    destructive: Color(0xFFDC2626),
     onDestructive: UiPalette.white,
-    focusRing: Color(0xFF3E52BD),
-    disabledBackground: Color(0xFFEAE7E2),
-    disabledForeground: Color(0xFF6B655E),
+    focusRing: Color(0xFF2563EB),
+    disabledBackground: Color(0xFFE2E8F0),
+    disabledForeground: Color(0xFF64748B),
     series: UiPalette.seriesLight,
   );
 
@@ -473,19 +473,19 @@ class UiShadows {
 
   factory UiShadows.light() => const UiShadows(
     sm: <BoxShadow>[
-      BoxShadow(color: Color(0x121A1512), blurRadius: 3, offset: Offset(0, 1)),
+      BoxShadow(color: Color(0x0D0F172A), blurRadius: 4, offset: Offset(0, 1)),
     ],
     md: <BoxShadow>[
-      BoxShadow(color: Color(0x161A1512), blurRadius: 12, offset: Offset(0, 4)),
-      BoxShadow(color: Color(0x0D1A1512), blurRadius: 3, offset: Offset(0, 1)),
+      BoxShadow(color: Color(0x140F172A), blurRadius: 14, offset: Offset(0, 4)),
+      BoxShadow(color: Color(0x0A0F172A), blurRadius: 3, offset: Offset(0, 1)),
     ],
     lg: <BoxShadow>[
       BoxShadow(
-        color: Color(0x211A1512),
+        color: Color(0x1F0F172A),
         blurRadius: 32,
-        offset: Offset(0, 16),
+        offset: Offset(0, 14),
       ),
-      BoxShadow(color: Color(0x121A1512), blurRadius: 6, offset: Offset(0, 2)),
+      BoxShadow(color: Color(0x0F0F172A), blurRadius: 6, offset: Offset(0, 2)),
     ],
   );
 

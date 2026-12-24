@@ -205,7 +205,7 @@ class _CommunityVideoPlayerCardState extends State<CommunityVideoPlayerCard> {
                     Text(
                       video.providerLabel,
                       style: context.uiText.caption.copyWith(
-                        fontSize: 11.5,
+                        fontSize: context.fs(11.5),
                         fontWeight: FontWeight.w600,
                         color: Colors.white,
                       ),

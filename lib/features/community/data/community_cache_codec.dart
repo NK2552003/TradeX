@@ -226,6 +226,13 @@ class CommunityCacheCodec {
       if (safeBio != null && safeBio.isNotEmpty) 'bio': safeBio,
       'tier': a.tier.name,
       'subscription_tier': a.subscriptionTier,
+      if (a.subscriptionExpiresAt != null)
+        'subscription_expires_at':
+            a.subscriptionExpiresAt!.toUtc().toIso8601String(),
+      if (a.badgeRevokedAt != null)
+        'badge_revoked_at': a.badgeRevokedAt!.toUtc().toIso8601String(),
+      if (a.subscriptionStatus != null)
+        'subscription_status': a.subscriptionStatus,
       'verified': a.rawVerified,
       'is_following': a.isFollowing,
       'followers': a.followers,
@@ -262,6 +269,13 @@ class CommunityCacheCodec {
       bio: map['bio']?.toString(),
       tier: AppTokens.parseTier(tierName),
       subscriptionTier: subTier,
+      subscriptionExpiresAt: map['subscription_expires_at'] != null
+          ? DateTime.tryParse(map['subscription_expires_at'].toString())
+          : null,
+      badgeRevokedAt: map['badge_revoked_at'] != null
+          ? DateTime.tryParse(map['badge_revoked_at'].toString())
+          : null,
+      subscriptionStatus: map['subscription_status']?.toString(),
       verified: map['verified'] == true,
       isFollowing: map['is_following'] == true,
       followers: (map['followers'] as num?)?.toInt() ?? 0,

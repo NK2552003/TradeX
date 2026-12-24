@@ -1103,7 +1103,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
                               child: Text(
                                 'New',
                                 style: context.uiText.caption.copyWith(
-                                  fontSize: 11.5,
+                                  fontSize: context.fs(11.5),
                                   fontWeight: FontWeight.w700,
                                   color: Colors.white,
                                 ),
@@ -1116,7 +1116,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: context.uiText.caption.copyWith(
-                                  fontSize: 12.5,
+                                  fontSize: context.fs(12.5),
                                   fontWeight: FontWeight.w500,
                                   color: colors.foregroundMuted,
                                 ),
@@ -1211,7 +1211,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
                           textAlign: TextAlign.center,
                           style: context.uiText.body.copyWith(
                             color: colors.foregroundMuted,
-                            fontSize: responsive.isMobile ? 14.5 : 17.0,
+                            fontSize: context.fs(responsive.isMobile ? 14.5 : 17.0),
                             height: 1.58,
                           ),
                         ),
@@ -1410,7 +1410,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
           'Frequently Asked Questions',
           textAlign: responsive.isMobile ? TextAlign.left : TextAlign.right,
           style: context.uiText.display.copyWith(
-            fontSize: responsive.isMobile ? 24.0 : 34.0,
+            fontSize: context.fs(responsive.isMobile ? 24.0 : 34.0),
             fontWeight: FontWeight.w700,
             letterSpacing: -0.7,
           ),
@@ -1423,7 +1423,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
             textAlign: responsive.isMobile ? TextAlign.left : TextAlign.right,
             style: context.uiText.body.copyWith(
               color: colors.foregroundMuted,
-              fontSize: 14.0,
+              fontSize: context.fs(14.0),
               height: 1.55,
             ),
           ),
@@ -1520,7 +1520,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
           Text(
             items[i].question,
             style: context.uiText.bodyStrong.copyWith(
-              fontSize: 15.0,
+              fontSize: context.fs(15.0),
               fontWeight: FontWeight.w700,
               color: colors.foreground,
               height: 1.35,
@@ -1530,7 +1530,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
           Text(
             items[i].answer,
             style: context.uiText.body.copyWith(
-              fontSize: 14.0,
+              fontSize: context.fs(14.0),
               color: colors.foregroundMuted,
               height: 1.6,
             ),
@@ -1556,7 +1556,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
               'One subscription. Access to everything.',
           textAlign: TextAlign.left,
           style: context.uiText.display.copyWith(
-            fontSize: compact ? 24.0 : 34.0,
+            fontSize: context.fs(compact ? 24.0 : 34.0),
             fontWeight: FontWeight.w700,
             letterSpacing: -0.7,
             color: colors.foreground,
@@ -1570,7 +1570,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
             textAlign: TextAlign.left,
             style: context.uiText.body.copyWith(
               color: colors.foregroundMuted,
-              fontSize: 14.0,
+              fontSize: context.fs(14.0),
               height: 1.55,
             ),
           ),
@@ -1635,7 +1635,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
                 child: Text(
                   'Monthly',
                   style: context.uiText.bodyStrong.copyWith(
-                    fontSize: 13,
+                    fontSize: context.fs(13),
                     color: !_isAnnualPricing
                         ? colors.onPrimary
                         : colors.foregroundMuted,
@@ -1681,7 +1681,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
                     Text(
                       'Billed annually',
                       style: context.uiText.bodyStrong.copyWith(
-                        fontSize: 13,
+                        fontSize: context.fs(13),
                         color: _isAnnualPricing
                             ? colors.onPrimary
                             : colors.foregroundMuted,
@@ -1800,7 +1800,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
             'Prices shown in INR inclusive of 18% GST. Cancel or change your plan anytime from Settings → Billing.',
             textAlign: TextAlign.center,
             style: context.uiText.caption.copyWith(
-              fontSize: 12,
+              fontSize: context.fs(12),
               color: colors.foregroundSubtle,
             ),
           ),
@@ -2236,7 +2236,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
               Text(
                 plan.name,
                 style: context.uiText.heading.copyWith(
-                  fontSize: 16,
+                  fontSize: context.fs(16),
                   fontWeight: FontWeight.w600,
                   color: colors.foreground,
                 ),
@@ -2258,7 +2258,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
               Text(
                 plan.priceLabel(isAnnual: _isAnnualPricing),
                 style: context.uiText.display.copyWith(
-                  fontSize: 32,
+                  fontSize: context.fs(32),
                   fontWeight: FontWeight.w700,
                   letterSpacing: -0.8,
                   color: colors.foreground,
@@ -2268,7 +2268,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
               Text(
                 '/month',
                 style: context.uiText.caption.copyWith(
-                  fontSize: 12,
+                  fontSize: context.fs(12),
                   color: colors.foregroundSubtle,
                 ),
               ),
@@ -2278,7 +2278,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
           Text(
             billingCaption,
             style: context.uiText.caption.copyWith(
-              fontSize: 11.5,
+              fontSize: context.fs(11.5),
               color: _isAnnualPricing && plan.monthlyAmount > 0
                   ? colors.bullish
                   : colors.foregroundSubtle,
@@ -2297,7 +2297,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
           Text(
             introLine,
             style: context.uiText.caption.copyWith(
-              fontSize: 12,
+              fontSize: context.fs(12),
               color: colors.foregroundMuted,
             ),
           ),
@@ -2307,7 +2307,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
             Text(
               sections[s].heading,
               style: context.uiText.caption.copyWith(
-                fontSize: 11.5,
+                fontSize: context.fs(11.5),
                 fontWeight: FontWeight.w600,
                 color: colors.foregroundSubtle,
               ),
@@ -2334,7 +2334,7 @@ class _GetStartedPageState extends State<GetStartedPage> {
                       child: Text(
                         item.label,
                         style: context.uiText.caption.copyWith(
-                          fontSize: 12.5,
+                          fontSize: context.fs(12.5),
                           color: colors.foreground,
                           height: 1.32,
                         ),
@@ -2406,7 +2406,7 @@ class _LandingOverlayCtaButtonState extends State<_LandingOverlayCtaButton> {
           child: Text(
             widget.label,
             style: context.uiText.body.copyWith(
-              fontSize: 13.5,
+              fontSize: context.fs(13.5),
               fontWeight: FontWeight.w600,
               color: textColor,
             ),
@@ -2666,7 +2666,7 @@ class _SmoothBoldNavLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     final TextScaler textScaler = MediaQuery.textScalerOf(context);
     final TextStyle base = context.uiText.caption.copyWith(
-      fontSize: 13.0,
+      fontSize: context.fs(13.0),
       letterSpacing: -0.1,
       height: 1.25,
     );

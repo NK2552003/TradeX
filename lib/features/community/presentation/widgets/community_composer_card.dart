@@ -6,6 +6,7 @@ import 'package:alphajournal/core/config/customer_limitations.dart';
 import 'package:alphajournal/features/community/data/workspace_attachment_service.dart';
 import 'dart:convert';
 import 'dart:async';
+import 'package:alphajournal/core/utils/app_image_picker.dart';
 import 'package:alphajournal/core/utils/attachment_compression_service.dart';
 
 import 'package:flutter/foundation.dart';
@@ -27,7 +28,6 @@ import 'package:alphajournal/features/community/presentation/widgets/community_c
 import 'package:alphajournal/features/community/presentation/widgets/community_discussion_picker.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_mention_autocomplete.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_post_card.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_link_preview_tile.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_quote_card.dart';
@@ -938,16 +938,17 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
     if (_isUploadingChart || _submitting) return;
     setState(() {
       _isUploadingChart = true;
+      _preparingLabel = 'Opening image picker...';
       _attachmentError = null;
     });
     try {
-      final picked = await ImagePicker().pickMultiImage(
-        maxWidth: 2048,
-        maxHeight: 2048,
-        imageQuality: 88,
-        limit: 4,
-      );
       const int maxRawImageBytes = 15 * 1024 * 1024;
+      final List<AppPickedImage> picked = await AppImagePicker.pickMultipleImages(
+        limit: 4,
+        maxBytes: maxRawImageBytes,
+        maxDimension: 2048,
+        imageQuality: 88,
+      );
       for (var index = 0; index < picked.length; index++) {
         if (!mounted) return;
         setState(
@@ -956,16 +957,33 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
         );
         // Yield a frame so the loading label paints smoothly before decoding.
         await Future<void>.delayed(Duration.zero);
-        final file = picked[index];
+        final AppPickedImage file = picked[index];
         try {
-          if (await file.length() > maxRawImageBytes) {
-            throw const FormatException('Each image must be 15 MB or smaller.');
+          CompressedAttachment image;
+          try {
+            image = await AttachmentCompressionService.compressAttachment(
+              bytes: file.bytes,
+              filename: file.filename,
+              mimeType: file.mimeType,
+            );
+          } catch (compressError) {
+            debugPrint(
+              '[CommunityComposerCard] Compression fallback for ${file.filename}: $compressError',
+            );
+            if (file.bytes.length > 5 * 1024 * 1024) {
+              throw const FormatException(
+                'Could not optimize this image under 5 MB. Try a smaller JPG or PNG.',
+              );
+            }
+            image = CompressedAttachment(
+              bytes: file.bytes,
+              filename: file.filename,
+              mimeType: file.mimeType,
+              isImage: true,
+              originalByteSize: file.bytes.length,
+              compressedByteSize: file.bytes.length,
+            );
           }
-          final image = await AttachmentCompressionService.compressAttachment(
-            bytes: await file.readAsBytes(),
-            filename: file.name,
-            mimeType: file.mimeType,
-          );
           if (!image.isImage) {
             throw const FormatException('Select an image file.');
           }
@@ -982,36 +1000,60 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
           unawaited(_inspectChartImage(preview));
         } catch (error) {
           if (!mounted) return;
+          final String message = error is FormatException
+              ? error.message
+              : '$error';
           setState(() {
             _attachmentError =
-                '${_attachmentError == null ? '' : '$_attachmentError\n'}${file.name}: $error';
+                '${_attachmentError == null ? '' : '$_attachmentError\n'}${file.filename}: $message';
           });
         }
       }
     } catch (error) {
-      if (mounted) setState(() => _attachmentError = '$error');
+      final String message = error is FormatException
+          ? error.message
+          : '$error';
+      if (mounted) setState(() => _attachmentError = message);
     } finally {
-      if (mounted) setState(() => _isUploadingChart = false);
+      if (mounted) {
+        setState(() {
+          _isUploadingChart = false;
+          _preparingLabel = 'Preparing image...';
+        });
+      }
     }
   }
 
   Future<List<String>> _uploadPreparedImages() async {
     final result = <String>[];
-    for (final url in List<String>.of(_imageUrls)) {
+    final List<String> pendingUrls = List<String>.of(_imageUrls);
+    final int totalToUpload = pendingUrls
+        .where((String u) => _preparedImages.containsKey(u) && !_uploadedImages.containsKey(u))
+        .length;
+    int uploadedCount = 0;
+    for (final url in pendingUrls) {
       final image = _preparedImages[url];
       if (image == null) {
         result.add(url);
         continue;
       }
+      if (!_uploadedImages.containsKey(url) && mounted && totalToUpload > 0) {
+        uploadedCount++;
+        setState(() {
+          _preparingLabel =
+              'Uploading chart $uploadedCount of $totalToUpload...';
+        });
+      }
       final digestHex = await AttachmentCompressionService.computeSha256Hex(
         image.bytes,
       );
+      final String ext = AppImagePicker.extensionForMime(image.mimeType);
       final uploaded =
           _uploadedImages[url] ??
           await widget.repository.uploadAttachment(
             postId: _uploadBatchId,
             bytes: image.bytes,
-            filename: '$digestHex.webp',
+            filename: '$digestHex.$ext',
             alreadyCompressed: true,
             contentType: image.mimeType,
           );
@@ -2516,7 +2558,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
                     overflow: TextOverflow.ellipsis,
                     style: context.uiText.caption.copyWith(
                       color: theme.colors.foregroundSubtle,
-                      fontSize: 11,
+                      fontSize: context.fs(11),
                     ),
                   ),
                 ),
@@ -4561,7 +4603,7 @@ class _CommunityComposerCardState extends State<CommunityComposerCard> {
                                         ),
                                         child: Text(
                                           topic.emoji,
-                                          style: const TextStyle(fontSize: 16),
+                                          style: TextStyle(fontSize: ctx.fs(16)),
                                         ),
                                       ),
                                       SizedBox(width: ctx.sp(theme.spacing.sm)),

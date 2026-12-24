@@ -930,7 +930,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                         Text(
                           'AlphaJournal',
                           style: context.uiText.caption.copyWith(
-                            fontSize: 12,
+                            fontSize: context.fs(12),
                             fontWeight: FontWeight.w700,
                             color: colors.foreground,
                           ),
@@ -943,7 +943,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                     'One subscription. Access to everything.',
                     textAlign: TextAlign.center,
                     style: context.uiText.display.copyWith(
-                      fontSize: responsive.isMobile ? 24 : 30,
+                      fontSize: context.fs(responsive.isMobile ? 24 : 30),
                       fontWeight: FontWeight.w700,
                       letterSpacing: -0.5,
                     ),
@@ -956,7 +956,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                       textAlign: TextAlign.center,
                       style: context.uiText.body.copyWith(
                         color: colors.foregroundMuted,
-                        fontSize: 13.5,
+                        fontSize: context.fs(13.5),
                         height: 1.45,
                       ),
                     ),
@@ -1005,7 +1005,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                     'Re-pricing plans…',
                     style: context.uiText.caption.copyWith(
                       color: colors.foregroundMuted,
-                      fontSize: 12,
+                      fontSize: context.fs(12),
                     ),
                   ),
                 ),
@@ -1099,7 +1099,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
               Text(
                 label,
                 style: context.uiText.bodyStrong.copyWith(
-                  fontSize: 13,
+                  fontSize: context.fs(13),
                   color: isSelected ? colors.onPrimary : colors.foregroundMuted,
                 ),
               ),
@@ -1462,7 +1462,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: context.uiText.heading.copyWith(
-                    fontSize: 16,
+                    fontSize: context.fs(16),
                     fontWeight: FontWeight.w600,
                     color: colors.foreground,
                   ),
@@ -1487,7 +1487,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
               Text(
                 plan.priceLabel(isAnnual: _isAnnual),
                 style: context.uiText.display.copyWith(
-                  fontSize: 32.0,
+                  fontSize: context.fs(32.0),
                   fontWeight: FontWeight.w700,
                   letterSpacing: -0.8,
                   color: colors.foreground,
@@ -1498,7 +1498,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                 '/month',
                 style: context.uiText.caption.copyWith(
                   color: colors.foregroundSubtle,
-                  fontSize: 12.0,
+                  fontSize: context.fs(12.0),
                 ),
               ),
             ],
@@ -1513,7 +1513,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
               fontWeight: _isAnnual && plan.monthlyAmount > 0
                   ? FontWeight.w600
                   : FontWeight.normal,
-              fontSize: 11.5,
+              fontSize: context.fs(11.5),
             ),
           ),
           const SizedBox(height: 16),
@@ -1527,7 +1527,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
           Text(
             introLine,
             style: context.uiText.caption.copyWith(
-              fontSize: 12,
+              fontSize: context.fs(12),
               color: colors.foregroundMuted,
             ),
           ),
@@ -1537,7 +1537,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
             Text(
               sections[s].heading,
               style: context.uiText.caption.copyWith(
-                fontSize: 11.5,
+                fontSize: context.fs(11.5),
                 fontWeight: FontWeight.w600,
                 color: colors.foregroundSubtle,
               ),
@@ -1564,7 +1564,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                       child: Text(
                         item.label,
                         style: context.uiText.caption.copyWith(
-                          fontSize: 12.5,
+                          fontSize: context.fs(12.5),
                           color: colors.foreground,
                           height: 1.32,
                         ),
@@ -1594,7 +1594,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
           'Compare features across plans',
           textAlign: TextAlign.center,
           style: context.uiText.display.copyWith(
-            fontSize: responsive.isMobile ? 22.0 : 28.0,
+            fontSize: context.fs(responsive.isMobile ? 22.0 : 28.0),
             fontWeight: FontWeight.w400,
             letterSpacing: -0.5,
           ),
@@ -1624,7 +1624,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                   style: context.uiText.caption.copyWith(
                     color: colors.foreground,
                     fontWeight: FontWeight.w500,
-                    fontSize: 12,
+                    fontSize: context.fs(12),
                   ),
                 ),
               ],
@@ -1656,7 +1656,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                             'Features & Capabilities',
                             style: context.uiText.bodyStrong.copyWith(
                               color: colors.foregroundMuted,
-                              fontSize: 13,
+                              fontSize: context.fs(13),
                             ),
                           ),
                         ),
@@ -1709,7 +1709,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                           fontWeight: FontWeight.bold,
                           letterSpacing: 0.6,
                           color: colors.foregroundSubtle,
-                          fontSize: 11.0,
+                          fontSize: context.fs(11.0),
                         ),
                       ),
                     ),
@@ -1731,7 +1731,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                                   Text(
                                     row.title,
                                     style: context.uiText.bodyStrong.copyWith(
-                                      fontSize: 12.5,
+                                      fontSize: context.fs(12.5),
                                     ),
                                   ),
                                   if (row.tooltip != null &&
@@ -1745,7 +1745,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
                                       row.tooltip!,
                                       style: context.uiText.caption.copyWith(
                                         color: colors.foregroundMuted,
-                                        fontSize: 11.5,
+                                        fontSize: context.fs(11.5),
                                       ),
                                     ),
                                   ],
@@ -1829,7 +1829,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
           label,
           textAlign: TextAlign.center,
           style: context.uiText.bodyStrong.copyWith(
-            fontSize: 13,
+            fontSize: context.fs(13),
             color: isPrimary ? colors.primary : colors.foreground,
           ),
         ),
@@ -1838,7 +1838,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
             priceCaption,
             textAlign: TextAlign.center,
             style: context.uiText.caption.copyWith(
-              fontSize: 11,
+              fontSize: context.fs(11),
               color: colors.foregroundMuted,
             ),
           ),
@@ -1877,7 +1877,7 @@ class _ChangePlanPageState extends State<ChangePlanPage> {
       style: context.uiText.caption.copyWith(
         color: isPrimary ? colors.foreground : colors.foregroundMuted,
         fontWeight: isPrimary ? FontWeight.w600 : FontWeight.normal,
-        fontSize: 11.5,
+        fontSize: context.fs(11.5),
       ),
     );
   }
@@ -1953,7 +1953,7 @@ class _ChangePlanCtaButtonState extends State<_ChangePlanCtaButton> {
               widget.label,
               maxLines: 1,
               style: context.uiText.body.copyWith(
-                fontSize: 13.5,
+                fontSize: context.fs(13.5),
                 fontWeight: FontWeight.w600,
                 color: textColor,
               ),

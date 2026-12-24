@@ -8,6 +8,7 @@ import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_attachment_picker.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_attachment_tile.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_create_topic_dialog.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_highlighted_text.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_mention_autocomplete.dart';
 
@@ -95,6 +96,7 @@ class _CommunityDiscussionComposerState
 
   late CommunityDiscussionCategory _category;
   late String _topicSlug;
+  late CommunityDiscussionStatus _editStatus;
   String _setupSide = 'LONG';
   String _setupTimeframe = 'Daily';
   String _pollDurationDays = '3';
@@ -121,6 +123,7 @@ class _CommunityDiscussionComposerState
       text: existing?.body ?? widget.initialBody ?? '',
     )..addListener(_onBodyChanged);
     _category = existing?.category ?? widget.initialCategory;
+    _editStatus = existing?.status ?? CommunityDiscussionStatus.open;
     final topics = widget.communityRepo.topics;
     if (existing != null) {
       _topicSlug = existing.topicSlug;
@@ -245,6 +248,43 @@ class _CommunityDiscussionComposerState
     if (picked != null && mounted) {
       setState(() => _attachment = picked);
     }
+  }
+
+  Future<void> _openCreateStrategyTopic() async {
+    final created = await CommunityCreateTopicDialog.show(
+      context,
+      communityRepo: widget.communityRepo,
+    );
+    if (created == null || !mounted) return;
+    setState(() {
+      _topicSlug = created.topic.slug;
+      if (created.strategy != null) {
+        _category = CommunityDiscussionCategory.strategyReview;
+        final strat = created.strategy!;
+        _attachment ??= AppWritingPostAttachment(
+          source: AppLinkRef(
+            kind: AppLinkKind.strategy,
+            id: strat.id,
+            title: strat.name,
+            subtitle: strat.category,
+            isPublicContext: true,
+          ),
+          excerpt: (strat.summary ?? '').trim().isNotEmpty
+              ? strat.summary!.trim()
+              : '${strat.trades} trades · ${strat.winRate.toStringAsFixed(1)}% win rate',
+          tags: strat.tags,
+        );
+      }
+      _error = null;
+    });
+    UiToast.show(
+      context,
+      title: 'Topic "${created.topic.name}" ready',
+      message: created.strategy != null
+          ? 'Strategy linked and selected for this discussion.'
+          : 'Topic selected for this discussion.',
+      intent: UiIntent.success,
+    );
   }
 
   void _addImageUrl() {
@@ -384,10 +424,17 @@ class _CommunityDiscussionComposerState
           body: body,
           actorUserId: widget.author.id,
           isAdmin: widget.author.userRole == UserRole.userAdmin,
+          topicSlug: topic.slug,
+          topicName: topic.name,
+          topicEmoji: topic.emoji,
+          category: _category,
+          status: existing.isLocked ? null : _editStatus,
           tickers: tickers,
           tags: tags,
           tradeSetup: setup,
           clearTradeSetup: !_showSetupFields,
+          attachment: _attachment,
+          clearAttachment: _attachment == null && existing.attachment != null,
           imageUrls: List<String>.of(_imageUrls),
         );
         if (!mounted) return;
@@ -450,49 +497,93 @@ class _CommunityDiscussionComposerState
               ),
               UiGap.v(theme.spacing.sm),
             ],
-            if (!_isEditing) ...<Widget>[
-              // Topic selector (standard UiSelect form control)
-              UiSelect<String>(
-                label: 'Topic',
-                value: selectedTopic.slug,
-                expand: true,
-                searchable: true,
-                options: <UiOption<String>>[
-                  for (final t in topics)
-                    UiOption<String>(
-                      value: t.slug,
-                      label: '${t.emoji} ${t.name}',
+            // Topic selector + quick "+ Strategy Topic" creator
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: <Widget>[
+                Expanded(
+                  child: UiSelect<String>(
+                    label: 'Topic',
+                    value: selectedTopic.slug,
+                    expand: true,
+                    searchable: true,
+                    options: <UiOption<String>>[
+                      for (final t in topics)
+                        UiOption<String>(
+                          value: t.slug,
+                          label: '${t.emoji} ${t.name}',
+                        ),
+                    ],
+                    onChanged: (slug) => setState(() => _topicSlug = slug),
+                  ),
+                ),
+                UiGap.h(theme.spacing.xs),
+                UiButton(
+                  key: const ValueKey<String>('discussion-create-topic-btn'),
+                  label: 'New Topic',
+                  leadingIcon: Icons.add_rounded,
+                  tooltip: 'Create a topic for your strategy or custom theme',
+                  size: UiSize.sm,
+                  variant: UiVariant.soft,
+                  intent: UiIntent.primary,
+                  rounded: true,
+                  onPressed: _openCreateStrategyTopic,
+                ),
+              ],
+            ),
+            UiGap.v(theme.spacing.sm),
+            // Category pills inside standard UiField
+            UiField(
+              label: 'Category',
+              helper: _category.description,
+              child: Wrap(
+                spacing: context.sp(theme.spacing.xs),
+                runSpacing: context.sp(theme.spacing.xs),
+                children: <Widget>[
+                  for (final cat in CommunityDiscussionCategory.values)
+                    UiBadge(
+                      key: ValueKey<String>('discussion-cat-${cat.slug}'),
+                      label: '${cat.emoji} ${cat.shortLabel}',
+                      size: UiSize.sm,
+                      intent: _category == cat
+                          ? UiIntent.primary
+                          : UiIntent.neutral,
+                      variant: _category == cat
+                          ? UiBadgeVariant.solid
+                          : UiBadgeVariant.soft,
+                      onTap: () => setState(() => _category = cat),
                     ),
                 ],
-                onChanged: (slug) => setState(() => _topicSlug = slug),
               ),
+            ),
+            if (_isEditing && !widget.existingDiscussion!.isLocked) ...<Widget>[
               UiGap.v(theme.spacing.sm),
-              // Category pills inside standard UiField
               UiField(
-                label: 'Category',
-                helper: _category.description,
-                child: Wrap(
-                  spacing: context.sp(theme.spacing.xs),
-                  runSpacing: context.sp(theme.spacing.xs),
-                  children: <Widget>[
-                    for (final cat in CommunityDiscussionCategory.values)
-                      UiBadge(
-                        key: ValueKey<String>('discussion-cat-${cat.slug}'),
-                        label: '${cat.emoji} ${cat.shortLabel}',
-                        size: UiSize.sm,
-                        intent: _category == cat
-                            ? UiIntent.primary
-                            : UiIntent.neutral,
-                        variant: _category == cat
-                            ? UiBadgeVariant.solid
-                            : UiBadgeVariant.soft,
-                        onTap: () => setState(() => _category = cat),
-                      ),
+                label: 'Discussion Status',
+                helper: _editStatus == CommunityDiscussionStatus.closed
+                    ? 'Closed discussions remain readable but stop accepting new replies.'
+                    : 'Open discussions allow traders to post replies and votes.',
+                child: UiToggleGroup<CommunityDiscussionStatus>(
+                  value: _editStatus == CommunityDiscussionStatus.closed
+                      ? CommunityDiscussionStatus.closed
+                      : CommunityDiscussionStatus.open,
+                  variant: UiToggleGroupVariant.segmented,
+                  size: UiSize.sm,
+                  options: const <UiToggleOption<CommunityDiscussionStatus>>[
+                    UiToggleOption<CommunityDiscussionStatus>(
+                      value: CommunityDiscussionStatus.open,
+                      label: 'Open',
+                    ),
+                    UiToggleOption<CommunityDiscussionStatus>(
+                      value: CommunityDiscussionStatus.closed,
+                      label: 'Closed',
+                    ),
                   ],
+                  onChanged: (next) => setState(() => _editStatus = next),
                 ),
               ),
-              UiGap.v(theme.spacing.md),
             ],
+            UiGap.v(theme.spacing.md),
             UiInput(
               key: const ValueKey<String>('discussion-title-input'),
               controller: _titleCtrl,
@@ -658,17 +749,18 @@ class _CommunityDiscussionComposerState
                     onPressed: () =>
                         setState(() => _showPollFields = !_showPollFields),
                   ),
-                if (!_isEditing)
-                  UiButton(
-                    key: const ValueKey<String>('discussion-attach-record-btn'),
-                    label: _attachment != null ? 'Change Record' : 'Link Desk Record',
-                    size: UiSize.sm,
-                    variant:
-                        _attachment != null ? UiVariant.soft : UiVariant.outline,
-                    rounded: true,
-                    leadingIcon: Icons.attach_file_rounded,
-                    onPressed: _pickWorkspaceAttachment,
-                  ),
+                UiButton(
+                  key: const ValueKey<String>('discussion-attach-record-btn'),
+                  label: _attachment != null
+                      ? 'Change Strategy / Record'
+                      : 'Link Strategy / Record',
+                  size: UiSize.sm,
+                  variant:
+                      _attachment != null ? UiVariant.soft : UiVariant.outline,
+                  rounded: true,
+                  leadingIcon: Icons.attach_file_rounded,
+                  onPressed: _pickWorkspaceAttachment,
+                ),
                 UiButton(
                   key: const ValueKey<String>('discussion-toggle-chart-btn'),
                   label: _imageUrls.isNotEmpty

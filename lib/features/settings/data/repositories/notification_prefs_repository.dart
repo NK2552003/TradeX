@@ -135,6 +135,8 @@ class NotificationPrefsRepositoryImpl implements NotificationPrefsRepository {
     CommunityNotificationType.marketBrief => 'market_brief',
     CommunityNotificationType.aiInsight => 'ai_insights',
     CommunityNotificationType.subscriptionUpdate ||
+    CommunityNotificationType.subscriptionExpiringSoon ||
+    CommunityNotificationType.subscriptionBadgeRevoked ||
     CommunityNotificationType.paymentFailed => 'billing',
     CommunityNotificationType.affiliateUpdate => 'affiliate',
     CommunityNotificationType.followerMilestone ||
@@ -147,6 +149,7 @@ class NotificationPrefsRepositoryImpl implements NotificationPrefsRepository {
     CommunityNotificationType.security ||
     CommunityNotificationType.priceAlert ||
     CommunityNotificationType.marginAlert ||
+    CommunityNotificationType.subscriptionBadgeRevoked ||
     CommunityNotificationType.paymentFailed => true,
     _ => false,
   };
@@ -182,6 +185,10 @@ class NotificationPrefsRepositoryImpl implements NotificationPrefsRepository {
       CommunityNotificationType.messageReaction ||
       CommunityNotificationType.groupAdded => 'message',
       CommunityNotificationType.affiliateUpdate => 'affiliate',
+      CommunityNotificationType.subscriptionUpdate ||
+      CommunityNotificationType.subscriptionExpiringSoon ||
+      CommunityNotificationType.subscriptionBadgeRevoked ||
+      CommunityNotificationType.paymentFailed => 'system',
       CommunityNotificationType.security ||
       CommunityNotificationType.system => 'system',
       _ => 'community',

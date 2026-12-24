@@ -145,9 +145,386 @@ class AppTraderNotifyBellButton extends StatelessWidget {
   }
 }
 
+/// Unified YouTube-style split toggle combining a left rounded notification
+/// bell icon, a hairline vertical divider, and a right rounded Following
+/// control inside one capsule.
+///
+/// - When `isFollowing == false`: renders a single rounded Follow / Subscribe
+///   pill (icon-only on mobile when [iconOnlyOnMobile] is true).
+/// - When `isFollowing == true` and [onNotifyTap] is provided: renders ONE
+///   combined pill `[ 🔔 | Following ]` (or `[ 🔔 | ✓ ]` on mobile when
+///   [iconOnlyOnMobile] is true) so the bell and follow states match perfectly.
+class AppFollowBellSplitButton extends StatelessWidget {
+  const AppFollowBellSplitButton({
+    super.key,
+    required this.isFollowing,
+    required this.onFollowTap,
+    this.preference,
+    this.onNotifyTap,
+    this.handleLabel = '',
+    this.followLabel = 'Follow',
+    this.followingLabel = 'Following',
+    this.followIcon,
+    this.followingIcon,
+    this.size = UiSize.sm,
+    this.outlinedFollow = false,
+    this.iconOnlyOnMobile = true,
+    this.loading = false,
+    this.expand = false,
+    this.intent,
+  });
+
+  final bool isFollowing;
+  final VoidCallback? onFollowTap;
+  final TraderNotifyPreference? preference;
+  final VoidCallback? onNotifyTap;
+  final String handleLabel;
+  final String followLabel;
+  final String followingLabel;
+  final IconData? followIcon;
+  final IconData? followingIcon;
+  final UiSize size;
+  final bool outlinedFollow;
+  final bool iconOnlyOnMobile;
+  final bool loading;
+  final bool expand;
+  final UiIntent? intent;
+
+  @override
+  Widget build(BuildContext context) {
+    final UiTheme theme = context.ui;
+    final colors = theme.colors;
+    final bool isMobile = context.uiRes.isMobile;
+    final bool compactIcons = iconOnlyOnMobile && isMobile && !expand;
+
+    final double pillHeight = size.height(context);
+    final double iconSize = switch (size) {
+      UiSize.xs => context.sz(16),
+      UiSize.sm => context.sz(17),
+      UiSize.md => context.sz(18),
+      UiSize.lg => context.sz(20),
+      UiSize.xl => context.sz(22),
+    };
+    final double fontSize = switch (size) {
+      UiSize.xs => context.fs(12.5),
+      UiSize.sm => context.fs(13),
+      UiSize.md => context.fs(13.5),
+      UiSize.lg => context.fs(14.5),
+    };
+    final double hPad = switch (size) {
+      UiSize.xs => context.sp(11),
+      UiSize.sm => context.sp(13),
+      UiSize.md => context.sp(15),
+      UiSize.lg => context.sp(18),
+    };
+    final double bellPad = switch (size) {
+      UiSize.xs => context.sp(9),
+      UiSize.sm => context.sp(11),
+      UiSize.md => context.sp(12),
+      UiSize.lg => context.sp(14),
+    };
+    final double radiusVal = pillHeight / 2;
+    final BorderRadius pillRadius = BorderRadius.circular(radiusVal);
+    final String cleanTarget = handleLabel.trim().isEmpty
+        ? 'trader'
+        : handleLabel.trim();
+
+    final Color accentColor = switch (intent) {
+      UiIntent.warning => colors.warning,
+      UiIntent.success => colors.bullish,
+      UiIntent.danger => colors.bearish,
+      UiIntent.primary => colors.primary,
+      _ => colors.foreground,
+    };
+    final Color accentFg = switch (intent) {
+      UiIntent.warning => colors.onPrimary,
+      UiIntent.success => colors.onPrimary,
+      UiIntent.danger => colors.onPrimary,
+      UiIntent.primary => colors.onPrimary,
+      _ => colors.background,
+    };
+
+    // -------------------------------------------------------------------------
+    // NOT FOLLOWING -> single matching rounded Follow / Subscribe capsule
+    // -------------------------------------------------------------------------
+    if (!isFollowing) {
+      final bool filled = !outlinedFollow;
+      final Color bg = filled ? accentColor : colors.surface;
+      final Color fg = filled ? accentFg : colors.foreground;
+      final Color borderCol = filled
+          ? accentColor
+          : colors.border.withValues(alpha: 0.92);
+      final String labelTooltip = '$followLabel $cleanTarget';
+
+      final Widget followChild = loading
+          ? SizedBox(
+              width: iconSize,
+              height: iconSize,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: fg,
+              ),
+            )
+          : compactIcons
+              ? Icon(
+                  followIcon ?? Icons.person_add_alt_1_rounded,
+                  size: iconSize,
+                  color: fg,
+                )
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (followIcon != null) ...[
+                      Icon(followIcon, size: iconSize - 1, color: fg),
+                      SizedBox(width: context.sp(5)),
+                    ],
+                    Flexible(
+                      child: Text(
+                        followLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.uiText.caption.copyWith(
+                          color: fg,
+                          fontWeight: FontWeight.w700,
+                          fontSize: fontSize,
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+
+      return Semantics(
+        button: true,
+        label: labelTooltip,
+        child: Tooltip(
+          message: labelTooltip,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: 44,
+              minWidth: compactIcons ? 44 : 0,
+            ),
+            child: Center(
+              widthFactor: expand ? null : 1,
+              child: Material(
+                color: bg,
+                shape: RoundedRectangleBorder(
+                  borderRadius: pillRadius,
+                  side: BorderSide(
+                    color: borderCol,
+                    width: theme.borders.hairline,
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: loading ? null : onFollowTap,
+                  borderRadius: pillRadius,
+                  hoverColor: filled
+                      ? fg.withValues(alpha: 0.08)
+                      : colors.surfaceHover,
+                  splashColor: fg.withValues(alpha: 0.12),
+                  child: Container(
+                    height: pillHeight,
+                    width: expand ? double.infinity : null,
+                    constraints: BoxConstraints(
+                      minWidth: compactIcons
+                          ? pillHeight + context.sp(6)
+                          : context.sz(outlinedFollow ? 72 : 82),
+                    ),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compactIcons ? bellPad : hPad,
+                    ),
+                    alignment: Alignment.center,
+                    child: followChild,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // -------------------------------------------------------------------------
+    // FOLLOWING -> ONE combined split capsule [ 🔔 | Following ]
+    // -------------------------------------------------------------------------
+    final pref = preference ?? const TraderNotifyPreference(traderId: '');
+    final bool isSnoozed = pref.isSnoozed;
+    final bool isAll = !isSnoozed && pref.level == TraderNotifyLevel.all;
+    final bool isHighlights =
+        !isSnoozed && pref.level == TraderNotifyLevel.highlights;
+    final bool bellActive = isAll || isHighlights;
+    final bool showBell = onNotifyTap != null;
+
+    final IconData bellIcon = isSnoozed
+        ? Icons.notifications_paused_outlined
+        : isAll
+            ? Icons.notifications_active_rounded
+            : isHighlights
+                ? Icons.notifications_rounded
+                : Icons.notifications_none_rounded;
+
+    final Color bellFg = isSnoozed
+        ? colors.warning
+        : bellActive
+            ? colors.primary
+            : colors.foregroundMuted;
+    final Color bellBg = isSnoozed
+        ? colors.warning.withValues(alpha: 0.12)
+        : bellActive
+            ? colors.primary.withValues(alpha: 0.12)
+            : Colors.transparent;
+
+    final String bellTooltip = isSnoozed
+        ? 'Alerts snoozed for $cleanTarget — tap to customize'
+        : isAll
+            ? 'All alerts on for $cleanTarget — tap to customize'
+            : isHighlights
+                ? 'Highlight alerts on for $cleanTarget — tap to customize'
+                : 'Customize alerts for $cleanTarget';
+
+    final String followTooltip = '$followingLabel $cleanTarget — tap to unfollow';
+    final Color outerBg = colors.surfaceMuted.withValues(alpha: 0.45);
+    final Color borderCol = colors.border.withValues(alpha: 0.92);
+    final Color dividerCol = colors.border.withValues(alpha: 0.92);
+    final Color followFg = colors.foreground;
+
+    final Widget rightContent = loading
+        ? SizedBox(
+            width: iconSize,
+            height: iconSize,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: followFg,
+            ),
+          )
+        : compactIcons
+            ? Icon(
+                followingIcon ?? Icons.how_to_reg_rounded,
+                size: iconSize,
+                color: followFg,
+              )
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (!showBell) ...[
+                    Icon(
+                      followingIcon ?? Icons.check_rounded,
+                      size: iconSize - 1,
+                      color: followFg,
+                    ),
+                    SizedBox(width: context.sp(5)),
+                  ],
+                  Flexible(
+                    child: Text(
+                      followingLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.uiText.caption.copyWith(
+                        color: followFg,
+                        fontWeight: FontWeight.w700,
+                        fontSize: fontSize,
+                      ),
+                    ),
+                  ),
+                ],
+              );
+
+    final Widget rightSegment = Semantics(
+      button: true,
+      label: followTooltip,
+      child: Tooltip(
+        message: followTooltip,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: loading ? null : onFollowTap,
+            borderRadius: showBell
+                ? BorderRadius.horizontal(right: Radius.circular(radiusVal))
+                : pillRadius,
+            hoverColor: colors.surfaceHover,
+            splashColor: colors.primary.withValues(alpha: 0.12),
+            child: Container(
+              height: pillHeight,
+              padding: EdgeInsets.symmetric(
+                horizontal: compactIcons ? bellPad : hPad,
+              ),
+              alignment: Alignment.center,
+              child: rightContent,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final Widget pill = Container(
+      height: pillHeight,
+      decoration: BoxDecoration(
+        color: outerBg,
+        borderRadius: pillRadius,
+        border: Border.all(color: borderCol, width: theme.borders.hairline),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Row(
+        mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (showBell) ...[
+            Semantics(
+              button: true,
+              label: bellTooltip,
+              child: Tooltip(
+                message: bellTooltip,
+                child: Material(
+                  color: bellBg,
+                  child: InkWell(
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      onNotifyTap!();
+                    },
+                    borderRadius: BorderRadius.horizontal(
+                      left: Radius.circular(radiusVal),
+                    ),
+                    hoverColor: colors.surfaceHover,
+                    splashColor: colors.primary.withValues(alpha: 0.14),
+                    child: Container(
+                      height: pillHeight,
+                      constraints: BoxConstraints(
+                        minWidth: pillHeight + context.sp(4),
+                      ),
+                      padding: EdgeInsets.symmetric(horizontal: bellPad),
+                      alignment: Alignment.center,
+                      child: Icon(bellIcon, size: iconSize, color: bellFg),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Container(
+              width: theme.borders.hairline < 1.0 ? 1.0 : theme.borders.hairline,
+              color: dividerCol,
+            ),
+          ],
+          if (expand) Expanded(child: rightSegment) else rightSegment,
+        ],
+      ),
+    );
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Center(
+        widthFactor: expand ? null : 1,
+        child: pill,
+      ),
+    );
+  }
+}
+
 /// Compact floating bottom sheet allowing a user to configure per-trader bell
 /// notifications (`All posts` / `Highlights` / `Off`, Live rooms toggle, public
-/// workspace notes/journal/strategy shares toggle, and quick 7-day snooze).
+/// workspace notes/journal/strategy shares toggle, quick 7-day snooze, and
+/// optional YouTube-style Unfollow action).
 class AppTraderNotifySheet extends StatefulWidget {
   const AppTraderNotifySheet({
     super.key,
@@ -155,12 +532,16 @@ class AppTraderNotifySheet extends StatefulWidget {
     required this.onSave,
     this.pushDisabledHint = false,
     this.onEnablePush,
+    this.onUnfollow,
+    this.unfollowLabel,
   });
 
   final TraderNotifyPreference initial;
   final Future<void> Function(TraderNotifyPreference updated) onSave;
   final bool pushDisabledHint;
   final Future<void> Function()? onEnablePush;
+  final Future<void> Function()? onUnfollow;
+  final String? unfollowLabel;
 
   static Future<TraderNotifyPreference?> show(
     BuildContext context, {
@@ -168,6 +549,8 @@ class AppTraderNotifySheet extends StatefulWidget {
     required Future<void> Function(TraderNotifyPreference updated) onSave,
     bool pushDisabledHint = false,
     Future<void> Function()? onEnablePush,
+    Future<void> Function()? onUnfollow,
+    String? unfollowLabel,
   }) {
     return AppCompactBottomSheet.show<TraderNotifyPreference>(
       context,
@@ -177,6 +560,8 @@ class AppTraderNotifySheet extends StatefulWidget {
         onSave: onSave,
         pushDisabledHint: pushDisabledHint,
         onEnablePush: onEnablePush,
+        onUnfollow: onUnfollow,
+        unfollowLabel: unfollowLabel,
       ),
     );
   }
@@ -215,6 +600,25 @@ class _AppTraderNotifySheetState extends State<AppTraderNotifySheet> {
       setState(() {
         _saving = false;
         _error = 'Could not update trader alert settings. Try again.';
+      });
+    }
+  }
+
+  Future<void> _handleUnfollow() async {
+    if (_saving || widget.onUnfollow == null) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.onUnfollow!();
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _error = 'Could not update follow state. Try again.';
       });
     }
   }
@@ -325,6 +729,9 @@ class _AppTraderNotifySheetState extends State<AppTraderNotifySheet> {
           UiGap.v(spacing.xs),
           UiButton(
             label: _pref.isSnoozed ? 'Resume alerts now' : 'Snooze for 7 days',
+            leadingIcon: _pref.isSnoozed
+                ? Icons.notifications_active_outlined
+                : Icons.snooze_rounded,
             variant: UiVariant.ghost,
             size: UiSize.sm,
             expand: true,
@@ -341,6 +748,21 @@ class _AppTraderNotifySheetState extends State<AppTraderNotifySheet> {
                     _save(next);
                   },
           ),
+          if (widget.onUnfollow != null) ...[
+            UiGap.v(spacing.xs),
+            const UiDivider(),
+            UiGap.v(spacing.xs),
+            UiButton(
+              label: widget.unfollowLabel ??
+                  (handle.isNotEmpty ? 'Unfollow $handle' : 'Unfollow trader'),
+              leadingIcon: Icons.person_remove_outlined,
+              variant: UiVariant.ghost,
+              intent: UiIntent.danger,
+              size: UiSize.sm,
+              expand: true,
+              onPressed: _saving ? null : _handleUnfollow,
+            ),
+          ],
         ],
       ),
     );

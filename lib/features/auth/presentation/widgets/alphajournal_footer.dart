@@ -64,7 +64,7 @@ class AlphaJournalFooter extends StatelessWidget {
               content,
               style: context.uiText.body.copyWith(
                 color: colors.foreground,
-                fontSize: 14.0,
+                fontSize: context.fs(14.0),
                 height: 1.6,
               ),
             ),
@@ -123,7 +123,7 @@ class AlphaJournalFooter extends StatelessWidget {
                   style: context.uiText.caption.copyWith(
                     color: colors.foreground,
                     fontWeight: FontWeight.w600,
-                    fontSize: 11.5,
+                    fontSize: context.fs(11.5),
                   ),
                 ),
                 SizedBox(height: context.sp(theme.spacing.xxs)),
@@ -131,7 +131,7 @@ class AlphaJournalFooter extends StatelessWidget {
                   'AlphaJournal is a self-directed trading journal and educational research platform. It is NOT a SEBI-registered Investment Adviser, Research Analyst, Portfolio Manager, or Stock Broker. Nothing on this platform—including AI Copilot outputs, calculators, or community posts—constitutes investment, legal, or tax advice. Derivatives (F&O) trading carries substantial risk of capital loss. For community content, AlphaJournal acts as an intermediary under Section 79 of the IT Act, 2000. Statutory Grievance Officer (IT Rules 2021 / DPDP Act 2023 / CPA 2019): alphajournalin@gmail.com (24h ack · 15-day resolution).',
                   style: context.uiText.caption.copyWith(
                     color: colors.foregroundSubtle,
-                    fontSize: 11.0,
+                    fontSize: context.fs(11.0),
                     height: 1.5,
                   ),
                 ),
@@ -157,7 +157,7 @@ class AlphaJournalFooter extends StatelessWidget {
                       'AlphaJournal © ${DateTime.now().year}. All rights reserved.',
                       style: context.uiText.caption.copyWith(
                         color: colors.foregroundSubtle,
-                        fontSize: 12,
+                        fontSize: context.fs(12),
                       ),
                     ),
                     SizedBox(height: context.sp(theme.spacing.sm)),
@@ -216,7 +216,7 @@ class AlphaJournalFooter extends StatelessWidget {
                     'AlphaJournal © ${DateTime.now().year}. All rights reserved.',
                     style: context.uiText.caption.copyWith(
                       color: colors.foregroundSubtle,
-                      fontSize: 12,
+                      fontSize: context.fs(12),
                     ),
                   ),
                   Wrap(
@@ -282,7 +282,7 @@ class AlphaJournalFooter extends StatelessWidget {
         label,
         style: context.uiText.caption.copyWith(
           color: colors.foregroundMuted,
-          fontSize: 12,
+          fontSize: context.fs(12),
         ),
       ),
     );

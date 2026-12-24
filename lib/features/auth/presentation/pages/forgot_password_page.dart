@@ -422,7 +422,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                             'AlphaJournal',
                                             style: context.uiText.bodyStrong
                                                 .copyWith(
-                                                  fontSize: 16,
+                                                  fontSize: context.fs(16),
                                                   letterSpacing: -0.2,
                                                 ),
                                           ),
@@ -500,7 +500,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                     'Reset your password',
                                     textAlign: TextAlign.center,
                                     style: context.uiText.display.copyWith(
-                                      fontSize: 28.0,
+                                      fontSize: context.fs(28.0),
                                       fontWeight: FontWeight.w600,
                                       letterSpacing: -0.5,
                                     ),
@@ -513,7 +513,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                     textAlign: TextAlign.center,
                                     style: context.uiText.body.copyWith(
                                       color: colors.foregroundMuted,
-                                      fontSize: 13.5,
+                                      fontSize: context.fs(13.5),
                                     ),
                                   ),
                                   SizedBox(
@@ -574,7 +574,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                     'Enter Verification Code',
                                     textAlign: TextAlign.center,
                                     style: context.uiText.display.copyWith(
-                                      fontSize: 28.0,
+                                      fontSize: context.fs(28.0),
                                       fontWeight: FontWeight.w600,
                                       letterSpacing: -0.5,
                                     ),
@@ -587,7 +587,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                     textAlign: TextAlign.center,
                                     style: context.uiText.body.copyWith(
                                       color: colors.foregroundMuted,
-                                      fontSize: 13.5,
+                                      fontSize: context.fs(13.5),
                                     ),
                                   ),
                                   SizedBox(
@@ -686,7 +686,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                     'Set New Password',
                                     textAlign: TextAlign.center,
                                     style: context.uiText.display.copyWith(
-                                      fontSize: 28.0,
+                                      fontSize: context.fs(28.0),
                                       fontWeight: FontWeight.w600,
                                       letterSpacing: -0.5,
                                     ),
@@ -699,7 +699,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                     textAlign: TextAlign.center,
                                     style: context.uiText.body.copyWith(
                                       color: colors.foregroundMuted,
-                                      fontSize: 13.5,
+                                      fontSize: context.fs(13.5),
                                     ),
                                   ),
                                   SizedBox(
@@ -753,7 +753,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                     'Password Updated!',
                                     textAlign: TextAlign.center,
                                     style: context.uiText.display.copyWith(
-                                      fontSize: 28.0,
+                                      fontSize: context.fs(28.0),
                                       fontWeight: FontWeight.w600,
                                       letterSpacing: -0.5,
                                     ),
@@ -766,7 +766,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                     textAlign: TextAlign.center,
                                     style: context.uiText.body.copyWith(
                                       color: colors.foregroundMuted,
-                                      fontSize: 13.5,
+                                      fontSize: context.fs(13.5),
                                     ),
                                   ),
                                   SizedBox(
@@ -806,7 +806,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                                 overflow: TextOverflow.ellipsis,
                                 style: context.uiText.caption.copyWith(
                                   color: colors.foregroundSubtle,
-                                  fontSize: 11.5,
+                                  fontSize: context.fs(11.5),
                                 ),
                               ),
                             ),

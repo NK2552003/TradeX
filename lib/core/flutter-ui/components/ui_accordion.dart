@@ -273,7 +273,7 @@ class _UiAccordionTile extends StatelessWidget {
           child: Text(
             '${index + 1}',
             style: context.uiText.numeric.copyWith(
-              fontSize: compact ? 12.0 : 13.5,
+              fontSize: context.fs(compact ? 12.0 : 13.5),
               fontWeight: FontWeight.w700,
               height: 1.0,
               color: enabled ? c.foreground : c.disabledForeground,
@@ -319,7 +319,7 @@ class _UiAccordionTile extends StatelessWidget {
                         Text(
                           item.title,
                           style: ctx.uiText.display.copyWith(
-                            fontSize: compact ? 20.0 : 26.0,
+                            fontSize: ctx.fs(compact ? 20.0 : 26.0),
                             fontWeight: FontWeight.w700,
                             letterSpacing: -0.6,
                             height: 1.15,

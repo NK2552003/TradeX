@@ -1,3 +1,5 @@
+import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/data/app_entitlements.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 
 /// Account status state.
@@ -28,6 +30,9 @@ class UserProfileModel {
     this.publicStats = true,
     this.publicJournals = true,
     this.subscriptionTier = 'free',
+    this.subscriptionExpiresAt,
+    this.badgeRevokedAt,
+    this.subscriptionStatus,
     this.followers = 0,
     this.following = 0,
     this.postsCount = 0,
@@ -64,6 +69,9 @@ class UserProfileModel {
   final bool publicStats;
   final bool publicJournals;
   final String subscriptionTier;
+  final DateTime? subscriptionExpiresAt;
+  final DateTime? badgeRevokedAt;
+  final String? subscriptionStatus;
   final int followers;
   final int following;
   final int postsCount;
@@ -77,6 +85,26 @@ class UserProfileModel {
   final DateTime? createdAt;
   final DateTime? updatedAt;
 
+  /// Effective plan tier after enforcing the 7-day unpaid subscription badge
+  /// revocation policy.
+  AppTier get effectiveTier => SubscriptionBadgePolicy.resolveEffectiveTier(
+    role: role,
+    rawTier: AppTokens.parseTier(subscriptionTier),
+    subscriptionExpiresAt: subscriptionExpiresAt,
+    badgeRevokedAt: badgeRevokedAt,
+    subscriptionStatus: subscriptionStatus,
+  );
+
+  /// Whether this profile's verified badge is currently active.
+  bool get hasActiveVerifiedBadge =>
+      SubscriptionBadgePolicy.isVerifiedBadgeActive(
+        role: role,
+        rawTier: AppTokens.parseTier(subscriptionTier),
+        subscriptionExpiresAt: subscriptionExpiresAt,
+        badgeRevokedAt: badgeRevokedAt,
+        subscriptionStatus: subscriptionStatus,
+      );
+
   factory UserProfileModel.fromJson(Map<String, dynamic> json) {
     final Map<String, dynamic>? notif =
         json['notification_settings'] is Map<String, dynamic>
@@ -84,12 +112,33 @@ class UserProfileModel {
         : (json['notification_settings'] is Map
               ? Map<String, dynamic>.from(json['notification_settings'] as Map)
               : null);
+    final DateTime? parsedExpiresAt = json['subscription_expires_at'] != null
+        ? DateTime.tryParse(json['subscription_expires_at'].toString())
+        : null;
+    final DateTime? parsedRevokedAt = json['badge_revoked_at'] != null
+        ? DateTime.tryParse(json['badge_revoked_at'].toString())
+        : null;
+    final String? parsedSubStatus = json['subscription_status']?.toString();
+    final UserRole parsedRole = UserRole.fromId(
+      json['role'] as String? ?? 'customer',
+    );
+    final String parsedSubTier = json['subscription_tier'] as String? ?? 'free';
+    final bool rawVerified = json['verified'] as bool? ?? false;
+    final bool effectiveVerified =
+        rawVerified &&
+        !SubscriptionBadgePolicy.isBadgeLapsed(
+          role: parsedRole,
+          tier: AppTokens.parseTier(parsedSubTier),
+          subscriptionExpiresAt: parsedExpiresAt,
+          badgeRevokedAt: parsedRevokedAt,
+          subscriptionStatus: parsedSubStatus,
+        );
     return UserProfileModel(
       id: json['id'] as String,
       handle: json['handle'] as String,
       email: json['email'] as String? ?? '',
       displayName: json['display_name'] as String? ?? '',
-      role: UserRole.fromId(json['role'] as String? ?? 'customer'),
+      role: parsedRole,
       status: _statusFromString(json['status'] as String?),
       adminKey: json['admin_key'] as String?,
       referralCode: json['referral_code'] as String?,
@@ -112,7 +161,10 @@ class UserProfileModel {
           json['public_journals'] as bool? ??
           notif?['public_journals'] as bool? ??
           true,
-      subscriptionTier: json['subscription_tier'] as String? ?? 'free',
+      subscriptionTier: parsedSubTier,
+      subscriptionExpiresAt: parsedExpiresAt,
+      badgeRevokedAt: parsedRevokedAt,
+      subscriptionStatus: parsedSubStatus,
       followers:
           (json['followers_count'] as num?)?.toInt() ??
           (json['followers'] as num?)?.toInt() ??
@@ -123,7 +175,7 @@ class UserProfileModel {
           0,
       postsCount: (json['posts_count'] as num?)?.toInt() ?? 0,
       winRate: (json['win_rate'] as num?)?.toDouble(),
-      verified: json['verified'] as bool? ?? false,
+      verified: effectiveVerified,
       termsAcceptedAt: json['terms_accepted_at'] != null
           ? DateTime.tryParse(json['terms_accepted_at'] as String)
           : null,
@@ -168,6 +220,12 @@ class UserProfileModel {
       'public_stats': publicStats,
       'public_journals': publicJournals,
       'subscription_tier': subscriptionTier,
+      if (subscriptionExpiresAt != null)
+        'subscription_expires_at':
+            subscriptionExpiresAt!.toUtc().toIso8601String(),
+      if (badgeRevokedAt != null)
+        'badge_revoked_at': badgeRevokedAt!.toUtc().toIso8601String(),
+      if (subscriptionStatus != null) 'subscription_status': subscriptionStatus,
       'followers_count': followers,
       'following_count': following,
       'posts_count': postsCount,
@@ -212,6 +270,9 @@ class UserProfileModel {
     bool? publicStats,
     bool? publicJournals,
     String? subscriptionTier,
+    DateTime? subscriptionExpiresAt,
+    DateTime? badgeRevokedAt,
+    String? subscriptionStatus,
     int? followers,
     int? following,
     int? postsCount,
@@ -248,6 +309,10 @@ class UserProfileModel {
       publicStats: publicStats ?? this.publicStats,
       publicJournals: publicJournals ?? this.publicJournals,
       subscriptionTier: subscriptionTier ?? this.subscriptionTier,
+      subscriptionExpiresAt:
+          subscriptionExpiresAt ?? this.subscriptionExpiresAt,
+      badgeRevokedAt: badgeRevokedAt ?? this.badgeRevokedAt,
+      subscriptionStatus: subscriptionStatus ?? this.subscriptionStatus,
       followers: followers ?? this.followers,
       following: following ?? this.following,
       postsCount: postsCount ?? this.postsCount,

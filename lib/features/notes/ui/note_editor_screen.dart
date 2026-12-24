@@ -7,7 +7,6 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show listEquals, kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
@@ -20,6 +19,7 @@ import 'package:alphajournal/core/linking/link_graph.dart';
 import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:alphajournal/features/linking/record_link_picker.dart';
 import 'package:alphajournal/core/markdown_kit/markdown_kit.dart';
+import 'package:alphajournal/core/utils/app_image_picker.dart';
 import 'package:alphajournal/features/linking/link_graph_service.dart';
 
 import '../data/record_writing_repository.dart';
@@ -770,19 +770,27 @@ class NoteEditorScreenState extends State<NoteEditorScreen> {
 
   Future<void> _pickImage() async {
     try {
-      final XFile? picked = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
+      final AppPickedImage? picked = await AppImagePicker.pickSingleImage(
+        maxBytes: 15 * 1024 * 1024,
+        maxDimension: 2048,
         imageQuality: 90,
       );
-      if (picked == null) return;
-      final Uint8List bytes = await picked.readAsBytes();
-      await _attachBytes(bytes, filename: picked.name);
+      if (picked == null || !mounted) return;
+      UiToast.info(
+        context,
+        title: 'Uploading image...',
+        message: 'Attaching ${picked.filename} to note',
+      );
+      await _attachBytes(picked.bytes, filename: picked.filename);
     } catch (error) {
       if (!mounted) return;
+      final String message = error is FormatException
+          ? error.message
+          : '$error';
       UiToast.error(
         context,
-        title: 'Could not open the gallery',
-        message: '$error',
+        title: 'Could not attach image',
+        message: message,
       );
     }
   }

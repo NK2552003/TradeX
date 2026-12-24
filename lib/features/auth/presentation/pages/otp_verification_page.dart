@@ -314,7 +314,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                                     Text(
                                       'AlphaJournal',
                                       style: context.uiText.bodyStrong.copyWith(
-                                        fontSize: 16,
+                                        fontSize: context.fs(16),
                                         letterSpacing: -0.2,
                                       ),
                                     ),
@@ -366,7 +366,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                                   widget.purpose.title,
                                   textAlign: TextAlign.center,
                                   style: context.uiText.display.copyWith(
-                                    fontSize: 28.0,
+                                    fontSize: context.fs(28.0),
                                     fontWeight: FontWeight.w600,
                                     letterSpacing: -0.5,
                                   ),
@@ -377,7 +377,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                                   textAlign: TextAlign.center,
                                   style: context.uiText.body.copyWith(
                                     color: colors.foregroundMuted,
-                                    fontSize: 13.5,
+                                    fontSize: context.fs(13.5),
                                   ),
                                 ),
                                 SizedBox(height: context.sp(theme.spacing.xl)),
@@ -480,7 +480,7 @@ class _OtpVerificationPageState extends State<OtpVerificationPage> {
                                 overflow: TextOverflow.ellipsis,
                                 style: context.uiText.caption.copyWith(
                                   color: colors.foregroundSubtle,
-                                  fontSize: 11.5,
+                                  fontSize: context.fs(11.5),
                                 ),
                               ),
                             ),

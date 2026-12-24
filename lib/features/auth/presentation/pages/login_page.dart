@@ -63,6 +63,8 @@ class _LoginPageState extends State<LoginPage> {
   bool _isLoading = false;
   bool _isSignupOpen = true;
   int _signupCap = AuthRepository.maxRegisteredUsersCap;
+  bool _acceptedTerms = false;
+  bool _consentValidationTriggered = false;
   String? _errorText;
   String? _identifierInlineError;
   int _throttleSecondsRemaining = 0;
@@ -125,7 +127,9 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   void _onIdentifierChanged(String value) {
-    _emailController.text = value;
+    if (_emailController.text != value) {
+      _emailController.text = value;
+    }
     final String trimmed = value.trim();
     String? inlineError;
     if (trimmed.isNotEmpty && !trimmed.startsWith('@') && trimmed.contains('@')) {
@@ -146,6 +150,37 @@ class _LoginPageState extends State<LoginPage> {
         _errorText = null;
       }
     });
+  }
+
+  void _openLegalOverlay(String documentId) {
+    PublicationReader.openLegalConsentOverlay(
+      context,
+      initialDocumentId: documentId,
+      termsAccepted: _acceptedTerms,
+      privacyAccepted: _acceptedTerms,
+      onAcceptTerms: () {
+        if (!mounted) return;
+        setState(() {
+          _acceptedTerms = true;
+          _consentValidationTriggered = false;
+          if (_errorText != null &&
+              _errorText!.toLowerCase().contains('terms')) {
+            _errorText = null;
+          }
+        });
+      },
+      onAcceptPrivacy: () {
+        if (!mounted) return;
+        setState(() {
+          _acceptedTerms = true;
+          _consentValidationTriggered = false;
+          if (_errorText != null &&
+              _errorText!.toLowerCase().contains('terms')) {
+            _errorText = null;
+          }
+        });
+      },
+    );
   }
 
   Future<void> _handleSubmit() async {
@@ -175,6 +210,15 @@ class _LoginPageState extends State<LoginPage> {
         () => _errorText =
             'Admin Security Clearance Key is required for User Admin sign in.',
       );
+      return;
+    }
+
+    if (!_acceptedTerms) {
+      setState(() {
+        _consentValidationTriggered = true;
+        _errorText =
+            'Please tick and accept the Terms of Service and Privacy Policy before signing in.';
+      });
       return;
     }
 
@@ -390,7 +434,10 @@ class _LoginPageState extends State<LoginPage> {
                                                               .uiText
                                                               .bodyStrong
                                                               .copyWith(
-                                                                fontSize: 16,
+                                                                fontSize:
+                                                                    context.fs(
+                                                                      16,
+                                                                    ),
                                                                 letterSpacing:
                                                                     -0.2,
                                                               ),
@@ -437,7 +484,9 @@ class _LoginPageState extends State<LoginPage> {
                                                         .uiText
                                                         .display
                                                         .copyWith(
-                                                          fontSize: 28.0,
+                                                          fontSize: context.fs(
+                                                            28,
+                                                          ),
                                                           fontWeight:
                                                               FontWeight.w600,
                                                           letterSpacing: -0.5,
@@ -455,7 +504,9 @@ class _LoginPageState extends State<LoginPage> {
                                                         .copyWith(
                                                           color: colors
                                                               .foregroundMuted,
-                                                          fontSize: 13.5,
+                                                          fontSize: context.fs(
+                                                            13.5,
+                                                          ),
                                                         ),
                                                   ),
                                                 ],
@@ -595,6 +646,170 @@ class _LoginPageState extends State<LoginPage> {
                                                 ),
                                               ],
 
+                                              // Clickable Terms & Privacy acceptance tile
+                                              UiCheckbox(
+                                                key: const ValueKey<String>(
+                                                  'login-accept-terms-checkbox',
+                                                ),
+                                                asCard: true,
+                                                density: UiDensity.compact,
+                                                value: _acceptedTerms,
+                                                error:
+                                                    _consentValidationTriggered &&
+                                                    !_acceptedTerms,
+                                                errorText:
+                                                    (_consentValidationTriggered &&
+                                                        !_acceptedTerms)
+                                                    ? 'Tap this tile to accept before continuing.'
+                                                    : null,
+                                                semanticLabel:
+                                                    'Accept Terms of Service and Privacy Policy',
+                                                onChanged: (v) => setState(() {
+                                                  _acceptedTerms = v;
+                                                  if (v) {
+                                                    _consentValidationTriggered =
+                                                        false;
+                                                    if (_errorText != null &&
+                                                        _errorText!
+                                                            .toLowerCase()
+                                                            .contains(
+                                                              'terms',
+                                                            )) {
+                                                      _errorText = null;
+                                                    }
+                                                  }
+                                                }),
+                                                labelWidget: Text.rich(
+                                                  TextSpan(
+                                                    text: 'I agree to the ',
+                                                    style: context
+                                                        .uiText
+                                                        .caption
+                                                        .copyWith(
+                                                          color:
+                                                              colors.foreground,
+                                                          fontSize: context.fs(
+                                                            12.5,
+                                                          ),
+                                                        ),
+                                                    children: [
+                                                      WidgetSpan(
+                                                        alignment:
+                                                            PlaceholderAlignment
+                                                                .baseline,
+                                                        baseline: TextBaseline
+                                                            .alphabetic,
+                                                        child: MouseRegion(
+                                                          cursor:
+                                                              SystemMouseCursors
+                                                                  .click,
+                                                          child: GestureDetector(
+                                                            key: const ValueKey<
+                                                              String
+                                                            >(
+                                                              'login-open-terms-link',
+                                                            ),
+                                                            behavior:
+                                                                HitTestBehavior
+                                                                    .opaque,
+                                                            onTap: () =>
+                                                                _openLegalOverlay(
+                                                                  'terms',
+                                                                ),
+                                                            child: Text(
+                                                              'Terms of Service',
+                                                              style: context
+                                                                  .uiText
+                                                                  .caption
+                                                                  .copyWith(
+                                                                    color: colors
+                                                                        .primary,
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w600,
+                                                                    fontSize:
+                                                                        context.fs(
+                                                                          12.5,
+                                                                        ),
+                                                                    decoration:
+                                                                        TextDecoration
+                                                                            .underline,
+                                                                    decorationColor: colors
+                                                                        .primary
+                                                                        .withValues(
+                                                                          alpha:
+                                                                              0.6,
+                                                                        ),
+                                                                  ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      const TextSpan(
+                                                        text: ' & ',
+                                                      ),
+                                                      WidgetSpan(
+                                                        alignment:
+                                                            PlaceholderAlignment
+                                                                .baseline,
+                                                        baseline: TextBaseline
+                                                            .alphabetic,
+                                                        child: MouseRegion(
+                                                          cursor:
+                                                              SystemMouseCursors
+                                                                  .click,
+                                                          child: GestureDetector(
+                                                            key: const ValueKey<
+                                                              String
+                                                            >(
+                                                              'login-open-privacy-link',
+                                                            ),
+                                                            behavior:
+                                                                HitTestBehavior
+                                                                    .opaque,
+                                                            onTap: () =>
+                                                                _openLegalOverlay(
+                                                                  'privacy',
+                                                                ),
+                                                            child: Text(
+                                                              'Privacy Policy',
+                                                              style: context
+                                                                  .uiText
+                                                                  .caption
+                                                                  .copyWith(
+                                                                    color: colors
+                                                                        .primary,
+                                                                    fontWeight:
+                                                                        FontWeight
+                                                                            .w600,
+                                                                    fontSize:
+                                                                        context.fs(
+                                                                          12.5,
+                                                                        ),
+                                                                    decoration:
+                                                                        TextDecoration
+                                                                            .underline,
+                                                                    decorationColor: colors
+                                                                        .primary
+                                                                        .withValues(
+                                                                          alpha:
+                                                                              0.6,
+                                                                        ),
+                                                                  ),
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                              SizedBox(
+                                                height: context.sp(
+                                                  theme.spacing.md,
+                                                ),
+                                              ),
+
                                               // Submit Button
                                               UiButton(
                                                 key: const ValueKey<String>(
@@ -640,6 +855,9 @@ class _LoginPageState extends State<LoginPage> {
 
                                                 // Social Authentication Buttons Grid
                                                 UiButton(
+                                                  key: const ValueKey<String>(
+                                                    'login-google-button',
+                                                  ),
                                                   label: 'Sign in with Google',
                                                   variant: UiVariant.outline,
                                                   intent: UiIntent.neutral,
@@ -648,10 +866,14 @@ class _LoginPageState extends State<LoginPage> {
                                                   leading: const GoogleLogoMark(
                                                     size: 20,
                                                   ),
-                                                  onPressed: () =>
-                                                      _showSocialToast(
-                                                        'Google',
-                                                      ),
+                                                  onPressed:
+                                                      (_isLoading ||
+                                                          _throttleSecondsRemaining >
+                                                              0)
+                                                      ? null
+                                                      : () => _showSocialToast(
+                                                          'Google',
+                                                        ),
                                                 ),
                                                 SizedBox(
                                                   height: context.sp(
@@ -672,7 +894,8 @@ class _LoginPageState extends State<LoginPage> {
                                                           .copyWith(
                                                             color: colors
                                                                 .foregroundMuted,
-                                                            fontSize: 13,
+                                                            fontSize:
+                                                                context.fs(13),
                                                           ),
                                                     ),
                                                     GestureDetector(
@@ -691,7 +914,10 @@ class _LoginPageState extends State<LoginPage> {
                                                               fontWeight:
                                                                   FontWeight
                                                                       .bold,
-                                                              fontSize: 13,
+                                                              fontSize:
+                                                                  context.fs(
+                                                                    13,
+                                                                  ),
                                                             ),
                                                       ),
                                                     ),
@@ -754,7 +980,7 @@ class _LoginPageState extends State<LoginPage> {
                                         'By clicking continue, you agree to our ',
                                     style: context.uiText.caption.copyWith(
                                       color: colors.foregroundSubtle,
-                                      fontSize: 11.5,
+                                      fontSize: context.fs(11.5),
                                     ),
                                     children: [
                                       WidgetSpan(
@@ -763,8 +989,7 @@ class _LoginPageState extends State<LoginPage> {
                                           cursor: SystemMouseCursors.click,
                                           child: GestureDetector(
                                             behavior: HitTestBehavior.opaque,
-                                            onTap: () => PublicationReader.open(
-                                              context,
+                                            onTap: () => _openLegalOverlay(
                                               'terms',
                                             ),
                                             child: Text(
@@ -773,7 +998,7 @@ class _LoginPageState extends State<LoginPage> {
                                                   .copyWith(
                                                     color: colors.primary,
                                                     fontWeight: FontWeight.w600,
-                                                    fontSize: 11.5,
+                                                    fontSize: context.fs(11.5),
                                                     decoration: TextDecoration
                                                         .underline,
                                                     decorationColor: colors
@@ -791,8 +1016,7 @@ class _LoginPageState extends State<LoginPage> {
                                           cursor: SystemMouseCursors.click,
                                           child: GestureDetector(
                                             behavior: HitTestBehavior.opaque,
-                                            onTap: () => PublicationReader.open(
-                                              context,
+                                            onTap: () => _openLegalOverlay(
                                               'privacy',
                                             ),
                                             child: Text(
@@ -801,7 +1025,7 @@ class _LoginPageState extends State<LoginPage> {
                                                   .copyWith(
                                                     color: colors.primary,
                                                     fontWeight: FontWeight.w600,
-                                                    fontSize: 11.5,
+                                                    fontSize: context.fs(11.5),
                                                     decoration: TextDecoration
                                                         .underline,
                                                     decorationColor: colors
@@ -834,12 +1058,20 @@ class _LoginPageState extends State<LoginPage> {
   }
 
   Future<void> _showSocialToast(String provider) async {
-    if (_isLoading) return;
+    if (_isLoading || _throttleSecondsRemaining > 0) return;
     if (_selectedRole == UserRole.userAdmin) {
       setState(
         () => _errorText =
             'Admin accounts must sign in with email, password, and Admin Security Clearance Key.',
       );
+      return;
+    }
+    if (!_acceptedTerms) {
+      setState(() {
+        _consentValidationTriggered = true;
+        _errorText =
+            'Please tick and accept the Terms of Service and Privacy Policy before signing in with $provider.';
+      });
       return;
     }
     setState(() {

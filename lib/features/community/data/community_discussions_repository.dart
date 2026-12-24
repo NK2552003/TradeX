@@ -1763,17 +1763,47 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
     }
   }
 
-  /// Updates discussion status (`open`, `closed`, or admin-only `locked`).
+  /// Updates discussion status (`open`, `closed`, `answered`, or admin-only
+  /// `locked`). Authors can freely open/close their own unlocked threads; only
+  /// admins can lock or unlock a moderator-locked thread.
   Future<void> setDiscussionStatus({
     required String discussionId,
     required CommunityDiscussionStatus status,
     String? lockReason,
+    String? actorUserId,
+    bool isAdmin = false,
   }) async {
     final prev = _byId[discussionId];
     if (prev == null) return;
+    if (actorUserId != null &&
+        actorUserId.isNotEmpty &&
+        prev.author.id != actorUserId &&
+        !isAdmin) {
+      throw StateError(
+        'Only the discussion author or an admin can change the discussion status.',
+      );
+    }
+    if (status == CommunityDiscussionStatus.locked && !isAdmin) {
+      throw StateError('Only moderators can lock a discussion.');
+    }
+    if (prev.isLocked && !isAdmin) {
+      throw StateError(
+        'This discussion was locked by a moderator and cannot be reopened by the author.',
+      );
+    }
+
+    final CommunityDiscussionStatus effectiveStatus =
+        status == CommunityDiscussionStatus.open &&
+            prev.acceptedReplyId != null &&
+            prev.acceptedReplyId!.isNotEmpty
+        ? CommunityDiscussionStatus.answered
+        : status;
+
     _byId[discussionId] = prev.copyWith(
-      status: status,
-      lockReason: status == CommunityDiscussionStatus.locked ? lockReason : null,
+      status: effectiveStatus,
+      lockReason: effectiveStatus == CommunityDiscussionStatus.locked
+          ? lockReason
+          : null,
     );
     _safeNotify();
 
@@ -1783,7 +1813,7 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
         'set_discussion_status',
         params: <String, dynamic>{
           'p_discussion_id': discussionId,
-          'p_status': status.slug,
+          'p_status': effectiveStatus.slug,
           'p_lock_reason': lockReason,
         },
       );
@@ -1802,17 +1832,25 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
     _safeNotify();
   }
 
-  /// Edits a discussion's title, body, tags, tickers, setup, or images (author or admin).
+  /// Edits a discussion's title, body, topic, category, status, tags, tickers,
+  /// setup, attachment, or images (author or admin).
   Future<void> editDiscussion({
     required String discussionId,
     required String title,
     required String body,
     required String actorUserId,
     bool isAdmin = false,
+    String? topicSlug,
+    String? topicName,
+    String? topicEmoji,
+    CommunityDiscussionCategory? category,
+    CommunityDiscussionStatus? status,
     List<String>? tickers,
     List<String>? tags,
     CommunityTradeSetup? tradeSetup,
     bool clearTradeSetup = false,
+    AppWritingPostAttachment? attachment,
+    bool clearAttachment = false,
     List<String>? imageUrls,
   }) async {
     final prev = _byId[discussionId];
@@ -1828,44 +1866,98 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
     if (cleanBody.length < 10) {
       throw ArgumentError('Description must be at least 10 characters.');
     }
+    if (status != null && status != prev.status) {
+      if (status == CommunityDiscussionStatus.locked && !isAdmin) {
+        throw StateError('Only moderators can lock a discussion.');
+      }
+      if (prev.isLocked && !isAdmin) {
+        throw StateError('Moderator-locked discussions cannot be reopened by the author.');
+      }
+    }
     final nextTickers = tickers ?? prev.tickers;
     final nextTags = tags ?? prev.tags;
     final nextImages = imageUrls ?? prev.imageUrls;
+    final nextCategory = category ?? prev.category;
+    final nextTopicSlug =
+        topicSlug != null && topicSlug.trim().isNotEmpty
+            ? topicSlug.trim()
+            : prev.topicSlug;
+    final nextTopicName =
+        topicName != null && topicName.trim().isNotEmpty
+            ? topicName.trim()
+            : prev.topicName;
+    final nextTopicEmoji =
+        topicEmoji != null && topicEmoji.trim().isNotEmpty
+            ? topicEmoji.trim()
+            : prev.topicEmoji;
+    final nextStatus = status ?? prev.status;
 
     _byId[discussionId] = prev.copyWith(
+      topicSlug: nextTopicSlug,
+      topicName: nextTopicName,
+      topicEmoji: nextTopicEmoji,
+      category: nextCategory,
+      status: nextStatus,
       title: cleanTitle,
       body: cleanBody,
       tickers: nextTickers,
       tags: nextTags,
       tradeSetup: clearTradeSetup ? null : (tradeSetup ?? prev.tradeSetup),
+      attachment: clearAttachment ? null : (attachment ?? prev.attachment),
       imageUrls: nextImages,
       editedAt: DateTime.now(),
     );
+    _invalidateListCaches();
     _safeNotify();
 
     if (!SupabaseConfig.isConfigured) return;
     try {
+      final payload = <String, dynamic>{
+        'topic_slug': nextTopicSlug,
+        'topic_name': nextTopicName,
+        'topic_emoji': nextTopicEmoji,
+        'category': nextCategory.slug,
+        'title': cleanTitle,
+        'body': cleanBody,
+        'tickers': nextTickers,
+        'tags': nextTags,
+        'image_urls': nextImages,
+        if (clearTradeSetup)
+          'trade_setup': null
+        else if (tradeSetup != null)
+          'trade_setup': <String, dynamic>{
+            'ticker': tradeSetup.ticker,
+            'side': tradeSetup.side,
+            'entry': tradeSetup.entry,
+            'stop_loss': tradeSetup.stopLoss,
+            'target': tradeSetup.target,
+            'timeframe': tradeSetup.timeframe,
+          },
+        if (clearAttachment)
+          'writing_ref': null
+        else if (attachment != null)
+          'writing_ref': <String, dynamic>{
+            'kind': attachment.source.kind.host,
+            'id': attachment.source.id,
+            'title': attachment.source.title,
+            'excerpt': attachment.excerpt,
+          },
+      };
       await SupabaseConfig.client!
           .from('community_discussions')
-          .update(<String, dynamic>{
-            'title': cleanTitle,
-            'body': cleanBody,
-            'tickers': nextTickers,
-            'tags': nextTags,
-            'image_urls': nextImages,
-            if (clearTradeSetup)
-              'trade_setup': null
-            else if (tradeSetup != null)
-              'trade_setup': <String, dynamic>{
-                'ticker': tradeSetup.ticker,
-                'side': tradeSetup.side,
-                'entry': tradeSetup.entry,
-                'stop_loss': tradeSetup.stopLoss,
-                'target': tradeSetup.target,
-                'timeframe': tradeSetup.timeframe,
-              },
-          })
+          .update(payload)
           .eq('id', discussionId);
+
+      if (status != null && status != prev.status) {
+        await SupabaseConfig.client!.rpc(
+          'set_discussion_status',
+          params: <String, dynamic>{
+            'p_discussion_id': discussionId,
+            'p_status': nextStatus.slug,
+            'p_lock_reason': null,
+          },
+        );
+      }
     } catch (e) {
       _byId[discussionId] = prev;
       _safeNotify();

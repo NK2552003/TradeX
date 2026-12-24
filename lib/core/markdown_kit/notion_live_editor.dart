@@ -772,7 +772,7 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
               h5: blockStyle(
                 context.uiText.bodyStrong.copyWith(
                   color: colors.foreground,
-                  fontSize: 14,
+                  fontSize: context.fs(14),
                   fontWeight: FontWeight.w600,
                   height: 1.45,
                 ),
@@ -781,7 +781,7 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
               h6: blockStyle(
                 context.uiText.bodyStrong.copyWith(
                   color: colors.foregroundMuted,
-                  fontSize: 13,
+                  fontSize: context.fs(13),
                   fontWeight: FontWeight.w600,
                   height: 1.45,
                 ),
@@ -836,7 +836,7 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
               ),
               code: quill.DefaultTextBlockStyle(
                 context.uiText.mono.copyWith(
-                  fontSize: 13,
+                  fontSize: context.fs(13),
                   color: colors.foreground,
                   height: 1.5,
                 ),
@@ -857,7 +857,7 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
               ),
               inlineCode: quill.InlineCodeStyle(
                 style: context.uiText.mono.copyWith(
-                  fontSize: 12.5,
+                  fontSize: context.fs(12.5),
                   color: colors.primary,
                   backgroundColor: colors.surfaceMuted,
                 ),
@@ -920,7 +920,7 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
                             'No Markdown needed',
                             style: context.uiText.caption.copyWith(
                               color: colors.foregroundSubtle,
-                              fontSize: 11,
+                              fontSize: context.fs(11),
                             ),
                           ),
                         ],
@@ -957,7 +957,7 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
                                         Text(
                                           item.label,
                                           style: context.uiText.bodyStrong
-                                              .copyWith(fontSize: 13),
+                                              .copyWith(fontSize: context.fs(13)),
                                         ),
                                         Text(
                                           item.description,
@@ -966,7 +966,7 @@ class NotionLiveEditorState extends State<NotionLiveEditor> {
                                           style: context.uiText.caption
                                               .copyWith(
                                                 color: colors.foregroundMuted,
-                                                fontSize: 11.5,
+                                                fontSize: context.fs(11.5),
                                               ),
                                         ),
                                       ],
@@ -1134,7 +1134,7 @@ class _HeadingToggleButton extends StatelessWidget {
         style: context.uiText.caption.copyWith(
           color: active ? colors.primary : colors.foreground,
           fontWeight: FontWeight.w700,
-          fontSize: 12,
+          fontSize: context.fs(12),
           letterSpacing: -0.2,
           height: 1,
         ),

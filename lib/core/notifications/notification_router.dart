@@ -203,14 +203,20 @@ class NotificationRouter {
       if (item.deepLink != null) 'deep_link': item.deepLink,
       if (item.discussionId != null) 'discussion_id': item.discussionId,
       if (item.postId != null) 'post_id': item.postId,
+      if (item.actor?.id != null && item.actor!.id.isNotEmpty)
+        'actor_id': item.actor!.id,
       if (item.actor?.handle != null) 'actor_handle': item.actor!.handle,
       if (item.title != null) 'title': item.title,
       if (item.body != null) 'body': item.body,
     };
     final target = NotificationTarget.fromPayload(payload);
-    if (target.kind == NotificationTargetKind.profile &&
-        (target.targetId == null || target.targetId!.isEmpty) &&
-        item.actor != null) {
+    final bool missingTargetId =
+        target.targetId == null || target.targetId!.isEmpty;
+    if (item.actor != null &&
+        ((target.kind == NotificationTargetKind.profile && missingTargetId) ||
+            (target.kind == NotificationTargetKind.post && missingTargetId) ||
+            target.kind == NotificationTargetKind.notifications ||
+            target.kind == NotificationTargetKind.unknown)) {
       return NotificationTarget(
         kind: NotificationTargetKind.profile,
         targetId: item.actor!.id,

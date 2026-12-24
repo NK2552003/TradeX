@@ -407,7 +407,7 @@ class _MoreTile extends StatelessWidget {
             Text(
               label,
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 11, color: colors.foregroundMuted),
+              style: TextStyle(fontSize: context.fs(11), color: colors.foregroundMuted),
             ),
           ],
         ),

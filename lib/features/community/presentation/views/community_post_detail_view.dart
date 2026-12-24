@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../widgets/community_comment_composer.dart';
 import 'package:alphajournal/features/market_data/presentation/market_sidebar.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart' hide CommunityPostCard;
+import 'package:alphajournal/core/notifications/push_service.dart';
 // ignore: unnecessary_import
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
@@ -1137,17 +1138,51 @@ class _CommunityPostDetailViewState extends State<CommunityPostDetailView> {
                 final bool stackActions =
                     constraints.maxWidth < context.sz(280) ||
                     MediaQuery.textScalerOf(context).scale(1) > 1.3;
-                final follow = UiButton(
-                  label: isFollowing ? 'Following' : 'Follow',
-                  variant: isFollowing ? UiVariant.outline : UiVariant.primary,
-                  size: UiSize.sm,
-                  expand: true,
-                  leadingIcon: isFollowing
-                      ? Icons.check_rounded
-                      : Icons.person_add_rounded,
-                  onPressed: () {
-                    widget.repository.toggleFollow(author.id);
-                    setState(() => _authorFollowingOverride = !isFollowing);
+                final follow = ListenableBuilder(
+                  listenable: widget.repository,
+                  builder: (btnCtx, _) {
+                    final pref = widget.repository.traderNotifyPreferenceFor(
+                      author.id,
+                      displayName: author.displayName,
+                      handle: author.cleanHandle,
+                      avatarUrl: author.avatarUrl,
+                    );
+                    Future<void> handleToggleFollow() async {
+                      await widget.repository.toggleFollow(author.id);
+                      if (!mounted) return;
+                      setState(() => _authorFollowingOverride = !isFollowing);
+                    }
+
+                    return AppFollowBellSplitButton(
+                      isFollowing: isFollowing,
+                      handleLabel: author.displayHandle,
+                      size: UiSize.sm,
+                      expand: true,
+                      iconOnlyOnMobile: false,
+                      intent: UiIntent.primary,
+                      preference: pref,
+                      onFollowTap: handleToggleFollow,
+                      onNotifyTap: () async {
+                        final loaded = await widget.repository
+                            .loadTraderNotifyPreference(
+                              author.id,
+                              displayName: author.displayName,
+                              handle: author.cleanHandle,
+                              avatarUrl: author.avatarUrl,
+                            );
+                        if (!btnCtx.mounted) return;
+                        await AppTraderNotifySheet.show(
+                          btnCtx,
+                          initial: loaded,
+                          pushDisabledHint:
+                              PushService.instance.isConfigured &&
+                              PushService.instance.status != 'subscribed',
+                          onEnablePush: PushService.instance.enable,
+                          onSave: widget.repository.setTraderNotifyPreference,
+                          onUnfollow: handleToggleFollow,
+                        );
+                      },
+                    );
                   },
                 );
                 final message = UiButton(
