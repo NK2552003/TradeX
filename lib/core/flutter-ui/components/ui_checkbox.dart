@@ -158,15 +158,18 @@ class UiCheckbox extends StatelessWidget {
         );
 
         if (!asCard) {
-          return ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: ctx.sz(theme.sizes.minTapTarget * 0.8),
-            ),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                vertical: ctx.sp(theme.spacing.xxs),
+          return ColoredBox(
+            color: Colors.transparent,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: ctx.sz(theme.sizes.minTapTarget),
               ),
-              child: content,
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  vertical: ctx.sp(theme.spacing.xxs),
+                ),
+                child: content,
+              ),
             ),
           );
         }

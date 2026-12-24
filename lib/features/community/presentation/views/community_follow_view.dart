@@ -301,12 +301,7 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
       );
     }
 
-    return _buildTraderList(
-      traders,
-      isMobile,
-      theme,
-      topPadding: topPadding,
-    );
+    return _buildTraderList(traders, isMobile, theme, topPadding: topPadding);
   }
 
   // ---------------------------------------------------------------------------
@@ -346,12 +341,7 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
         ),
       );
     }
-    return _buildTraderList(
-      traders,
-      isMobile,
-      theme,
-      topPadding: topPadding,
-    );
+    return _buildTraderList(traders, isMobile, theme, topPadding: topPadding);
   }
 
   // ---------------------------------------------------------------------------
@@ -465,6 +455,7 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
                   ),
                   child: CommunityTraderRow(
                     trader: trader,
+                    knownAuthors: widget.repository.allKnownAuthors,
                     rank: rank,
                     winRate: winRate,
                     showBio: !isMobile,
@@ -603,6 +594,7 @@ class _CommunityFollowViewState extends State<CommunityFollowView>
               trader.id == widget.repository.currentAuthor.id;
           return CommunityTraderCard(
             trader: trader,
+            knownAuthors: widget.repository.allKnownAuthors,
             borderless: true,
             onTap: () => widget.onAuthorTap?.call(trader),
             onFollow: isSelf

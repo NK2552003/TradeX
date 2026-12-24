@@ -1,20 +1,20 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-22T12:00:00+00:00",
-  "release_notes_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10",
+  "generated_at": "2026-12-24T05:45:51+00:00",
+  "release_notes_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.11",
   "platforms": {
     "web": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.10",
-      "latest_build_number": 11,
+      "latest_version": "1.0.0-beta.11",
+      "latest_build_number": 12,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://app.alphajournal.in",
       "summary": "AlphaJournal web updates are applied automatically on fresh opens by securely reloading the latest deployed build.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.10",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10",
+      "release_tag": "v1.0.0-beta.11",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.11",
       "downloads": [
         {
           "filename": "AlphaJournal-1.0.0-beta.5-web.tar.gz",
@@ -42,42 +42,42 @@
     },
     "android": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.10",
-      "latest_build_number": 11,
+      "latest_version": "1.0.0-beta.11",
+      "latest_build_number": 12,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://play.google.com/store/apps/details?id=com.nk2552003.alphajournal",
       "summary": "Update AlphaJournal through Google Play for the latest features and fixes.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.10",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10"
+      "release_tag": "v1.0.0-beta.11",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.11"
     },
     "ios": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.10",
-      "latest_build_number": 11,
+      "latest_version": "1.0.0-beta.11",
+      "latest_build_number": 12,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10",
       "summary": "Download the latest AlphaJournal iOS beta archive (.ipa) or release notes from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.10",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10"
+      "release_tag": "v1.0.0-beta.11",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.11"
     },
     "macos": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.10",
-      "latest_build_number": 11,
+      "latest_version": "1.0.0-beta.11",
+      "latest_build_number": 12,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-macos-universal.dmg",
       "summary": "Download the latest AlphaJournal macOS beta disk image (.dmg) or portable .zip from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.10",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10",
+      "release_tag": "v1.0.0-beta.11",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.11",
       "downloads": [
         {
           "filename": "AlphaJournal-1.0.0-beta.5-macos-universal.dmg",
@@ -105,16 +105,16 @@
     },
     "windows": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.10",
-      "latest_build_number": 11,
+      "latest_version": "1.0.0-beta.11",
+      "latest_build_number": 12,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-windows-x64-portable.zip",
       "summary": "Download the latest AlphaJournal Windows beta installer (.exe), portable .zip, or .msix from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.10",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10",
+      "release_tag": "v1.0.0-beta.11",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.11",
       "downloads": [
         {
           "filename": "AlphaJournal-1.0.0-beta.5-windows-x64-portable.zip",
@@ -142,16 +142,16 @@
     },
     "linux": {
       "enabled": true,
-      "latest_version": "1.0.0-beta.10",
-      "latest_build_number": 11,
+      "latest_version": "1.0.0-beta.11",
+      "latest_build_number": 12,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-linux-x64.AppImage",
       "summary": "Download the latest AlphaJournal Linux beta package (.AppImage, .deb, .rpm, or .tar.gz) from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
-      "release_tag": "v1.0.0-beta.10",
-      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10",
+      "release_tag": "v1.0.0-beta.11",
+      "release_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.11",
       "downloads": [
         {
           "filename": "AlphaJournal-1.0.0-beta.5-linux-x64.AppImage",
@@ -200,15 +200,17 @@
       ]
     }
   },
-  "release_tag": "v1.0.0-beta.10",
+  "release_tag": "v1.0.0-beta.11",
   "channel": "beta",
   "prerelease": true,
   "web_release_notes_url": "https://alphajournal.in/help/release-notes",
-  "checksums_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.10/SHA256SUMS.txt",
+  "checksums_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.11/SHA256SUMS.txt",
   "changes": [
-    "Automatic Fresh-Open Live Refresh: Every page automatically loads live refreshed data on cold/fresh Web and app opens (and auto-reloads new Web builds once per version) while preserving warm OS Recents, recent windows, and back/forward browser tabs without disruption.",
-    "Live Editor & Preview Polish: Fixed dark-mode text legibility across NotionLiveEditor and VisualPageEditor, consolidated H1/H2/H3/To-do/Code/Divider into one unified single-line toolbar pill, added horizontal divider round-trip, and completed full post Live Preview rendering.",
-    "Critical Sync & Cache Bug Fixes: Stopped remotely deleted Journal entries from being resurrected out of local cache, prevented Notes/Journal/Strategies from dropping Realtime on Recents switches, added offline fallback protection to pricing catalogue refresh, and reconciled post comments on fresh open.",
-    "Bumped application version to 1.0.0-beta.10+11 (Android Google Play versionCode: 11) and synchronized release metadata across all target platforms."
+    "Resilient Image Uploads Across Every Surface: Fixed Web revoked blob: URL errors by reading image bytes directly into memory via AppImagePicker with magic-byte header & size validation, live staged upload progress, automatic compression/WebP fallback, and owner-scoped Storage RLS across all buckets.",
+    "7-Day Unpaid Verified Badge Revocation & Billing Alerts: Shortened unpaid verified badge removal to 7 days past expiry in both app and PostgreSQL (preserving Admin and Partner role badges), with 5-day expiry reminders, 48-hour final grace warnings, and deduplicated Focus-Mode-exempt billing notifications routed straight to Billing Settings.",
+    "Mutual-Follow Connections & Profile Header Polish: Added a dedicated Followers & Following screen strictly gated to mutual followers on client and server, live staged avatar upload progress, flush profile header capsule alignment, and accurate Desk Superadmin & Official Partner identity badges.",
+    "YouTube-Style Bell | Following Split Pill & Full-Row Notification Taps: Unified follower alert bells and Following status into AppFollowBellSplitButton (compact icon-only on mobile with Unfollow inside the alert sheet) and upgraded Notification Center tiles with full-width hit targets and instant actor/discussion/post routing.",
+    "Strategy-Linked Topic Discussions & Author Lifecycle Controls: Launch Community Discussion Topics directly from your own Strategies, edit full thread metadata, and toggle Open/Closed thread status as author while keeping moderator-locked threads protected server-side.",
+    "Version 1.0.0-beta.11+12 & Private Migration Split: Bumped canonical version to 1.0.0-beta.11+12 (Android versionCode 12), moved confidential forward-only Supabase SQL migrations to alphajournal-private, and refreshed the product README landing page."
   ]
 }

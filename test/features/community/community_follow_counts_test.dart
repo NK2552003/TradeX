@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_design.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/presentation/views/community_follow_view.dart';
 import 'package:alphajournal/features/community/presentation/widgets/community_trader_card.dart';
@@ -79,7 +79,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byType(UiTabs), findsWidgets);
+      expect(find.byType(CommunityPillTabBar), findsWidgets);
       expect(tester.takeException(), isNull);
       await tester.ensureVisible(
         find.text('Following (${repo.followingCount})').first,
@@ -87,13 +87,16 @@ void main() {
       await tester.tap(find.text('Following (${repo.followingCount})').first);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(tester.widget<UiTabs>(find.byType(UiTabs).first).index, 1);
+      expect(
+        tester
+            .widget<CommunityPillTabBar>(find.byType(CommunityPillTabBar).first)
+            .selectedIndex,
+        1,
+      );
     });
   }
 
-  testWidgets('mobile trader row displays follower and following totals', (
-    tester,
-  ) async {
+  testWidgets('trader row displays follower total', (tester) async {
     final trader = repo.suggestedTraders.first.copyWith(
       followers: 23,
       following: 7,
@@ -103,6 +106,6 @@ void main() {
         home: Scaffold(body: CommunityTraderRow(trader: trader)),
       ),
     );
-    expect(find.text('23 Followers · 7 Following'), findsOneWidget);
+    expect(find.text('23 followers'), findsOneWidget);
   });
 }

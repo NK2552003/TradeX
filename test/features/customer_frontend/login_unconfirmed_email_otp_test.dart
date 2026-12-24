@@ -58,7 +58,7 @@ void main() {
     expect(inputs, findsWidgets);
 
     // Enter email and password
-    await tester.enterText(inputs.at(0), 'trader@example.com');
+    await tester.enterText(inputs.at(0), 'trader@gmail.com');
     await tester.enterText(inputs.at(1), 'password123');
     await tester.pumpAndSettle();
 
@@ -69,6 +69,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(verifiedRole, equals(UserRole.customer));
-    expect(verifiedEmail, equals('trader@example.com'));
+    expect(verifiedEmail, equals('trader@gmail.com'));
   });
 }

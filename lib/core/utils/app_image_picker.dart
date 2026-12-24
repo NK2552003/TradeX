@@ -73,7 +73,7 @@ class AppImagePicker {
         imageQuality: kIsWeb ? null : (imageQuality ?? 90),
       );
       if (picked == null) return null;
-      return _materializeXFile(picked, maxBytes: maxBytes);
+      return await _materializeXFile(picked, maxBytes: maxBytes);
     } catch (error) {
       debugPrint('[AppImagePicker] ImagePicker single failed ($source): $error');
       if (source == ImageSource.gallery) {

@@ -15,7 +15,7 @@ String? readWebNavigationType() {
     if (list.isEmpty) return null;
     final first = list.first as JSObject;
     if (!first.has('type')) return null;
-    final raw = first.getProperty<JSAny?>('type');
+    final raw = first.getProperty<JSAny?>('type'.toJS);
     return raw?.dartify()?.toString().trim().toLowerCase();
   } catch (_) {
     return null;

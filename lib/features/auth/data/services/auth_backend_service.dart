@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'package:alphajournal/core/config/customer_data_policy.dart';
 import 'package:alphajournal/core/privacy/legal_consent_record.dart';
 import 'package:alphajournal/core/privacy/legal_consent_repository.dart';
 import 'package:alphajournal/features/affiliate_program/data/affiliate_application_repository.dart';
@@ -95,20 +96,35 @@ class AuthBackendService implements AuthRepository {
     final cleanEmail = email.trim().toLowerCase();
     final rawHandle = cleanHandle.replaceAll('@', '').toLowerCase();
 
-    // 2. Input Validation Rules — strict @gmail.com-only policy
+    // Admin identities are provisioned by the backend. Public registration is
+    // intentionally unavailable even when a key is supplied.
+    if (role == UserRole.userAdmin) {
+      return AuthResult.failure(
+        'Administrator accounts are provisioned privately. Use Admin sign in.',
+        errorCode: 'admin_signup_disabled',
+      );
+    }
+
+    // 2. Input Validation Rules — strict @gmail.com-only policy in production
     if (rawHandle.isEmpty || rawHandle.length < 3) {
       return AuthResult.failure(
         'Handler ID must be at least 3 characters long.',
       );
     }
+
     final AuthEmailValidationResult emailCheck = AuthEmailPolicy.validateGmail(
       cleanEmail,
     );
     if (!emailCheck.isValid) {
-      return AuthResult.failure(
-        emailCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage,
-        errorCode: emailCheck.errorCode ?? AuthEmailPolicy.gmailOnlyErrorCode,
-      );
+      final bool validDemoEmail =
+          CustomerDataPolicy.allowDemo &&
+          RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(cleanEmail);
+      if (!validDemoEmail) {
+        return AuthResult.failure(
+          emailCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage,
+          errorCode: emailCheck.errorCode ?? AuthEmailPolicy.gmailOnlyErrorCode,
+        );
+      }
     }
     if (password.length < 8) {
       return AuthResult.failure('Password must be at least 8 characters long.');
@@ -120,7 +136,8 @@ class AuthBackendService implements AuthRepository {
         _profilesByEmail.containsKey(cleanEmail) ||
         _profilesByEmail.keys.any(
           (String existing) =>
-              AuthEmailPolicy.validateGmail(existing).canonicalGmail ==
+              (AuthEmailPolicy.validateGmail(existing).canonicalGmail ??
+                  existing) ==
               canonicalGmail,
         );
     if (duplicateEmail) {
@@ -132,15 +149,6 @@ class AuthBackendService implements AuthRepository {
     if (_profilesByHandle.containsKey(cleanHandle.toLowerCase())) {
       return AuthResult.failure(
         'This Handler ID is already taken by another trader.',
-      );
-    }
-
-    // Admin identities are provisioned by the backend. Public registration is
-    // intentionally unavailable even when a key is supplied.
-    if (role == UserRole.userAdmin) {
-      return AuthResult.failure(
-        'Administrator accounts are provisioned privately. Use Admin sign in.',
-        errorCode: 'admin_signup_disabled',
       );
     }
 
@@ -246,10 +254,17 @@ class AuthBackendService implements AuthRepository {
 
     final AuthEmailValidationResult idCheck =
         AuthEmailPolicy.validateLoginIdentifier(emailOrHandle);
-    if (!idCheck.isValid) {
+    if (!idCheck.isValid &&
+        role == UserRole.customer &&
+        !CustomerDataPolicy.allowDemo) {
       return AuthResult.failure(
         idCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage,
         errorCode: idCheck.errorCode,
+      );
+    }
+    if (query.isEmpty) {
+      return AuthResult.failure(
+        'Enter your @gmail.com address or Handler ID (@handle).',
       );
     }
     if (password.isEmpty) {
@@ -389,8 +404,12 @@ class AuthBackendService implements AuthRepository {
         errorCode: emailCheck.errorCode ?? AuthEmailPolicy.gmailOnlyErrorCode,
       );
     }
-    final UserProfileModel? existing = _profilesByEmail[cleanEmail];
-    if (_profilesByEmail.isNotEmpty && existing == null) {
+    final UserProfileModel? existing =
+        _profilesByEmail[cleanEmail] ??
+        _profilesById.values
+            .where((p) => p.email.toLowerCase() == cleanEmail)
+            .firstOrNull;
+    if (existing == null) {
       return AuthResult.failure(
         AuthEmailPolicy.nonExistentAccountMessage,
         errorCode: AuthEmailPolicy.accountNotFoundErrorCode,
@@ -399,15 +418,7 @@ class AuthBackendService implements AuthRepository {
     await Future.delayed(const Duration(milliseconds: 400));
     return AuthResult.success(
       message: 'Password reset link sent to $cleanEmail',
-      profile:
-          existing ??
-          UserProfileModel(
-            id: 'usr_reset',
-            handle: '@trader',
-            email: cleanEmail,
-            displayName: 'Trader',
-            role: UserRole.customer,
-          ),
+      profile: existing,
     );
   }
 

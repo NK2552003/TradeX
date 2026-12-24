@@ -259,21 +259,9 @@ class _CommunityDiscussionComposerState
     setState(() {
       _topicSlug = created.topic.slug;
       if (created.strategy != null) {
-        _category = CommunityDiscussionCategory.strategyReview;
+        _category = CommunityDiscussionCategory.strategyLab;
         final strat = created.strategy!;
-        _attachment ??= AppWritingPostAttachment(
-          source: AppLinkRef(
-            kind: AppLinkKind.strategy,
-            id: strat.id,
-            title: strat.name,
-            subtitle: strat.category,
-            isPublicContext: true,
-          ),
-          excerpt: (strat.summary ?? '').trim().isNotEmpty
-              ? strat.summary!.trim()
-              : '${strat.trades} trades · ${strat.winRate.toStringAsFixed(1)}% win rate',
-          tags: strat.tags,
-        );
+        _attachment ??= AppWritingPostAttachment.strategy(strat);
       }
       _error = null;
     });

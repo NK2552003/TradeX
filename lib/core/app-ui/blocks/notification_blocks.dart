@@ -672,7 +672,8 @@ class AppNotificationTile extends StatelessWidget {
         handleLabel: actor.displayHandle,
         followLabel: 'Follow back',
         followingLabel: 'Following',
-        size: UiSize.xs,
+        size: UiSize.sm,
+        iconOnly: true,
         iconOnlyOnMobile: true,
         intent: UiIntent.primary,
         preference: traderNotifyPref ??

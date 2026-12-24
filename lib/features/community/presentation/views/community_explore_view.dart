@@ -347,10 +347,7 @@ class _CommunityExploreViewState extends State<CommunityExploreView> {
         );
         if (isMobile) {
           // Use the same pinned tab shell and content inset as Network.
-          return CommunityFloatingTabShell(
-            tabBar: pillBar,
-            body: tabBody,
-          );
+          return CommunityFloatingTabShell(tabBar: pillBar, body: tabBody);
         }
         if (!wide) {
           return CommunityFloatingTabShell(
@@ -829,6 +826,14 @@ class _CommunityExploreViewState extends State<CommunityExploreView> {
                             ),
                             overflow: TextOverflow.ellipsis,
                           ),
+                          if (a.mutualFollowers.isNotEmpty) ...<Widget>[
+                            SizedBox(height: context.sp(theme.spacing.xxs)),
+                            CommunityMutualFollowersRow(
+                              names: a.mutualFollowers,
+                              knownAuthors: widget.repository.allKnownAuthors,
+                              avatarSize: 20,
+                            ),
+                          ],
                         ],
                       ),
                     ),

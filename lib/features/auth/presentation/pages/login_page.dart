@@ -63,8 +63,6 @@ class _LoginPageState extends State<LoginPage> {
   bool _isLoading = false;
   bool _isSignupOpen = true;
   int _signupCap = AuthRepository.maxRegisteredUsersCap;
-  bool _acceptedTerms = false;
-  bool _consentValidationTriggered = false;
   String? _errorText;
   String? _identifierInlineError;
   int _throttleSecondsRemaining = 0;
@@ -152,37 +150,6 @@ class _LoginPageState extends State<LoginPage> {
     });
   }
 
-  void _openLegalOverlay(String documentId) {
-    PublicationReader.openLegalConsentOverlay(
-      context,
-      initialDocumentId: documentId,
-      termsAccepted: _acceptedTerms,
-      privacyAccepted: _acceptedTerms,
-      onAcceptTerms: () {
-        if (!mounted) return;
-        setState(() {
-          _acceptedTerms = true;
-          _consentValidationTriggered = false;
-          if (_errorText != null &&
-              _errorText!.toLowerCase().contains('terms')) {
-            _errorText = null;
-          }
-        });
-      },
-      onAcceptPrivacy: () {
-        if (!mounted) return;
-        setState(() {
-          _acceptedTerms = true;
-          _consentValidationTriggered = false;
-          if (_errorText != null &&
-              _errorText!.toLowerCase().contains('terms')) {
-            _errorText = null;
-          }
-        });
-      },
-    );
-  }
-
   Future<void> _handleSubmit() async {
     if (_isLoading || _throttleSecondsRemaining > 0) return;
     final email = _emailController.text.trim();
@@ -210,15 +177,6 @@ class _LoginPageState extends State<LoginPage> {
         () => _errorText =
             'Admin Security Clearance Key is required for User Admin sign in.',
       );
-      return;
-    }
-
-    if (!_acceptedTerms) {
-      setState(() {
-        _consentValidationTriggered = true;
-        _errorText =
-            'Please tick and accept the Terms of Service and Privacy Policy before signing in.';
-      });
       return;
     }
 
@@ -646,170 +604,6 @@ class _LoginPageState extends State<LoginPage> {
                                                 ),
                                               ],
 
-                                              // Clickable Terms & Privacy acceptance tile
-                                              UiCheckbox(
-                                                key: const ValueKey<String>(
-                                                  'login-accept-terms-checkbox',
-                                                ),
-                                                asCard: true,
-                                                density: UiDensity.compact,
-                                                value: _acceptedTerms,
-                                                error:
-                                                    _consentValidationTriggered &&
-                                                    !_acceptedTerms,
-                                                errorText:
-                                                    (_consentValidationTriggered &&
-                                                        !_acceptedTerms)
-                                                    ? 'Tap this tile to accept before continuing.'
-                                                    : null,
-                                                semanticLabel:
-                                                    'Accept Terms of Service and Privacy Policy',
-                                                onChanged: (v) => setState(() {
-                                                  _acceptedTerms = v;
-                                                  if (v) {
-                                                    _consentValidationTriggered =
-                                                        false;
-                                                    if (_errorText != null &&
-                                                        _errorText!
-                                                            .toLowerCase()
-                                                            .contains(
-                                                              'terms',
-                                                            )) {
-                                                      _errorText = null;
-                                                    }
-                                                  }
-                                                }),
-                                                labelWidget: Text.rich(
-                                                  TextSpan(
-                                                    text: 'I agree to the ',
-                                                    style: context
-                                                        .uiText
-                                                        .caption
-                                                        .copyWith(
-                                                          color:
-                                                              colors.foreground,
-                                                          fontSize: context.fs(
-                                                            12.5,
-                                                          ),
-                                                        ),
-                                                    children: [
-                                                      WidgetSpan(
-                                                        alignment:
-                                                            PlaceholderAlignment
-                                                                .baseline,
-                                                        baseline: TextBaseline
-                                                            .alphabetic,
-                                                        child: MouseRegion(
-                                                          cursor:
-                                                              SystemMouseCursors
-                                                                  .click,
-                                                          child: GestureDetector(
-                                                            key: const ValueKey<
-                                                              String
-                                                            >(
-                                                              'login-open-terms-link',
-                                                            ),
-                                                            behavior:
-                                                                HitTestBehavior
-                                                                    .opaque,
-                                                            onTap: () =>
-                                                                _openLegalOverlay(
-                                                                  'terms',
-                                                                ),
-                                                            child: Text(
-                                                              'Terms of Service',
-                                                              style: context
-                                                                  .uiText
-                                                                  .caption
-                                                                  .copyWith(
-                                                                    color: colors
-                                                                        .primary,
-                                                                    fontWeight:
-                                                                        FontWeight
-                                                                            .w600,
-                                                                    fontSize:
-                                                                        context.fs(
-                                                                          12.5,
-                                                                        ),
-                                                                    decoration:
-                                                                        TextDecoration
-                                                                            .underline,
-                                                                    decorationColor: colors
-                                                                        .primary
-                                                                        .withValues(
-                                                                          alpha:
-                                                                              0.6,
-                                                                        ),
-                                                                  ),
-                                                            ),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                      const TextSpan(
-                                                        text: ' & ',
-                                                      ),
-                                                      WidgetSpan(
-                                                        alignment:
-                                                            PlaceholderAlignment
-                                                                .baseline,
-                                                        baseline: TextBaseline
-                                                            .alphabetic,
-                                                        child: MouseRegion(
-                                                          cursor:
-                                                              SystemMouseCursors
-                                                                  .click,
-                                                          child: GestureDetector(
-                                                            key: const ValueKey<
-                                                              String
-                                                            >(
-                                                              'login-open-privacy-link',
-                                                            ),
-                                                            behavior:
-                                                                HitTestBehavior
-                                                                    .opaque,
-                                                            onTap: () =>
-                                                                _openLegalOverlay(
-                                                                  'privacy',
-                                                                ),
-                                                            child: Text(
-                                                              'Privacy Policy',
-                                                              style: context
-                                                                  .uiText
-                                                                  .caption
-                                                                  .copyWith(
-                                                                    color: colors
-                                                                        .primary,
-                                                                    fontWeight:
-                                                                        FontWeight
-                                                                            .w600,
-                                                                    fontSize:
-                                                                        context.fs(
-                                                                          12.5,
-                                                                        ),
-                                                                    decoration:
-                                                                        TextDecoration
-                                                                            .underline,
-                                                                    decorationColor: colors
-                                                                        .primary
-                                                                        .withValues(
-                                                                          alpha:
-                                                                              0.6,
-                                                                        ),
-                                                                  ),
-                                                            ),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ),
-                                              ),
-                                              SizedBox(
-                                                height: context.sp(
-                                                  theme.spacing.md,
-                                                ),
-                                              ),
-
                                               // Submit Button
                                               UiButton(
                                                 key: const ValueKey<String>(
@@ -989,7 +783,8 @@ class _LoginPageState extends State<LoginPage> {
                                           cursor: SystemMouseCursors.click,
                                           child: GestureDetector(
                                             behavior: HitTestBehavior.opaque,
-                                            onTap: () => _openLegalOverlay(
+                                            onTap: () => PublicationReader.open(
+                                              context,
                                               'terms',
                                             ),
                                             child: Text(
@@ -1016,7 +811,8 @@ class _LoginPageState extends State<LoginPage> {
                                           cursor: SystemMouseCursors.click,
                                           child: GestureDetector(
                                             behavior: HitTestBehavior.opaque,
-                                            onTap: () => _openLegalOverlay(
+                                            onTap: () => PublicationReader.open(
+                                              context,
                                               'privacy',
                                             ),
                                             child: Text(
@@ -1064,14 +860,6 @@ class _LoginPageState extends State<LoginPage> {
         () => _errorText =
             'Admin accounts must sign in with email, password, and Admin Security Clearance Key.',
       );
-      return;
-    }
-    if (!_acceptedTerms) {
-      setState(() {
-        _consentValidationTriggered = true;
-        _errorText =
-            'Please tick and accept the Terms of Service and Privacy Policy before signing in with $provider.';
-      });
       return;
     }
     setState(() {

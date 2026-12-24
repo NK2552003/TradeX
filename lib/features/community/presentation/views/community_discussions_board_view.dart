@@ -234,7 +234,7 @@ class _CommunityDiscussionsBoardViewState
         _openNewDiscussion(
           overrideTopicSlug: created.topic.slug,
           overrideCategory: created.strategy != null
-              ? CommunityDiscussionCategory.strategyReview
+              ? CommunityDiscussionCategory.strategyLab
               : null,
         ),
       ),

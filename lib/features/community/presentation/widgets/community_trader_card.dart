@@ -11,6 +11,7 @@ class CommunityTraderCard extends StatelessWidget {
   const CommunityTraderCard({
     super.key,
     required this.trader,
+    this.knownAuthors = const <CommunityAuthor>[],
     this.onTap,
     this.onFollow,
     this.notifyPreference,
@@ -20,6 +21,7 @@ class CommunityTraderCard extends StatelessWidget {
   });
 
   final CommunityAuthor trader;
+  final List<CommunityAuthor> knownAuthors;
   final VoidCallback? onTap;
   final VoidCallback? onFollow;
   final TraderNotifyPreference? notifyPreference;
@@ -45,6 +47,7 @@ class CommunityTraderCard extends StatelessWidget {
             ),
             child: CommunityTraderRow(
               trader: trader,
+              knownAuthors: knownAuthors,
               winRate: showWinRate ? trader.winRate : null,
               onTap: null,
               onFollow: onFollow,
@@ -64,6 +67,7 @@ class CommunityTraderCard extends StatelessWidget {
       ),
       child: CommunityTraderRow(
         trader: trader,
+        knownAuthors: knownAuthors,
         winRate: showWinRate ? trader.winRate : null,
         onTap: null,
         onFollow: onFollow,
@@ -81,6 +85,7 @@ class CommunityTraderRow extends StatelessWidget {
   const CommunityTraderRow({
     super.key,
     required this.trader,
+    this.knownAuthors = const <CommunityAuthor>[],
     this.rank,
     this.winRate,
     this.onTap,
@@ -94,6 +99,7 @@ class CommunityTraderRow extends StatelessWidget {
   });
 
   final CommunityAuthor trader;
+  final List<CommunityAuthor> knownAuthors;
   final int? rank;
   final double? winRate;
   final VoidCallback? onTap;
@@ -262,7 +268,8 @@ class CommunityTraderRow extends StatelessWidget {
                       outlinedFollow: outlinedFollowButton,
                       size: outlinedFollowButton ? UiSize.xs : UiSize.sm,
                       iconOnlyOnMobile: true,
-                      preference: notifyPreference ??
+                      preference:
+                          notifyPreference ??
                           TraderNotifyPreference(
                             traderId: trader.id,
                             displayName: trader.displayName,
@@ -291,43 +298,22 @@ class CommunityTraderRow extends StatelessWidget {
               ],
 
               SizedBox(height: context.sp(theme.spacing.xs)),
-              Row(
-                children: <Widget>[
-                  if (trader.mutualFollowers.isNotEmpty) ...<Widget>[
-                    Container(
-                      width: context.sz(16),
-                      height: context.sz(16),
-                      decoration: BoxDecoration(
-                        color: colors.surfaceMuted,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: colors.border.withValues(alpha: 0.7),
-                          width: theme.borders.hairline,
-                        ),
-                      ),
-                      child: Icon(
-                        Icons.people_alt_rounded,
-                        size: context.sz(10),
-                        color: colors.foregroundMuted,
-                      ),
-                    ),
-                    SizedBox(width: context.sp(theme.spacing.xxs) + 2),
-                  ],
-                  Expanded(
-                    child: Text(
-                      trader.mutualFollowers.isNotEmpty
-                          ? '$followersLabel · followed by ${trader.mutualFollowers.first}'
-                          : followersLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: context.uiText.caption.copyWith(
-                        color: colors.foregroundMuted,
-                        fontSize: context.fs(12.5),
-                      ),
-                    ),
-                  ),
-                ],
+              Text(
+                followersLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: context.uiText.caption.copyWith(
+                  color: colors.foregroundMuted,
+                  fontSize: context.fs(12.5),
+                ),
               ),
+              if (trader.mutualFollowers.isNotEmpty) ...<Widget>[
+                SizedBox(height: context.sp(theme.spacing.xxs)),
+                CommunityMutualFollowersRow(
+                  names: trader.mutualFollowers,
+                  knownAuthors: knownAuthors,
+                ),
+              ],
             ],
           ),
         ),
@@ -342,9 +328,7 @@ class CommunityTraderRow extends StatelessWidget {
       highlightColor: Colors.transparent,
       borderRadius: context.radius(theme.radii.md),
       child: Padding(
-        padding: EdgeInsets.symmetric(
-          vertical: context.sp(theme.spacing.xxs),
-        ),
+        padding: EdgeInsets.symmetric(vertical: context.sp(theme.spacing.xxs)),
         child: body,
       ),
     );
@@ -358,5 +342,129 @@ class CommunityTraderRow extends StatelessWidget {
               : (rank == 3
                     ? const Color(0xFFCD7F32)
                     : theme.colors.foregroundMuted));
+  }
+}
+
+class CommunityMutualFollowersRow extends StatelessWidget {
+  const CommunityMutualFollowersRow({
+    super.key,
+    required this.names,
+    this.knownAuthors = const <CommunityAuthor>[],
+    this.avatarSize = 24,
+  });
+
+  final List<String> names;
+  final List<CommunityAuthor> knownAuthors;
+  final double avatarSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final UiTheme theme = context.ui;
+    final List<String> people = <String>[];
+    int additionalCount = 0;
+    for (final String rawName in names) {
+      final String name = rawName.trim();
+      final RegExpMatch? moreMatch = RegExp(
+        r'^(?:\+)?(\d+)\s+(?:others?|more)$',
+        caseSensitive: false,
+      ).firstMatch(name);
+      if (moreMatch != null) {
+        additionalCount += int.tryParse(moreMatch.group(1)!) ?? 0;
+      } else if (name.isNotEmpty) {
+        people.add(name);
+      }
+    }
+
+    if (people.isEmpty) return const SizedBox.shrink();
+
+    final List<String> visibleNames = people.take(2).toList(growable: false);
+    additionalCount += people.length - visibleNames.length;
+    final List<String> avatarNames = people.take(3).toList(growable: false);
+    final double overlap = context.sp(theme.spacing.xs);
+    final double totalAvatarWidth =
+        context.sz(avatarSize) +
+        (avatarNames.length - 1) * (context.sz(avatarSize) - overlap);
+
+    CommunityAuthor? findAuthor(String name) {
+      final String normalized = name.toLowerCase().replaceFirst(
+        RegExp(r'^@'),
+        '',
+      );
+      for (final CommunityAuthor author in knownAuthors) {
+        if (author.displayName.toLowerCase() == normalized ||
+            author.cleanHandle.toLowerCase() == normalized) {
+          return author;
+        }
+      }
+      return null;
+    }
+
+    final TextStyle baseStyle = context.uiText.caption.copyWith(
+      color: theme.colors.foregroundMuted,
+      fontSize: context.fs(12.5),
+    );
+    final TextStyle emphasizedStyle = baseStyle.copyWith(
+      color: theme.colors.foreground,
+      fontWeight: FontWeight.w700,
+    );
+
+    return Semantics(
+      label: 'Followed by ${people.join(', ')}',
+      child: Row(
+        children: <Widget>[
+          SizedBox(
+            width: totalAvatarWidth,
+            height: context.sz(avatarSize),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: <Widget>[
+                for (int index = 0; index < avatarNames.length; index++)
+                  Positioned(
+                    left: index * (context.sz(avatarSize) - overlap),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: theme.colors.surface,
+                          width: theme.borders.hairline * 2,
+                        ),
+                      ),
+                      child: UiAvatar(
+                        name:
+                            findAuthor(avatarNames[index])?.displayName ??
+                            avatarNames[index],
+                        imageUrl: findAuthor(avatarNames[index])?.avatarUrl,
+                        diameter: context.sz(avatarSize),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          SizedBox(width: context.sp(theme.spacing.xs)),
+          Expanded(
+            child: RichText(
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              text: TextSpan(
+                style: baseStyle,
+                children: <InlineSpan>[
+                  const TextSpan(text: 'Followed by '),
+                  for (int index = 0; index < visibleNames.length; index++) ...[
+                    if (index > 0) const TextSpan(text: ', '),
+                    TextSpan(text: visibleNames[index], style: emphasizedStyle),
+                  ],
+                  if (additionalCount > 0)
+                    TextSpan(
+                      text: ' +$additionalCount more',
+                      style: emphasizedStyle,
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

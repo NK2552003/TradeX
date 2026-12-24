@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:alphajournal/core/app-ui/app_ui.dart';
+import 'package:alphajournal/core/config/customer_data_policy.dart';
 import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:alphajournal/features/auth/data/repositories/auth_otp_repository.dart';
 import 'package:alphajournal/features/auth/data/services/auth_backend_service.dart';
@@ -161,6 +161,10 @@ void main() {
   });
 
   group('AuthBackendService strict Gmail and existing-account enforcement', () {
+    setUp(() {
+      CustomerDataPolicy.allowDemo = false;
+    });
+
     test('rejects non-Gmail signup and non-existent password reset without DB entry', () async {
       final service = AuthBackendService.instance;
       final beforeCount = await service.getRegisteredUserCount();
@@ -215,7 +219,9 @@ void main() {
         findsOneWidget,
       );
 
-      final sendButton = find.widgetWithText(UiButton, 'Send Verification Code');
+      final sendButton = find.byKey(
+        const ValueKey<String>('forgot-submit-button'),
+      );
       expect(sendButton, findsOneWidget);
       await tester.tap(sendButton);
       await tester.pumpAndSettle();

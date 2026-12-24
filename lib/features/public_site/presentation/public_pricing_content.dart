@@ -244,7 +244,7 @@ class PublicPricingContent extends StatelessWidget {
         : (plan.tier == AppTier.free ? 'Switch to Free' : 'Get ${plan.name}');
 
     final String? badgeText = selected
-        ? currentText
+        ? 'Active'
         : (highlighted
               ? 'Most popular'
               : (plan.tier == AppTier.enterprise ? 'Full desk' : null));
@@ -611,28 +611,31 @@ class PublicPricingContent extends StatelessWidget {
                               ]
                             : null,
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Text(
-                            annualLabel,
-                            style: context.uiText.bodyStrong.copyWith(
-                              fontSize: context.fs(12.5),
-                              color: annual
-                                  ? colors.onPrimary
-                                  : colors.foregroundMuted,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(
+                              annualLabel,
+                              style: context.uiText.bodyStrong.copyWith(
+                                fontSize: context.fs(12.5),
+                                color: annual
+                                    ? colors.onPrimary
+                                    : colors.foregroundMuted,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 6),
-                          UiBadge(
-                            label: 'Save 20%',
-                            intent: UiIntent.success,
-                            variant: annual
-                                ? UiBadgeVariant.solid
-                                : UiBadgeVariant.soft,
-                            size: UiSize.xs,
-                          ),
-                        ],
+                            const SizedBox(width: 6),
+                            UiBadge(
+                              label: 'Save 20%',
+                              intent: UiIntent.success,
+                              variant: annual
+                                  ? UiBadgeVariant.solid
+                                  : UiBadgeVariant.soft,
+                              size: UiSize.xs,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),

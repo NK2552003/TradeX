@@ -141,7 +141,7 @@ void main() {
   group('NotificationTarget & NotificationRouter tile tap routing', () {
     test(
       'falls back to actor profile when notification lacks targetId and supports skipDedup repeat taps',
-      () {
+      () async {
         const CommunityAuthor actor = CommunityAuthor(
           id: 'actor-42',
           handle: 'arjun',
@@ -179,7 +179,7 @@ void main() {
           onOpenConversation: (_) {},
           onOpenLiveRoom: (_) {},
           onOpenTicker: (_) {},
-          onOpenRecord: (_, __) {},
+          onOpenRecord: (_, _) {},
           onOpenReviewSheet: (_) {},
           onOpenMilestoneSheet: (_) {},
           onOpenSecuritySheet: (_) {},
@@ -191,8 +191,14 @@ void main() {
         router.attachHost(host);
         addTearDown(() => router.detachHost(host));
 
-        expect(router.openItem(item, skipDedup: true), isTrue);
-        expect(router.openItem(item, skipDedup: true), isTrue);
+        expect(
+          await router.openItem(item, skipDedup: true),
+          NotificationRouteOutcome.routed,
+        );
+        expect(
+          await router.openItem(item, skipDedup: true),
+          NotificationRouteOutcome.routed,
+        );
         expect(profileOpens, 2);
       },
     );
@@ -256,7 +262,7 @@ void main() {
           actorUserId: author.id,
         );
         expect(
-          repo.byId(created.id)?.status,
+          repo.findById(created.id)?.status,
           CommunityDiscussionStatus.closed,
         );
 
@@ -266,7 +272,7 @@ void main() {
           actorUserId: author.id,
         );
         expect(
-          repo.byId(created.id)?.status,
+          repo.findById(created.id)?.status,
           CommunityDiscussionStatus.open,
         );
 
@@ -279,12 +285,12 @@ void main() {
           topicSlug: 'vwap-orb',
           topicName: 'VWAP ORB Strategy',
           topicEmoji: '🎯',
-          category: CommunityDiscussionCategory.strategyReview,
+          category: CommunityDiscussionCategory.strategyLab,
           status: CommunityDiscussionStatus.closed,
         );
-        final CommunityDiscussion edited = repo.byId(created.id)!;
+        final CommunityDiscussion edited = repo.findById(created.id)!;
         expect(edited.topicSlug, 'vwap-orb');
-        expect(edited.category, CommunityDiscussionCategory.strategyReview);
+        expect(edited.category, CommunityDiscussionCategory.strategyLab);
         expect(edited.status, CommunityDiscussionStatus.closed);
 
         // Admin locks thread -> author cannot unlock
@@ -306,20 +312,23 @@ void main() {
       },
     );
 
-    test('creates strategy-linked topic with linkedStrategyId metadata', () async {
-      final CommunityRepository communityRepo = CommunityRepository();
-      final CommunityTopic topic = await communityRepo.createOrGetTopic(
-        name: 'Opening Range Breakout',
-        emoji: '🎯',
-        description: 'Live playbook discussion for ORB setups.',
-        category: 'Strategy',
-        linkedStrategyId: 'strat-orb-101',
-        isStrategyTopic: true,
-      );
-      expect(topic.slug, 'opening-range-breakout');
-      expect(topic.linkedStrategyId, 'strat-orb-101');
-      expect(topic.isStrategyTopic, isTrue);
-    });
+    test(
+      'creates strategy-linked topic with linkedStrategyId metadata',
+      () async {
+        final CommunityRepository communityRepo = CommunityRepository();
+        final CommunityTopic topic = await communityRepo.createOrGetTopic(
+          name: 'Opening Range Breakout',
+          emoji: '🎯',
+          description: 'Live playbook discussion for ORB setups.',
+          category: 'Strategy',
+          linkedStrategyId: 'strat-orb-101',
+          isStrategyTopic: true,
+        );
+        expect(topic.slug, 'opening-range-breakout');
+        expect(topic.linkedStrategyId, 'strat-orb-101');
+        expect(topic.isStrategyTopic, isTrue);
+      },
+    );
   });
 
   group('SubscriptionBadgePolicy (7-day unpaid badge removal)', () {
@@ -394,18 +403,17 @@ void main() {
         expect(decoded.subscriptionExpiresAt, isNotNull);
 
         // UserProfileModel honors the same 7-day rule on JSON hydration
-        final UserProfileModel profile = UserProfileModel.fromJson(
-          <String, dynamic>{
-            'id': 'cust-1',
-            'handle': 'swing_trader',
-            'email': 'trader@gmail.com',
-            'display_name': 'Swing Trader',
-            'role': 'customer',
-            'subscription_tier': 'premium',
-            'subscription_expires_at': lapsedAt.toIso8601String(),
-            'verified': true,
-          },
-        );
+        final UserProfileModel profile =
+            UserProfileModel.fromJson(<String, dynamic>{
+              'id': 'cust-1',
+              'handle': 'swing_trader',
+              'email': 'trader@gmail.com',
+              'display_name': 'Swing Trader',
+              'role': 'customer',
+              'subscription_tier': 'premium',
+              'subscription_expires_at': lapsedAt.toIso8601String(),
+              'verified': true,
+            });
         expect(profile.verified, isFalse);
         expect(profile.hasActiveVerifiedBadge, isFalse);
         expect(profile.effectiveTier, AppTier.free);
@@ -581,26 +589,58 @@ void main() {
         expect(find.textContaining('Following ('), findsOneWidget);
       },
     );
+    testWidgets(
+      'shows the privacy state if either connections request is denied',
+      (tester) async {
+        tester.view.physicalSize = const Size(430, 860);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final UiTheme theme = UiTheme.dark();
+        final _FollowingDeniedRepository repo = _FollowingDeniedRepository();
+        addTearDown(repo.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme.toThemeData(),
+            home: UiThemeScope(
+              theme: theme,
+              child: TraderConnectionsPage(
+                profileUserId: 'target-user',
+                displayName: 'Target User',
+                handle: 'target',
+                repository: repo,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Mutual Followers Only'), findsOneWidget);
+        expect(find.text('Could not load connections'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 
   group('Profile avatar upload validation & progress', () {
-    test('rejects empty and oversized (> 10 MB) avatar uploads before upload', () async {
-      final ProfileSettingsRepositoryImpl repo = ProfileSettingsRepositoryImpl();
-      await expectLater(
-        () => repo.uploadAvatar(
-          bytes: Uint8List(0),
-          mimeType: 'image/png',
-        ),
-        throwsFormatException,
-      );
-      await expectLater(
-        () => repo.uploadAvatar(
-          bytes: Uint8List(10 * 1024 * 1024 + 1),
-          mimeType: 'image/jpeg',
-        ),
-        throwsFormatException,
-      );
-    });
+    test(
+      'rejects empty and oversized (> 10 MB) avatar uploads before upload',
+      () async {
+        final ProfileSettingsRepositoryImpl repo =
+            ProfileSettingsRepositoryImpl();
+        await expectLater(
+          () => repo.uploadAvatar(Uint8List(0), 'image/png'),
+          throwsFormatException,
+        );
+        await expectLater(
+          () =>
+              repo.uploadAvatar(Uint8List(10 * 1024 * 1024 + 1), 'image/jpeg'),
+          throwsFormatException,
+        );
+      },
+    );
   });
 
   group('Subscription lifecycle notifications', () {
@@ -646,11 +686,17 @@ void main() {
         expect(NotificationInboxFilter.system.matches(revoked), isTrue);
 
         expect(
-          NotificationTarget.inferKindFromType('subscription_expiring_soon', null),
+          NotificationTarget.inferKindFromType(
+            'subscription_expiring_soon',
+            null,
+          ),
           NotificationTargetKind.billing,
         );
         expect(
-          NotificationTarget.inferKindFromType('subscription_badge_expired', null),
+          NotificationTarget.inferKindFromType(
+            'subscription_badge_expired',
+            null,
+          ),
           NotificationTargetKind.billing,
         );
         expect(
@@ -749,4 +795,19 @@ void main() {
       );
     });
   });
+}
+
+class _FollowingDeniedRepository extends CommunityRepository {
+  @override
+  Future<ProfileConnectionsResult> fetchProfileConnections({
+    required String profileUserId,
+    required String kind,
+    int limit = 60,
+    int offset = 0,
+  }) async => ProfileConnectionsResult(
+    allowed: kind == 'followers',
+    viewerFollowsTarget: kind == 'followers',
+    targetFollowsViewer: kind == 'followers',
+    traders: const <CommunityAuthor>[],
+  );
 }

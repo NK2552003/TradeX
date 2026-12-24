@@ -168,6 +168,7 @@ class NotificationRouter {
 
   NotificationActiveContext get activeContext => _activeContext;
   NotificationTarget? get pendingAuthTarget => _pendingAuthTarget;
+  bool get hasHost => _host != null;
 
   void attachHost(NotificationRouterHost host) {
     _host = host;

@@ -3,7 +3,6 @@ import 'package:image_picker/image_picker.dart' show ImageSource;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show StorageException, PostgrestException;
 import 'package:alphajournal/core/app-ui/app_ui.dart';
-import 'package:alphajournal/core/data/session_trader.dart';
 import 'package:alphajournal/core/utils/app_image_picker.dart';
 import 'package:alphajournal/features/auth/models/auth_user_role.dart';
 import 'package:alphajournal/features/auth/models/user_profile_model.dart';
@@ -775,14 +774,14 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                                   Expanded(
                                     child: Text(
                                       uploadStage ?? 'Uploading photo…',
-                                      style: ctx.uiText.captionStrong.copyWith(
+                                      style: ctx.uiText.label.copyWith(
                                         color: ctx.ui.colors.foreground,
                                       ),
                                     ),
                                   ),
                                   Text(
                                     '$pct%',
-                                    style: ctx.uiText.captionStrong.copyWith(
+                                    style: ctx.uiText.label.copyWith(
                                       color: ctx.ui.colors.primary,
                                     ),
                                   ),
@@ -790,7 +789,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                               ),
                               SizedBox(height: ctx.sp(ctx.ui.spacing.xs)),
                               ClipRRect(
-                                borderRadius: ctx.radius(ctx.ui.radii.full),
+                                borderRadius: ctx.radius(ctx.ui.radii.pill),
                                 child: LinearProgressIndicator(
                                   value: uploadProgress,
                                   minHeight: ctx.sz(6),

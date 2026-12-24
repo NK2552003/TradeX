@@ -285,6 +285,32 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+  testWidgets('mutual followers show avatars, names, and remaining count', (
+    tester,
+  ) async {
+    viewport(tester, 360);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 320,
+            child: CommunityMutualFollowersRow(
+              names: ['Ada Trader', 'Sam Trader', '5 others'],
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(
+      find.text(
+        'Followed by Ada Trader, Sam Trader +5 more',
+        findRichText: true,
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(UiAvatar), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('sidebar trader row opens the selected profile', (tester) async {
     viewport(tester, 700);
     final author = repo.suggestedTraders.first;
@@ -797,24 +823,31 @@ void main() {
 
       // Scroll down to hide the dock -> reply bar smoothly moves down toward the bottom.
       await tester.drag(
-        find.descendant(
-          of: find.byType(CommunityPostDetailView),
-          matching: find.byType(SingleChildScrollView),
-        ).first,
+        find
+            .descendant(
+              of: find.byType(CommunityPostDetailView),
+              matching: find.byType(SingleChildScrollView),
+            )
+            .first,
         const Offset(0, -320),
       );
       await tester.pumpAndSettle();
       expect(AppDockVisibility.hidden.value, isTrue);
 
       final Rect hiddenReplyRect = tester.getRect(replyBar);
-      expect(hiddenReplyRect.bottom, greaterThan(revealedReplyRect.bottom + 30));
+      expect(
+        hiddenReplyRect.bottom,
+        greaterThan(revealedReplyRect.bottom + 30),
+      );
 
       // Scroll up to reveal the dock -> reply bar moves back above the dock.
       await tester.drag(
-        find.descendant(
-          of: find.byType(CommunityPostDetailView),
-          matching: find.byType(SingleChildScrollView),
-        ).first,
+        find
+            .descendant(
+              of: find.byType(CommunityPostDetailView),
+              matching: find.byType(SingleChildScrollView),
+            )
+            .first,
         const Offset(0, 200),
       );
       await tester.pumpAndSettle();

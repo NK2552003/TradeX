@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/markdown_kit/markdown_kit.dart';
@@ -125,7 +126,7 @@ void main() {
         final DefaultTextStyle defaultTextStyle = tester.widget<DefaultTextStyle>(
           find
               .ancestor(
-                of: find.byType(EditableText).first,
+                of: find.byType(quill.QuillEditor).first,
                 matching: find.byType(DefaultTextStyle),
               )
               .first,

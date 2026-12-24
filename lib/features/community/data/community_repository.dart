@@ -5053,11 +5053,12 @@ class CommunityRepository extends ChangeNotifier {
     int? followersOverride,
     int? followingOverride,
   }) {
-    final subTier =
-        (authorProfile?['subscription_tier'] as String?)
-            ?.toLowerCase()
-            .trim() ??
-        'free';
+    final rawSubTier =
+        (authorProfile?['subscription_tier'] as String?)?.toLowerCase().trim();
+    final bool dbVerified = authorProfile?['verified'] as bool? ?? false;
+    final subTier = (rawSubTier == null || rawSubTier.isEmpty)
+        ? (dbVerified ? 'basic' : 'free')
+        : rawSubTier;
     final appTier = switch (subTier) {
       'enterprise' || 'pro' => AppTier.enterprise,
       'premium' || 'basic' || 'starter' => AppTier.premium,
@@ -6179,7 +6180,7 @@ class CommunityRepository extends ChangeNotifier {
           for (final a in allKnownAuthors) a.id: a,
         };
         final list = <CommunityAuthor>[
-          for (final id in ids)
+          for (final id in ids.skip(offset).take(limit))
             if (knownById.containsKey(id))
               knownById[id]!.copyWith(isFollowing: isFollowing(id)),
         ];
@@ -6193,6 +6194,7 @@ class CommunityRepository extends ChangeNotifier {
       // For a mutual non-self trader in offline/test mode, return known mutuals.
       final list = allKnownAuthors
           .where((a) => a.id != cleanTarget)
+          .skip(offset)
           .take(limit)
           .toList(growable: false);
       return ProfileConnectionsResult(
@@ -6258,6 +6260,7 @@ class CommunityRepository extends ChangeNotifier {
           .from('community_follows')
           .select(targetCol)
           .eq(filterCol, cleanTarget)
+          .order(targetCol)
           .range(offset, offset + limit - 1);
       final ids = <String>[
         for (final r in (rows as List))
@@ -10478,7 +10481,10 @@ class CommunityRepository extends ChangeNotifier {
 
   CommunityAuthor? _findCachedAuthorById(String actorId) {
     if (actorId.isEmpty) return null;
-    for (final p in _posts) {
+    for (final p in _forYouPosts) {
+      if (p.author.id == actorId) return p.author;
+    }
+    for (final p in _followingPosts) {
       if (p.author.id == actorId) return p.author;
     }
     for (final n in _notifications) {
@@ -10656,7 +10662,7 @@ class CommunityRepository extends ChangeNotifier {
               // Coalesced or uncached notification updated on the server:
               // fetch the latest page so the user sees it immediately.
               if (idx == -1) {
-                unawaited(fetchNotifications(force: true));
+                unawaited(fetchNotificationsFromSupabase());
                 return;
               }
 

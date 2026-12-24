@@ -124,6 +124,12 @@ class _TraderConnectionsPageState extends State<TraderConnectionsPage>
 
   List<CommunityAuthor> _followers = const <CommunityAuthor>[];
   List<CommunityAuthor> _following = const <CommunityAuthor>[];
+  static const int _pageSize = 60;
+  bool _moreFollowers = false;
+  bool _moreFollowing = false;
+  bool _loadingMore = false;
+  bool _moreError = false;
+  int _loadGeneration = 0;
 
   String get _cleanHandle =>
       widget.handle.replaceFirst(RegExp(r'^@+'), '').trim();
@@ -158,8 +164,11 @@ class _TraderConnectionsPageState extends State<TraderConnectionsPage>
 
   Future<void> _loadConnections() async {
     if (!mounted) return;
+    final generation = ++_loadGeneration;
     setState(() {
       _loading = true;
+      _loadingMore = false;
+      _moreError = false;
       _error = null;
     });
 
@@ -168,7 +177,7 @@ class _TraderConnectionsPageState extends State<TraderConnectionsPage>
         profileUserId: widget.profileUserId,
         kind: 'followers',
       );
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
 
       if (!followersRes.allowed) {
         setState(() {
@@ -186,7 +195,19 @@ class _TraderConnectionsPageState extends State<TraderConnectionsPage>
         profileUserId: widget.profileUserId,
         kind: 'following',
       );
-      if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
+
+      if (!followingRes.allowed) {
+        setState(() {
+          _allowed = false;
+          _viewerFollowsTarget = followingRes.viewerFollowsTarget;
+          _targetFollowsViewer = followingRes.targetFollowsViewer;
+          _followers = const <CommunityAuthor>[];
+          _following = const <CommunityAuthor>[];
+          _loading = false;
+        });
+        return;
+      }
 
       setState(() {
         _allowed = true;
@@ -194,6 +215,8 @@ class _TraderConnectionsPageState extends State<TraderConnectionsPage>
         _targetFollowsViewer = true;
         _followers = followersRes.traders;
         _following = followingRes.traders;
+        _moreFollowers = _followers.length == _pageSize;
+        _moreFollowing = _following.length == _pageSize;
         _loading = false;
       });
     } catch (e) {
@@ -203,6 +226,45 @@ class _TraderConnectionsPageState extends State<TraderConnectionsPage>
         _error = 'Could not load connections. Please try again.';
         _loading = false;
       });
+    }
+  }
+
+  Future<void> _loadMore(bool following) async {
+    if (_loadingMore || _loading) return;
+    final generation = _loadGeneration;
+    setState(() {
+      _loadingMore = true;
+      _moreError = false;
+    });
+    try {
+      final result = await widget.repository.fetchProfileConnections(
+        profileUserId: widget.profileUserId,
+        kind: following ? 'following' : 'followers',
+        limit: _pageSize,
+        offset: following ? _following.length : _followers.length,
+      );
+      if (!mounted || generation != _loadGeneration) return;
+      if (!result.allowed) {
+        await _loadConnections();
+        return;
+      }
+      setState(() {
+        if (following) {
+          _following = <CommunityAuthor>[..._following, ...result.traders];
+          _moreFollowing = result.traders.length == _pageSize;
+        } else {
+          _followers = <CommunityAuthor>[..._followers, ...result.traders];
+          _moreFollowers = result.traders.length == _pageSize;
+        }
+      });
+    } catch (_) {
+      if (mounted && generation == _loadGeneration) {
+        setState(() => _moreError = true);
+      }
+    } finally {
+      if (mounted && generation == _loadGeneration) {
+        setState(() => _loadingMore = false);
+      }
     }
   }
 
@@ -248,11 +310,11 @@ class _TraderConnectionsPageState extends State<TraderConnectionsPage>
   Widget build(BuildContext context) {
     final UiTheme theme = context.ui;
     final colors = theme.colors;
-    final int displayedFollowers = _allowed
-        ? _followers.length
+    final int displayedFollowers = widget.isCurrentUser
+        ? widget.repository.followersCount
         : widget.followersCount;
-    final int displayedFollowing = _allowed
-        ? _following.length
+    final int displayedFollowing = widget.isCurrentUser
+        ? widget.repository.followingCount
         : widget.followingCount;
 
     return Scaffold(
@@ -344,10 +406,7 @@ class _TraderConnectionsPageState extends State<TraderConnectionsPage>
                 ),
               ),
       ),
-      body: SafeArea(
-        top: false,
-        child: _buildBody(context, theme),
-      ),
+      body: SafeArea(top: false, child: _buildBody(context, theme)),
     );
   }
 
@@ -395,7 +454,6 @@ class _TraderConnectionsPageState extends State<TraderConnectionsPage>
                 ? 'Search followers…'
                 : 'Search following…',
             onChanged: (v) => setState(() => _searchQuery = v),
-            onClear: () => setState(() => _searchQuery = ''),
           ),
         ),
         if (!widget.isCurrentUser)
@@ -432,6 +490,7 @@ class _TraderConnectionsPageState extends State<TraderConnectionsPage>
                 context,
                 theme,
                 traders: _filter(_followers),
+                following: false,
                 emptyTitle: widget.isCurrentUser
                     ? 'No followers yet'
                     : '@$_cleanHandle has no followers yet',
@@ -445,6 +504,7 @@ class _TraderConnectionsPageState extends State<TraderConnectionsPage>
                 context,
                 theme,
                 traders: _filter(_following),
+                following: true,
                 emptyTitle: widget.isCurrentUser
                     ? 'Not following anyone yet'
                     : '@$_cleanHandle is not following anyone yet',
@@ -558,10 +618,12 @@ class _TraderConnectionsPageState extends State<TraderConnectionsPage>
     BuildContext context,
     UiTheme theme, {
     required List<CommunityAuthor> traders,
+    required bool following,
     required String emptyTitle,
     required String emptyMessage,
   }) {
-    if (traders.isEmpty) {
+    final bool hasMore = following ? _moreFollowing : _moreFollowers;
+    if (traders.isEmpty && !hasMore) {
       return Center(
         child: Padding(
           padding: EdgeInsets.all(context.sp(theme.spacing.xl)),
@@ -579,16 +641,24 @@ class _TraderConnectionsPageState extends State<TraderConnectionsPage>
     return RefreshIndicator(
       onRefresh: _loadConnections,
       child: ListView.separated(
-        padding: EdgeInsets.symmetric(
-          vertical: context.sp(theme.spacing.xs),
-        ),
-        itemCount: traders.length,
+        padding: EdgeInsets.symmetric(vertical: context.sp(theme.spacing.xs)),
+        itemCount: traders.length + (hasMore ? 1 : 0),
         separatorBuilder: (_, _) => Divider(
           height: 1,
           thickness: theme.borders.hairline,
           color: theme.colors.border.withValues(alpha: 0.5),
         ),
         itemBuilder: (BuildContext ctx, int index) {
+          if (index == traders.length) {
+            return Padding(
+              padding: EdgeInsets.all(context.sp(theme.spacing.md)),
+              child: UiButton(
+                label: _moreError ? 'Try again' : 'Load more',
+                loading: _loadingMore,
+                onPressed: _loadingMore ? null : () => _loadMore(following),
+              ),
+            );
+          }
           final CommunityAuthor trader = traders[index];
           final bool isSelfRow = trader.id == currentUid;
           final bool isFollowingRow = widget.repository.isFollowing(trader.id);

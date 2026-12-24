@@ -996,19 +996,19 @@
   {
     "id": "release-notes",
     "group": "Getting started",
-    "updated": "2026-12-22",
+    "updated": "2026-12-24",
     "status": "Guide",
-    "intro": "AlphaJournal 1.0.0-beta.10 (build 11) introduces automatic fresh-open live refresh on Web and native apps (without interrupting warm resumes from OS Recents or recent browser windows), dark-mode live editor and single-line toolbar polish, complete post live preview, and critical cache/sync bug fixes.",
+    "intro": "AlphaJournal 1.0.0-beta.11 (build 12) fixes image uploads across every app surface with direct in-memory byte reads and magic-byte validation, shortens unpaid verified badge revocation to 7 days with 48-hour warnings and deduplicated billing alerts, adds a mutual-follow-gated Followers & Following screen, unifies the YouTube-style Notification Bell + Following split pill, and introduces strategy-linked Topic Discussions with author Open/Closed lifecycle controls.",
     "title": "Help Centre Release Notes",
     "source": "23_Help_Centre_Release_Notes.docx",
     "sections": [
       {
         "title": "Versioning and automatic updates",
-        "body": "The canonical version is 1.0.0-beta.10+11 in pubspec.yaml and is propagated to supported Flutter platforms. AlphaJournal checks a small static HTTPS release manifest, automatically refreshes newly deployed web builds once on fresh opens while keeping warm recent-window resumes uninterrupted, shows recommended or required update prompts, and sends native users to the signed store or download channel. Version checks do not query Supabase."
+        "body": "The canonical version is 1.0.0-beta.11+12 in pubspec.yaml and is propagated to supported Flutter platforms. AlphaJournal checks a small static HTTPS release manifest, automatically refreshes newly deployed web builds once on fresh opens while keeping warm recent-window resumes uninterrupted, shows recommended or required update prompts, and sends native users to the signed store or download channel. Version checks do not query Supabase."
       },
       {
         "title": "Workspace records",
-        "body": "Writing Desk, Trade Journal, linked Markdown Notes, and Strategy Playbooks connect executions, theses, revisions, attachments, analytics, ticker links, public/private sharing, and eligible PDF exports in one workspace."
+        "body": "Writing Desk, Trade Journal, linked Markdown Notes, and Strategy Playbooks connect executions, theses, revisions, in-memory validated image attachments, analytics, ticker links, public/private sharing, and eligible PDF exports in one workspace."
       },
       {
         "title": "Calculators and market data",
@@ -1016,15 +1016,15 @@
       },
       {
         "title": "Community and private messaging",
-        "body": "Community supports public posts, setups, charts, polls, reactions, bookmarks, reposts, quote posts, threaded replies, profiles, follows, moderation, live spaces, and shareable snapshots. Private Messages are restricted to Basic and Pro and support encrypted conversations, recovery keys, attachments, voice notes, and shared workspace cards."
+        "body": "Community supports public posts, setups, charts, audio cover art, polls, reactions, bookmarks, reposts, quote posts, threaded replies, strategy-linked Topic Discussions with author Open/Closed controls, mutual-follow-gated Followers & Following lists, YouTube-style Bell | Following split pills, moderation, live spaces, and shareable snapshots. Private Messages are restricted to Basic and Pro and support encrypted conversations, recovery keys, attachments, voice notes, and shared workspace cards."
       },
       {
         "title": "Unified AI and notifications",
-        "body": "The gateway-first Unified AI service preserves multi-provider fallback behavior, streaming, search and research modes, specialist trading workflows, citations, memory, schedules, voice, and saved pages. Activity inbox and web push surfaces route mentions, replies, security events, and other supported notifications."
+        "body": "The gateway-first Unified AI service preserves multi-provider fallback behavior, streaming, search and research modes, specialist trading workflows, citations, memory, schedules, voice, and saved pages. Activity inbox and push surfaces route full-row taps to profiles, discussions, posts, security events, and deduplicated billing alerts (kept visible even during Desk Focus Mode)."
       },
       {
         "title": "Subscriptions, affiliate, and administration",
-        "body": "Free, Basic (₹299/mo or ₹2,868/yr), and Pro (₹499/mo or ₹4,788/yr) entitlements are enforced at route, presentation, repository, and database boundaries. Razorpay checkout supports Monthly and Annual subscriptions, referral code prompts (Month 1 Basic ₹239 / Pro ₹399 on monthly plans, 1 redemption per user lifetime), safe subscription plan/cycle switching without double-billing, and server-verified affiliate conversion tracking (₹10/user for first 50 paid Basic/Pro users, ₹30/user from #51 onward, strict affiliate coupon ban, and automatic complimentary Pro unlock only at 50 verified paid referrals under Revision 2026.2-INR)."
+        "body": "Free, Basic (₹299/mo or ₹2,868/yr), and Pro (₹499/mo or ₹4,788/yr) entitlements are enforced at route, presentation, repository, and database boundaries. Verified badges for paid customer subscriptions automatically revoke after 7 unpaid days past expiry (with 5-day expiry and 48-hour grace reminders) while preserving Admin and Official Partner role badges. Razorpay checkout supports Monthly and Annual subscriptions, referral code prompts, safe plan switching, and server-verified affiliate conversion tracking."
       },
       {
         "title": "Installation and deep links",

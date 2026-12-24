@@ -4,6 +4,7 @@ import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/core/flutter-ui/flutter_ui.dart';
 import 'package:alphajournal/features/community/data/community_repository.dart';
 import 'package:alphajournal/features/community/models/community_models.dart';
+import 'package:alphajournal/features/community/presentation/widgets/community_trader_card.dart';
 
 /// Horizontal Threads-style "Suggested for you" trader discovery carousel
 /// injected inline inside the Community For You feed after the opening posts.
@@ -88,7 +89,8 @@ class _CommunitySuggestedTradersCarouselState
       builder: (BuildContext context, Widget? _) {
         _syncSessionCandidates();
         final Map<String, CommunityAuthor> byId = <String, CommunityAuthor>{
-          for (final CommunityAuthor a in widget.repository.feedSuggestedTraders)
+          for (final CommunityAuthor a
+              in widget.repository.feedSuggestedTraders)
             a.id: a,
         };
         final List<CommunityAuthor> cards = <CommunityAuthor>[
@@ -103,8 +105,10 @@ class _CommunitySuggestedTradersCarouselState
         final UiColors colors = theme.colors;
         final double horizontalPad = context.sp(theme.spacing.md);
         final double cardWidth = context.sz(164);
-        final double textScaleHeight = MediaQuery.textScalerOf(context).scale(72);
-        final double listHeight = context.sz(154) + textScaleHeight;
+        final double textScaleHeight = MediaQuery.textScalerOf(
+          context,
+        ).scale(72);
+        final double listHeight = context.sz(184) + textScaleHeight;
 
         return RepaintBoundary(
           child: Semantics(
@@ -125,7 +129,9 @@ class _CommunitySuggestedTradersCarouselState
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
                       Padding(
-                        padding: EdgeInsets.symmetric(horizontal: horizontalPad),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: horizontalPad,
+                        ),
                         child: Text(
                           'Suggested for you',
                           style: context.uiText.subheading.copyWith(
@@ -160,6 +166,7 @@ class _CommunitySuggestedTradersCarouselState
                                 'suggested-card-${author.id}',
                               ),
                               author: author,
+                              knownAuthors: widget.repository.allKnownAuthors,
                               width: cardWidth,
                               isFollowing: isFollowing,
                               isSaving: isSaving,
@@ -190,6 +197,7 @@ class _SuggestedTraderCard extends StatelessWidget {
   const _SuggestedTraderCard({
     super.key,
     required this.author,
+    required this.knownAuthors,
     required this.width,
     required this.isFollowing,
     required this.isSaving,
@@ -199,6 +207,7 @@ class _SuggestedTraderCard extends StatelessWidget {
   });
 
   final CommunityAuthor author;
+  final List<CommunityAuthor> knownAuthors;
   final double width;
   final bool isFollowing;
   final bool isSaving;
@@ -294,6 +303,14 @@ class _SuggestedTraderCard extends StatelessWidget {
                         color: colors.foregroundMuted,
                       ),
                     ),
+                    if (author.mutualFollowers.isNotEmpty) ...<Widget>[
+                      SizedBox(height: context.sp(theme.spacing.xs)),
+                      CommunityMutualFollowersRow(
+                        names: author.mutualFollowers,
+                        knownAuthors: knownAuthors,
+                        avatarSize: 18,
+                      ),
+                    ],
                     const Spacer(),
                     SizedBox(height: context.sp(theme.spacing.xs)),
                     UiButton(

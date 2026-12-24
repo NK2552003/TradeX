@@ -24,6 +24,15 @@ class SupabaseAuthOtpRepository implements AuthOtpRepository {
     required OtpPurpose purpose,
   }) async {
     final String cleanEmail = identifier.trim().toLowerCase();
+    final activeClient = client;
+    if ((activeClient == null || !SupabaseConfig.isConfigured) &&
+        CustomerDataPolicy.allowDemo) {
+      debugPrint(
+        '[SupabaseAuthOtpRepository] Supabase not configured. Using fallback in demo mode.',
+      );
+      return _fallback.sendOtp(identifier: cleanEmail, purpose: purpose);
+    }
+
     final AuthEmailValidationResult emailCheck = AuthEmailPolicy.validateGmail(
       cleanEmail,
     );
@@ -33,14 +42,7 @@ class SupabaseAuthOtpRepository implements AuthOtpRepository {
       );
     }
 
-    final activeClient = client;
     if (activeClient == null || !SupabaseConfig.isConfigured) {
-      if (CustomerDataPolicy.allowDemo) {
-        debugPrint(
-          '[SupabaseAuthOtpRepository] Supabase not configured. Using fallback in demo mode.',
-        );
-        return _fallback.sendOtp(identifier: cleanEmail, purpose: purpose);
-      }
       throw StateError(
         'Authentication service is unconfigured. Please check connection.',
       );
@@ -118,6 +120,19 @@ class SupabaseAuthOtpRepository implements AuthOtpRepository {
     required String code,
   }) async {
     final String cleanEmail = identifier.trim().toLowerCase();
+    final activeClient = client;
+    if ((activeClient == null || !SupabaseConfig.isConfigured) &&
+        CustomerDataPolicy.allowDemo) {
+      debugPrint(
+        '[SupabaseAuthOtpRepository] Supabase not configured. Using fallback in demo mode.',
+      );
+      return _fallback.verifyOtp(
+        identifier: cleanEmail,
+        purpose: purpose,
+        code: code,
+      );
+    }
+
     final AuthEmailValidationResult emailCheck = AuthEmailPolicy.validateGmail(
       cleanEmail,
     );
@@ -129,18 +144,7 @@ class SupabaseAuthOtpRepository implements AuthOtpRepository {
       );
     }
 
-    final activeClient = client;
     if (activeClient == null || !SupabaseConfig.isConfigured) {
-      if (CustomerDataPolicy.allowDemo) {
-        debugPrint(
-          '[SupabaseAuthOtpRepository] Supabase not configured. Using fallback in demo mode.',
-        );
-        return _fallback.verifyOtp(
-          identifier: cleanEmail,
-          purpose: purpose,
-          code: code,
-        );
-      }
       return const OtpVerifyResult(
         success: false,
         errorMessage:

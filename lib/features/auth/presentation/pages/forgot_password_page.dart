@@ -121,8 +121,7 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     String? inlineError;
     if (trimmed.isNotEmpty) {
       if (AuthEmailPolicy.hasDisallowedDomain(trimmed)) {
-        inlineError =
-            'Only registered @gmail.com addresses are supported. Other domains are disabled.';
+        inlineError = AuthEmailPolicy.validateGmail(trimmed).errorMessage;
       } else if (trimmed.contains('+') && trimmed.contains('@')) {
         inlineError =
             'Gmail "+" aliases are not allowed. Enter your primary @gmail.com address.';

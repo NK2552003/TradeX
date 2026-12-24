@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Automated verification suite for AlphaJournal 1.0.0-beta.10 changes.
+"""Automated verification suite for AlphaJournal 1.0.0-beta.11 changes.
 
-Runs static integrity, import resolution, SQL security policy verification,
+Runs static integrity, import resolution, SQL security policy verification
+(against the private `alphajournal-private` repository and public leak guards),
 cross-file version sync verification, branding hygiene, and secret/credential
 leak checks across all touched files.
 """
@@ -9,11 +10,18 @@ leak checks across all touched files.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+PRIVATE_ROOT = pathlib.Path(
+    os.environ.get(
+        "ALPHAJOURNAL_PRIVATE_ROOT",
+        str(ROOT.parent / "alphajournal-private"),
+    )
+).resolve()
 
 TOUCHED_DART_FILES = [
     "lib/main.dart",
@@ -452,9 +460,16 @@ def check_security_hygiene(paths: list[pathlib.Path]) -> list[str]:
         patterns = list(universal_patterns)
         if p.suffix == ".dart":
             patterns.append((r"service_role", "service_role key reference"))
+        label = (
+            str(p.relative_to(ROOT))
+            if p.is_relative_to(ROOT)
+            else str(p.relative_to(PRIVATE_ROOT))
+            if p.is_relative_to(PRIVATE_ROOT)
+            else str(p)
+        )
         for pat, desc in patterns:
             if re.search(pat, text):
-                errors.append(f"{p.relative_to(ROOT)}: forbidden {desc} detected")
+                errors.append(f"{label}: forbidden {desc} detected")
     return errors
 
 
@@ -514,15 +529,31 @@ def main() -> int:
         errors.extend(check_delimiters(p, src))
         errors.extend(check_local_imports(p, src))
 
-    sql_path = ROOT / MIGRATION_SQL
-    sql_path_v2 = ROOT / MIGRATION_SQL_V2
-    sql_path_v3 = ROOT / MIGRATION_SQL_V3
-    sql_path_v4 = ROOT / MIGRATION_SQL_V4
-    checked_paths.extend([sql_path, sql_path_v2, sql_path_v3, sql_path_v4])
-    errors.extend(check_sql_migration(sql_path))
-    errors.extend(check_sql_migration_v2(sql_path_v2))
-    errors.extend(check_sql_migration_v3(sql_path_v3))
-    errors.extend(check_sql_migration_v4(sql_path_v4))
+    # Public repository hygiene: SQL migrations belong exclusively in
+    # `alphajournal-private/supabase/migrations/`, never in public `TradeX`.
+    public_migrations_dir = ROOT / "supabase" / "migrations"
+    if public_migrations_dir.exists():
+        leaked_sql = sorted(public_migrations_dir.glob("*.sql"))
+        if leaked_sql:
+            for leaked in leaked_sql:
+                errors.append(
+                    f"Public repo must not contain SQL migration {leaked.relative_to(ROOT)} "
+                    "(move to alphajournal-private/supabase/migrations/)"
+                )
+
+    sql_msg = "public SQL leak guard verified (private repo not checked out)"
+    if (PRIVATE_ROOT / "supabase" / "migrations").is_dir():
+        sql_path = PRIVATE_ROOT / MIGRATION_SQL
+        sql_path_v2 = PRIVATE_ROOT / MIGRATION_SQL_V2
+        sql_path_v3 = PRIVATE_ROOT / MIGRATION_SQL_V3
+        sql_path_v4 = PRIVATE_ROOT / MIGRATION_SQL_V4
+        checked_paths.extend([sql_path, sql_path_v2, sql_path_v3, sql_path_v4])
+        errors.extend(check_sql_migration(sql_path))
+        errors.extend(check_sql_migration_v2(sql_path_v2))
+        errors.extend(check_sql_migration_v3(sql_path_v3))
+        errors.extend(check_sql_migration_v4(sql_path_v4))
+        sql_msg = "4 private SQL migrations + public leak guard verified"
+
     errors.extend(check_version_sync())
     errors.extend(check_security_hygiene(checked_paths))
 
@@ -534,7 +565,7 @@ def main() -> int:
 
     print(
         f"AUDIT PASSED: Verified {len(TOUCHED_DART_FILES)} Dart files "
-        f"(delimiters + local imports + hygiene), version sync, and 4 SQL migrations."
+        f"(delimiters + local imports + hygiene), version sync, and {sql_msg}."
     )
     return 0
 

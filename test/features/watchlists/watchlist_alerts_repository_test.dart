@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:alphajournal/core/data/app_session.dart';
+import 'package:alphajournal/core/app-ui/app_ui.dart';
 import 'package:alphajournal/features/watchlists/data/watchlist_alerts_repository.dart';
 
 void main() {
@@ -30,7 +30,7 @@ void main() {
     test('enforces Free vs Basic/Pro price alert quotas', () {
       expect(WatchlistAlertsRepository.quotaForTier(AppTier.free), 3);
       expect(WatchlistAlertsRepository.quotaForTier(AppTier.premium), 50);
-      expect(WatchlistAlertsRepository.quotaForTier(AppTier.pro), 50);
+      expect(WatchlistAlertsRepository.quotaForTier(AppTier.enterprise), 50);
     });
   });
 }

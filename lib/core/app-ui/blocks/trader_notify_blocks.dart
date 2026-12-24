@@ -168,6 +168,7 @@ class AppFollowBellSplitButton extends StatelessWidget {
     this.followingIcon,
     this.size = UiSize.sm,
     this.outlinedFollow = false,
+    this.iconOnly = false,
     this.iconOnlyOnMobile = true,
     this.loading = false,
     this.expand = false,
@@ -185,6 +186,7 @@ class AppFollowBellSplitButton extends StatelessWidget {
   final IconData? followingIcon;
   final UiSize size;
   final bool outlinedFollow;
+  final bool iconOnly;
   final bool iconOnlyOnMobile;
   final bool loading;
   final bool expand;
@@ -195,7 +197,7 @@ class AppFollowBellSplitButton extends StatelessWidget {
     final UiTheme theme = context.ui;
     final colors = theme.colors;
     final bool isMobile = context.uiRes.isMobile;
-    final bool compactIcons = iconOnlyOnMobile && isMobile && !expand;
+    final bool compactIcons = (iconOnly || (iconOnlyOnMobile && isMobile)) && !expand;
 
     final double pillHeight = size.height(context);
     final double iconSize = switch (size) {
@@ -210,18 +212,21 @@ class AppFollowBellSplitButton extends StatelessWidget {
       UiSize.sm => context.fs(13),
       UiSize.md => context.fs(13.5),
       UiSize.lg => context.fs(14.5),
+      UiSize.xl => context.fs(15.5),
     };
     final double hPad = switch (size) {
       UiSize.xs => context.sp(11),
       UiSize.sm => context.sp(13),
       UiSize.md => context.sp(15),
       UiSize.lg => context.sp(18),
+      UiSize.xl => context.sp(22),
     };
     final double bellPad = switch (size) {
       UiSize.xs => context.sp(9),
       UiSize.sm => context.sp(11),
       UiSize.md => context.sp(12),
       UiSize.lg => context.sp(14),
+      UiSize.xl => context.sp(16),
     };
     final double radiusVal = pillHeight / 2;
     final BorderRadius pillRadius = BorderRadius.circular(radiusVal);

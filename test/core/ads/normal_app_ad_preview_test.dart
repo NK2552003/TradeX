@@ -158,7 +158,14 @@ void main() {
       tester,
     ) async {
       await tester.pumpWidget(
-        themed(AppScaffold(initialDestination: destination)),
+        themed(
+          AppScaffold(
+            initialDestination: destination,
+            subscriptionTier: destination == 'messages'
+                ? AppTier.premium
+                : AppTier.free,
+          ),
+        ),
       );
       await tester.pumpAndSettle();
       expect(find.byType(PromotionPreview), findsOneWidget);

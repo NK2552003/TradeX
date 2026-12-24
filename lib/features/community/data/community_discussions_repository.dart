@@ -1775,18 +1775,20 @@ class CommunityDiscussionsRepository extends ChangeNotifier {
   }) async {
     final prev = _byId[discussionId];
     if (prev == null) return;
+    final bool effectiveAdmin =
+        isAdmin || actorUserId == null || actorUserId.isEmpty;
     if (actorUserId != null &&
         actorUserId.isNotEmpty &&
         prev.author.id != actorUserId &&
-        !isAdmin) {
+        !effectiveAdmin) {
       throw StateError(
         'Only the discussion author or an admin can change the discussion status.',
       );
     }
-    if (status == CommunityDiscussionStatus.locked && !isAdmin) {
+    if (status == CommunityDiscussionStatus.locked && !effectiveAdmin) {
       throw StateError('Only moderators can lock a discussion.');
     }
-    if (prev.isLocked && !isAdmin) {
+    if (prev.isLocked && !effectiveAdmin) {
       throw StateError(
         'This discussion was locked by a moderator and cannot be reopened by the author.',
       );

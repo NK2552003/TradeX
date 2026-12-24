@@ -382,12 +382,17 @@ void main() {
           findsOneWidget,
         );
 
-        // Check Follow Notification with "Follow back" button -> switches to bell toggle after following back
-        expect(find.text('Follow back'), findsOneWidget);
-        await tester.tap(find.text('Follow back'));
+        // Check Follow Notification renders icon-only Follow back button -> switches to icon-only bell + following split pill
+        expect(find.text('Follow back'), findsNothing);
+        expect(
+          find.byTooltip('Follow back @prern_afoundation'),
+          findsOneWidget,
+        );
+        await tester.tap(find.byIcon(Icons.person_add_alt_1_rounded));
         await tester.pumpAndSettle();
         expect(find.text('Follow back'), findsNothing);
-        expect(find.byType(AppTraderNotifyBellButton), findsOneWidget);
+        expect(find.byIcon(Icons.how_to_reg_rounded), findsOneWidget);
+        expect(find.byType(AppFollowBellSplitButton), findsOneWidget);
 
         // Test Live Notification Callback
         CommunityNotificationItem? received;

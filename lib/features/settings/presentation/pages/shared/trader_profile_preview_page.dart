@@ -42,9 +42,8 @@ String _formatCount(int count) {
 }
 
 bool _sameProfileValue(String? first, String? second) {
-  String normalize(String? value) => (value ?? '')
-      .toLowerCase()
-      .replaceAll(RegExp(r'[^a-z0-9]+'), '');
+  String normalize(String? value) =>
+      (value ?? '').toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '');
 
   final String normalizedFirst = normalize(first);
   return normalizedFirst.isNotEmpty && normalizedFirst == normalize(second);
@@ -195,6 +194,11 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
   int _liveTotalTraders = 0;
   int _liveTotalJournals = 0;
   int _selectedFilterIndex = 0;
+  CommunityRepository? _fallbackRepository;
+
+  CommunityRepository get _effectiveRepository =>
+      widget.repository ??
+      (_fallbackRepository ??= CommunityRepository(autoFetch: false));
 
   String get _cleanHandle {
     if (widget.handle.trim().isNotEmpty) {
@@ -348,6 +352,7 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
   @override
   void dispose() {
     widget.repository?.removeListener(_onRepoChanged);
+    _fallbackRepository?.dispose();
     super.dispose();
   }
 
@@ -389,17 +394,24 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
     try {
       final currentAuthUser = client.auth.currentUser;
       final String cleanH = _cleanHandle;
-      final String targetId = widget.author?.id.isNotEmpty == true
+      final RegExp uuidRe = RegExp(
+        r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+      );
+      final String rawTargetId = widget.author?.id.isNotEmpty == true
           ? widget.author!.id
           : (widget.isCurrentUser && currentAuthUser != null
                 ? currentAuthUser.id
                 : '');
+      // Author ids may occasionally carry a handle (e.g. `@name`); only a real
+      // UUID may be used against uuid columns.
+      final String targetId = uuidRe.hasMatch(rawTargetId) ? rawTargetId : '';
 
       const profileColumns =
           'id, handle, display_name, bio, avatar_url, location, website, '
           'avg_hold_duration, primary_market, top_strategy, risk_mantra, '
           'experience_level, trading_style, verified, subscription_tier, '
-          'notification_settings, public_stats, public_journals, role, created_at';
+          'notification_settings, public_stats, public_journals, role, created_at, '
+          'followers_count, following_count';
       const extendedProfileColumns =
           '$profileColumns, subscription_expires_at, badge_revoked_at, subscription_status';
       Map<String, dynamic>? profileRow;
@@ -431,9 +443,10 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
         profileRow = await fetchProfileRow(profileColumns);
       }
 
-      final effectiveUserId = profileRow != null
-          ? (profileRow['id'] as String? ?? targetId)
+      final String effectiveUserId = profileRow != null
+          ? ((profileRow['id'] as String?) ?? targetId)
           : targetId;
+      final bool hasValidUserId = uuidRe.hasMatch(effectiveUserId);
 
       if (profileRow != null) {
         if (_liveDisplayName == null && widget.displayName.isEmpty) {
@@ -459,7 +472,7 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
         } else if (rawLiveAvatar != null && rawLiveAvatar.trim().isEmpty) {
           _liveAvatarUrl = '';
         }
-        if (effectiveUserId.isNotEmpty) {
+        if (hasValidUserId) {
           widget.repository?.syncAuthorProfile(
             effectiveUserId,
             avatarUrl: normalizedLiveAvatar,
@@ -551,23 +564,14 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
         }
       }
 
-      if (effectiveUserId.isNotEmpty) {
-        int? fetchedFollowers;
-        int? fetchedFollowing;
+      if (hasValidUserId) {
+        // Use the profile totals shown on community tiles. Counting visible
+        // follow rows can return only a subset of the actual profile totals.
+        final int? fetchedFollowers = (profileRow?['followers_count'] as num?)
+            ?.toInt();
+        final int? fetchedFollowing = (profileRow?['following_count'] as num?)
+            ?.toInt();
         bool? fetchedFollowState;
-        try {
-          fetchedFollowers = await client
-              .from('community_follows')
-              .count()
-              .eq('following_id', effectiveUserId);
-        } catch (_) {}
-
-        try {
-          fetchedFollowing = await client
-              .from('community_follows')
-              .count()
-              .eq('follower_id', effectiveUserId);
-        } catch (_) {}
 
         if (currentAuthUser != null && currentAuthUser.id != effectiveUserId) {
           try {
@@ -783,13 +787,7 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
               ? _liveTradingStyle
               : widget.author?.tradingStyle);
 
-    final String targetAuthorId = widget.author?.id.isNotEmpty == true
-        ? widget.author!.id
-        : (widget.isCurrentUser &&
-                  SupabaseConfig.client?.auth.currentUser != null
-              ? SupabaseConfig.client!.auth.currentUser!.id
-              : '');
-
+    final String profileAuthorId = widget.author?.id.trim() ?? '';
     final String currentAuthId =
         SupabaseConfig.client?.auth.currentUser?.id ?? '';
     final String cachedHandle = ProfileSettingsRepositoryImpl
@@ -810,11 +808,16 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
             .trim();
     final bool isViewingSelf =
         widget.isCurrentUser ||
-        (currentAuthId.isNotEmpty && targetAuthorId == currentAuthId) ||
+        (currentAuthId.isNotEmpty && profileAuthorId == currentAuthId) ||
         (cachedHandle.isNotEmpty &&
             cachedHandle == _cleanHandle.toLowerCase()) ||
         (authHandle.isNotEmpty && authHandle == _cleanHandle.toLowerCase());
 
+    final String targetAuthorId = isViewingSelf && currentAuthId.isNotEmpty
+        ? currentAuthId
+        : (profileAuthorId.isNotEmpty
+              ? profileAuthorId
+              : (widget.isCurrentUser ? currentAuthId : ''));
     final bool isSelf = isViewingSelf;
 
     final bool effectivePublicStats =
@@ -897,13 +900,14 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
           subscriptionStatus: effectiveSubStatus,
         );
 
-    final bool effectiveVerified = SubscriptionBadgePolicy.isVerifiedBadgeActive(
-      role: identityRole,
-      rawTier: rawProfileTier,
-      subscriptionExpiresAt: effectiveSubExpiresAt,
-      badgeRevokedAt: effectiveBadgeRevokedAt,
-      subscriptionStatus: effectiveSubStatus,
-    );
+    final bool effectiveVerified =
+        SubscriptionBadgePolicy.isVerifiedBadgeActive(
+          role: identityRole,
+          rawTier: rawProfileTier,
+          subscriptionExpiresAt: effectiveSubExpiresAt,
+          badgeRevokedAt: effectiveBadgeRevokedAt,
+          subscriptionStatus: effectiveSubStatus,
+        );
 
     final Color verifiedColor = switch (identityRole) {
       UserRole.customer => AppTokens.verifiedTickColor(
@@ -1198,1311 +1202,1198 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                       right: context.sp(theme.spacing.sm),
                       child: UiBadge(
                         label: bannerBadgeText,
-                                icon: bannerBadgeIcon,
-                                intent: isAdmin
-                                    ? UiIntent.danger
-                                    : (isAffiliate
-                                          ? UiIntent.warning
-                                          : UiIntent.primary),
-                                variant: UiBadgeVariant.solid,
-                                size: UiSize.xs,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    // 2. Avatar + Action Buttons Row (Overlapping Banner)
-                    Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: context.sp(
-                          isMobile ? theme.spacing.md : theme.spacing.lg,
-                        ),
-                      ),
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        children: <Widget>[
-                          // Overlapping Avatar
-                          Positioned(
-                            top: -context.sz(isMobile ? 36 : 48),
-                            left: 0,
-                            child: Container(
-                              padding: const EdgeInsets.all(3.5),
-                              decoration: BoxDecoration(
-                                color: theme.colors.surface,
-                                shape: BoxShape.circle,
-                                boxShadow: <BoxShadow>[
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.25),
-                                    blurRadius: 10,
-                                    offset: const Offset(0, 4),
-                                  ),
-                                ],
-                              ),
-                              child: UiAvatar(
-                                name: effectiveDisplayName,
-                                imageUrl: effectiveAvatarUrl,
-                                size: isMobile ? UiSize.lg : UiSize.xl,
-                                verified: effectiveVerified,
-                                verifiedColor: verifiedColor,
-                              ),
-                            ),
-                          ),
-
-                          // Top-right Action Buttons (single aligned row alongside Share & Message)
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: Padding(
-                              padding: EdgeInsets.only(
-                                top: context.sp(theme.spacing.sm),
-                                bottom: context.sp(theme.spacing.xs),
-                                left: context.sz(isMobile ? 76 : 108),
-                              ),
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerRight,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: <Widget>[
-                                    if (isAdmin) ...[
-                                      UiButton(
-                                        label: 'Root Terminal',
-                                        leadingIcon: Icons.terminal_rounded,
-                                        variant: UiVariant.primary,
-                                        intent: UiIntent.danger,
-                                        size: isMobile ? UiSize.sm : UiSize.md,
-                                        expandOnMobile: false,
-                                        onPressed: () {
-                                          UiToast.show(
-                                            context,
-                                            title: 'Admin Terminal',
-                                            message:
-                                                'Initializing root administrative session with Level 5 clearance...',
-                                            intent: UiIntent.danger,
-                                          );
-                                        },
-                                      ),
-                                      SizedBox(width: context.sp(theme.spacing.xs)),
-                                      UiIconButton(
-                                        icon: Icons.crisis_alert_rounded,
-                                        tooltip: 'Emergency Killswitch',
-                                        variant: UiVariant.outline,
-                                        rounded: true,
-                                        size: isMobile ? UiSize.sm : UiSize.md,
-                                        onPressed: () {
-                                          UiToast.show(
-                                            context,
-                                            title: 'Killswitch Armed',
-                                            message:
-                                                'Global trade matching and margin engines are nominal.',
-                                            intent: UiIntent.warning,
-                                          );
-                                        },
-                                      ),
-                                      SizedBox(width: context.sp(theme.spacing.xs)),
-                                      UiIconButton(
-                                        icon: Icons.tune_rounded,
-                                        tooltip: 'Risk Governance Config',
-                                        variant: UiVariant.outline,
-                                        rounded: true,
-                                        size: isMobile ? UiSize.sm : UiSize.md,
-                                        onPressed: () {
-                                          UiToast.show(
-                                            context,
-                                            title: 'Risk Config',
-                                            message:
-                                                'Opening institutional risk parameters panel.',
-                                            intent: UiIntent.info,
-                                          );
-                                        },
-                                      ),
-                                    ] else ...[
-                                      UiIconButton(
-                                        icon: Icons.share_outlined,
-                                        tooltip: isAffiliate
-                                            ? 'Share Referral Link'
-                                            : 'Share Profile',
-                                        variant: UiVariant.outline,
-                                        rounded: true,
-                                        size: isMobile ? UiSize.sm : UiSize.md,
-                                        onPressed: () {
-                                        final link = isAffiliate
-                                            ? AppShareLinks.referral(
-                                                widget.referralCode ??
-                                                    _cleanHandle,
-                                              )
-                                            : AppShareLinks.profile(
-                                                _cleanHandle,
-                                              );
-                                        ShareActions.showLinkShareSheet(
-                                          context,
-                                          title: isAffiliate
-                                              ? 'Share Affiliate Referral'
-                                              : 'Share Trader Profile',
-                                          subtitle: isAffiliate
-                                              ? effectiveDisplayName
-                                              : '@$_cleanHandle',
-                                          url: link,
-                                          copyToastTitle: isAffiliate
-                                              ? 'Referral link copied'
-                                              : 'Profile link copied',
-                                        );
-                                      },
-                                    ),
-                                    if (isViewingSelf &&
-                                        widget.onEditProfile != null) ...[
-                                      SizedBox(width: context.sp(theme.spacing.xs)),
-                                      UiButton(
-                                        label: 'Edit Profile',
-                                        leadingIcon: Icons.edit_outlined,
-                                        variant: UiVariant.outline,
-                                        rounded: true,
-                                        size: isMobile ? UiSize.sm : UiSize.md,
-                                        onPressed: widget.onEditProfile,
-                                      ),
-                                    ],
-                                    if (!isViewingSelf) ...[
-                                      SizedBox(width: context.sp(theme.spacing.xs)),
-                                      UiIconButton(
-                                        icon: Icons.mail_outline_rounded,
-                                        tooltip: 'Direct Message',
-                                        variant: UiVariant.outline,
-                                        rounded: true,
-                                        size: isMobile ? UiSize.sm : UiSize.md,
-                                        onPressed: () {
-                                          final AppTrader peer = AppTrader(
-                                            id: targetAuthorId.isNotEmpty
-                                                ? targetAuthorId
-                                                : 'trader_$_cleanHandle',
-                                            handle: '@$_cleanHandle',
-                                            displayName: effectiveDisplayName,
-                                            avatarUrl: effectiveAvatarUrl,
-                                            bio: displayBio,
-                                            tier:
-                                                widget.userRole ==
-                                                    UserRole.affiliate
-                                                ? AppTier.premium
-                                                : AppTier.free,
-                                          );
-                                          if (widget.onDirectMessage != null) {
-                                            widget.onDirectMessage!(peer);
-                                          } else {
-                                            try {
-                                              final repo =
-                                                  MessagesRepositoryScope
-                                                      .repository;
-                                              if (repo.isMessagingRestricted(
-                                                peer,
-                                              )) {
-                                                UiDialog.show<void>(
-                                                  context,
-                                                  child: UiDialog(
-                                                    title:
-                                                        'Cannot message @$_cleanHandle',
-                                                    content: Padding(
-                                                      padding:
-                                                          EdgeInsets.symmetric(
-                                                            vertical: context
-                                                                .sp(
-                                                                  context
-                                                                      .ui
-                                                                      .spacing
-                                                                      .sm,
-                                                                ),
-                                                          ),
-                                                      child: Text(
-                                                        '@$_cleanHandle does not accept direct messages from everyone. Only invited traders or accounts they follow can start a conversation.',
-                                                        style:
-                                                            context.uiText.body,
-                                                      ),
-                                                    ),
-                                                    actions: <Widget>[
-                                                      UiButton(
-                                                        label: 'OK',
-                                                        intent:
-                                                            UiIntent.primary,
-                                                        onPressed: () =>
-                                                            Navigator.of(
-                                                              context,
-                                                            ).pop(),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                );
-                                                return;
-                                              }
-                                              repo.startConversation(peer);
-                                              UiToast.show(
-                                                context,
-                                                title: 'Direct Message',
-                                                message:
-                                                    'Started conversation with @$_cleanHandle',
-                                                intent: UiIntent.success,
-                                              );
-                                            } catch (_) {
-                                              UiToast.show(
-                                                context,
-                                                title: 'Direct Message',
-                                                message:
-                                                    'Opening conversation with @$_cleanHandle',
-                                                intent: UiIntent.info,
-                                              );
-                                            }
-                                          }
-                                        },
-                                      ),
-                                      SizedBox(width: context.sp(theme.spacing.xs)),
-                                      Builder(
-                                        builder: (btnCtx) {
-                                          final targetTid =
-                                              targetAuthorId.isNotEmpty
-                                              ? targetAuthorId
-                                              : (widget.author?.id ?? '');
-
-                                          Future<void> toggleProfileFollow() async {
-                                            setState(() {
-                                              _isFollowing = !_isFollowing;
-                                              if (_isFollowing) {
-                                                _liveFollowers++;
-                                              } else if (_liveFollowers > 0) {
-                                                _liveFollowers--;
-                                              }
-                                            });
-
-                                            if (widget.repository != null &&
-                                                targetTid.isNotEmpty) {
-                                              await widget.repository!
-                                                  .toggleFollow(targetTid);
-                                            } else if (SupabaseConfig
-                                                    .isConfigured &&
-                                                targetTid.isNotEmpty) {
-                                              try {
-                                                final client =
-                                                    SupabaseConfig.client!;
-                                                final curUid =
-                                                    client.auth.currentUser?.id;
-                                                if (curUid != null &&
-                                                    curUid.isNotEmpty) {
-                                                  if (_isFollowing) {
-                                                    await client
-                                                        .from(
-                                                          'community_follows',
-                                                        )
-                                                        .insert({
-                                                          'follower_id': curUid,
-                                                          'following_id':
-                                                              targetTid,
-                                                        });
-                                                  } else {
-                                                    await client
-                                                        .from(
-                                                          'community_follows',
-                                                        )
-                                                        .delete()
-                                                        .eq(
-                                                          'follower_id',
-                                                          curUid,
-                                                        )
-                                                        .eq(
-                                                          'following_id',
-                                                          targetTid,
-                                                        );
-                                                  }
-                                                }
-                                              } catch (e) {
-                                                debugPrint(
-                                                  '[TraderProfilePreviewPage] toggleFollow error: $e',
-                                                );
-                                              }
-                                            }
-
-                                            if (!mounted || !context.mounted) {
-                                              return;
-                                            }
-                                            UiToast.show(
-                                              context,
-                                              title: _isFollowing
-                                                  ? (isAffiliate
-                                                        ? 'Subscribed to @$_cleanHandle'
-                                                        : 'Following @$_cleanHandle')
-                                                  : (isAffiliate
-                                                        ? 'Unsubscribed from @$_cleanHandle'
-                                                        : 'Unfollowed @$_cleanHandle'),
-                                              message: _isFollowing
-                                                  ? (isAffiliate
-                                                        ? 'You will receive creator playbooks and updates.'
-                                                        : 'Now following @$_cleanHandle.')
-                                                  : 'You have unfollowed @$_cleanHandle.',
-                                              intent: _isFollowing
-                                                  ? UiIntent.success
-                                                  : UiIntent.neutral,
-                                            );
-                                          }
-
-                                          Future<void> openBellSheet() async {
-                                            if (widget.repository == null ||
-                                                targetTid.isEmpty) {
-                                              return;
-                                            }
-                                            final loaded = await widget
-                                                .repository!
-                                                .loadTraderNotifyPreference(
-                                                  targetTid,
-                                                  displayName:
-                                                      widget
-                                                          .author
-                                                          ?.displayName ??
-                                                      _cleanHandle,
-                                                  handle: _cleanHandle,
-                                                  avatarUrl:
-                                                      widget.author?.avatarUrl,
-                                                );
-                                            if (!btnCtx.mounted) return;
-                                            await AppTraderNotifySheet.show(
-                                              btnCtx,
-                                              initial: loaded,
-                                              pushDisabledHint:
-                                                  PushService.instance
-                                                      .isConfigured &&
-                                                  PushService.instance.status !=
-                                                      'subscribed',
-                                              onEnablePush:
-                                                  PushService.instance.enable,
-                                              onSave: widget.repository!
-                                                  .setTraderNotifyPreference,
-                                              onUnfollow: toggleProfileFollow,
-                                              unfollowLabel: isAffiliate
-                                                  ? 'Unsubscribe from @$_cleanHandle'
-                                                  : 'Unfollow @$_cleanHandle',
-                                            );
-                                          }
-
-                                          Widget buildSplit(
-                                            TraderNotifyPreference? pref,
-                                          ) {
-                                            return AppFollowBellSplitButton(
-                                              isFollowing: _isFollowing,
-                                              handleLabel: '@$_cleanHandle',
-                                              followLabel: isAffiliate
-                                                  ? 'Subscribe'
-                                                  : 'Follow',
-                                              followingLabel: isAffiliate
-                                                  ? 'Subscribed'
-                                                  : 'Following',
-                                              followIcon: isAffiliate
-                                                  ? Icons.stars_rounded
-                                                  : Icons
-                                                        .person_add_alt_1_rounded,
-                                              followingIcon: isAffiliate
-                                                  ? Icons.stars_rounded
-                                                  : Icons.how_to_reg_rounded,
-                                              intent: isAffiliate
-                                                  ? UiIntent.warning
-                                                  : UiIntent.primary,
-                                              size: isMobile
-                                                  ? UiSize.sm
-                                                  : UiSize.md,
-                                              iconOnlyOnMobile: true,
-                                              preference: pref,
-                                              onFollowTap: toggleProfileFollow,
-                                              onNotifyTap:
-                                                  widget.repository != null &&
-                                                      targetTid.isNotEmpty
-                                                  ? openBellSheet
-                                                  : null,
-                                            );
-                                          }
-
-                                          if (widget.repository != null &&
-                                              targetTid.isNotEmpty) {
-                                            return ListenableBuilder(
-                                              listenable: widget.repository!,
-                                              builder: (_, _) {
-                                                final pref = widget.repository!
-                                                    .traderNotifyPreferenceFor(
-                                                      targetTid,
-                                                      displayName:
-                                                          widget
-                                                              .author
-                                                              ?.displayName ??
-                                                          _cleanHandle,
-                                                      handle: _cleanHandle,
-                                                      avatarUrl: widget
-                                                          .author
-                                                          ?.avatarUrl,
-                                                    );
-                                                return buildSplit(pref);
-                                              },
-                                            );
-                                          }
-                                          return buildSplit(null);
-                                        },
-                                      ),
-                                    ],
-                                  ],
-                                ],
-                              ),
-                            ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    // 3. User Identity & Details
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(
-                        context.sp(
-                          isMobile ? theme.spacing.md : theme.spacing.lg,
-                        ),
-                        context.sp(
-                          isMobile ? theme.spacing.sm : theme.spacing.md,
-                        ),
-                        context.sp(
-                          isMobile ? theme.spacing.md : theme.spacing.lg,
-                        ),
-                        context.sp(theme.spacing.md),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          // Name + Checkmark + Role Badge
-                          Wrap(
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: context.sp(theme.spacing.xs),
-                            runSpacing: context.sp(theme.spacing.xxs),
-                            children: <Widget>[
-                              Text(
-                                effectiveDisplayName,
-                                style: context.uiText.heading.copyWith(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: context.fs(isMobile ? 18 : 22),
-                                ),
-                              ),
-                              if (isAdminIdentity || effectiveVerified)
-                                UiTooltip(
-                                  message: isAdminIdentity
-                                      ? 'Desk Superadmin (Root Clearance)'
-                                      : (isAffiliateIdentity
-                                            ? 'Verified Affiliate Partner'
-                                            : 'Verified market participant'),
-                                  child: Icon(
-                                    isAdmin
-                                        ? Icons.admin_panel_settings_rounded
-                                        : Icons.verified_rounded,
-                                    color: verifiedColor,
-                                    size: context.sz(20),
-                                  ),
-                                ),
-                              UiBadge(
-                                label: roleBadgeText,
-                                intent: roleBadgeIntent,
-                                variant: isAdminIdentity
-                                    ? UiBadgeVariant.solid
-                                    : UiBadgeVariant.soft,
-                                size: UiSize.xs,
-                              ),
-                              if (effectiveStyle != null &&
-                                  effectiveStyle.trim().isNotEmpty &&
-                                  !_sameProfileValue(
-                                    effectiveStyle,
-                                    effectiveStrategy,
-                                  ) &&
-                                  !isAdminIdentity &&
-                                  !isAffiliateIdentity)
-                                UiBadge(
-                                  label: effectiveStyle,
-                                  intent: UiIntent.success,
-                                  variant: UiBadgeVariant.soft,
-                                  size: UiSize.xs,
-                                ),
-                            ],
-                          ),
-
-                          // Handle & Meta row
-                          SizedBox(height: context.sp(theme.spacing.xxs)),
-                          Text(
-                            '@$_cleanHandle',
-                            style: context.uiText.body.copyWith(
-                              color: theme.colors.foregroundMuted,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-
-                          // Bio
-                          if (displayBio.trim().isNotEmpty) ...[
-                            SizedBox(height: context.sp(theme.spacing.sm)),
-                            Text(
-                              displayBio,
-                              style: context.uiText.body.copyWith(
-                                height: 1.45,
-                                fontSize: context.fs(14),
-                              ),
-                            ),
-                          ],
-
-                          // Metadata row (Location, Joined, Link, Style)
-                          SizedBox(height: context.sp(theme.spacing.sm)),
-                          Wrap(
-                            spacing: context.sp(theme.spacing.md),
-                            runSpacing: context.sp(theme.spacing.xs),
-                            children: <Widget>[
-                              if (isAdmin) ...[
-                                _MetaItem(
-                                  icon: Icons.shield_rounded,
-                                  text:
-                                      widget.adminClearanceLevel?.isNotEmpty ==
-                                          true
-                                      ? 'Clearance: ${widget.adminClearanceLevel}'
-                                      : 'Clearance: Root Admin / L5',
-                                ),
-                                _MetaItem(
-                                  icon: Icons.domain_rounded,
-                                  text: widget.deskDivision?.isNotEmpty == true
-                                      ? widget.deskDivision!
-                                      : (effectiveStrategy?.trim().isNotEmpty ==
-                                                true
-                                            ? effectiveStrategy!
-                                            : 'Proprietary Trading Desk'),
-                                ),
-                                if (widget.adminDesignation?.isNotEmpty == true)
-                                  _MetaItem(
-                                    icon: Icons.badge_outlined,
-                                    text: widget.adminDesignation!,
-                                  ),
-                                if (widget.adminSupervisedCapital?.isNotEmpty ==
-                                    true)
-                                  _MetaItem(
-                                    icon: Icons.account_balance_wallet_outlined,
-                                    text:
-                                        'Pool: ${widget.adminSupervisedCapital}',
-                                  ),
-                                _MetaItem(
-                                  icon: Icons.security_rounded,
-                                  text: widget.adminAuditHashingEnabled
-                                      ? 'Audit Trail: Cryptographic SHA-256'
-                                      : 'Audit Trail: Standard Ledger',
-                                ),
-                                _MetaItem(
-                                  icon: Icons.speed_rounded,
-                                  text: widget.adminPreTradeVaREnabled
-                                      ? 'Engine Latency: Nominal Direct'
-                                      : 'Engine Latency: Standard',
-                                ),
-                                _MetaItem(
-                                  icon: Icons.terminal_rounded,
-                                  text:
-                                      widget.adminTerminalUrl?.isNotEmpty ==
-                                          true
-                                      ? widget.adminTerminalUrl!
-                                      : 'alphajournal.internal/root',
-                                  isLink: true,
-                                ),
-                              ] else ...[
-                                if (effectiveLocation != null &&
-                                    effectiveLocation.trim().isNotEmpty)
-                                  _MetaItem(
-                                    icon: Icons.location_on_outlined,
-                                    text: effectiveLocation,
-                                  ),
-                                if (effectiveJoined != null &&
-                                    effectiveJoined.trim().isNotEmpty)
-                                  _MetaItem(
-                                    icon: Icons.calendar_month_outlined,
-                                    text: effectiveJoined,
-                                  ),
-                                if (isAffiliate) ...[
-                                  if (widget.referralCode?.isNotEmpty == true ||
-                                      _cleanHandle.isNotEmpty)
-                                    _MetaItem(
-                                      icon: Icons.link_rounded,
-                                      text: AppShareLinks.referral(
-                                        widget.referralCode?.isNotEmpty == true
-                                            ? widget.referralCode!
-                                            : _cleanHandle,
-                                      ),
-                                      isLink: true,
-                                    ),
-                                  if (widget.channelHandle?.isNotEmpty == true)
-                                    _MetaItem(
-                                      icon: Icons.alternate_email_rounded,
-                                      text:
-                                          widget.channelHandle!.startsWith('@')
-                                          ? widget.channelHandle!
-                                          : '@${widget.channelHandle}',
-                                    ),
-                                  if (effectiveMarket != null &&
-                                      effectiveMarket.isNotEmpty)
-                                    _MetaItem(
-                                      icon: Icons.category_outlined,
-                                      text: effectiveMarket,
-                                    ),
-                                  if (widget.niche?.isNotEmpty == true &&
-                                      widget.niche != effectiveMarket)
-                                    _MetaItem(
-                                      icon: Icons.category_outlined,
-                                      text: widget.niche!,
-                                    ),
-                                  if (widget.audienceReach?.trim().isNotEmpty ==
-                                      true)
-                                    _MetaItem(
-                                      icon: Icons.groups_outlined,
-                                      text: 'Reach: ${widget.audienceReach!}',
-                                    ),
-                                  if (widget.payoutMethod?.isNotEmpty == true)
-                                    _MetaItem(
-                                      icon: Icons.payments_outlined,
-                                      text: 'Payout: ${widget.payoutMethod!}',
-                                    ),
-                                  if (widget.sampleLink?.isNotEmpty == true)
-                                    _MetaItem(
-                                      icon: Icons.play_circle_outline_rounded,
-                                      text: widget.sampleLink!,
-                                      isLink: true,
-                                    ),
-                                ] else ...[
-                                  if (effectiveWebsite != null &&
-                                      effectiveWebsite.trim().isNotEmpty)
-                                    _MetaItem(
-                                      icon: Icons.link_rounded,
-                                      text: effectiveWebsite,
-                                      isLink: true,
-                                    ),
-                                  if (effectiveExperience != null &&
-                                      effectiveExperience.trim().isNotEmpty)
-                                    _MetaItem(
-                                      icon: Icons.military_tech_outlined,
-                                      text: effectiveExperience,
-                                    ),
-                                  // These trading metrics are shown in the
-                                  // performance strip below.
-                                ],
-                              ],
-                            ],
-                          ),
-
-                          // Follower / Following Stats
-                          SizedBox(height: context.sp(theme.spacing.md)),
-                          Wrap(
-                            spacing: context.sp(theme.spacing.lg),
-                            runSpacing: context.sp(theme.spacing.sm),
-                            children: isAdmin
-                                ? <Widget>[
-                                    _SocialStat(
-                                      count: _liveTotalTraders > 0
-                                          ? '$_liveTotalTraders'
-                                          : '--',
-                                      label: 'Registered Traders',
-                                    ),
-                                    _SocialStat(
-                                      count: _liveTotalJournals > 0
-                                          ? '$_liveTotalJournals'
-                                          : '--',
-                                      label: 'Journal Trades',
-                                    ),
-                                    const _SocialStat(
-                                      count: 'Active (Live)',
-                                      label: 'System Status',
-                                    ),
-                                    const _SocialStat(
-                                      count: '0',
-                                      label: 'Critical Breaches',
-                                    ),
-                                  ]
-                                : (isAffiliate
-                                      ? <Widget>[
-                                          _SocialStat(
-                                            count: _formatCount(
-                                              effectiveFollowers,
-                                            ),
-                                            label: 'Followers',
-                                            onTap: targetAuthorId.isEmpty
-                                                ? null
-                                                : () => TraderConnectionsPage.show(
-                                                    context,
-                                                    profileUserId:
-                                                        targetAuthorId,
-                                                    displayName:
-                                                        effectiveDisplayName,
-                                                    handle: _cleanHandle,
-                                                    repository:
-                                                        widget.repository ??
-                                                        CommunityRepository
-                                                            .instance,
-                                                    isCurrentUser:
-                                                        isViewingSelf,
-                                                    initialTab:
-                                                        TraderConnectionsTab
-                                                            .followers,
-                                                    followersCount:
-                                                        effectiveFollowers,
-                                                    followingCount:
-                                                        effectiveFollowing,
-                                                    onOpenRef: widget.onOpenRef,
-                                                  ),
-                                          ),
-                                          _SocialStat(
-                                            count: _formatCount(
-                                              effectiveFollowing,
-                                            ),
-                                            label: 'Following',
-                                            onTap: targetAuthorId.isEmpty
-                                                ? null
-                                                : () => TraderConnectionsPage.show(
-                                                    context,
-                                                    profileUserId:
-                                                        targetAuthorId,
-                                                    displayName:
-                                                        effectiveDisplayName,
-                                                    handle: _cleanHandle,
-                                                    repository:
-                                                        widget.repository ??
-                                                        CommunityRepository
-                                                            .instance,
-                                                    isCurrentUser:
-                                                        isViewingSelf,
-                                                    initialTab:
-                                                        TraderConnectionsTab
-                                                            .following,
-                                                    followersCount:
-                                                        effectiveFollowers,
-                                                    followingCount:
-                                                        effectiveFollowing,
-                                                    onOpenRef: widget.onOpenRef,
-                                                  ),
-                                          ),
-                                          _SocialStat(
-                                            count: _formatCount(effectivePosts),
-                                            label: 'Public Posts',
-                                          ),
-                                          _SocialStat(
-                                            count:
-                                                widget.referralCode
-                                                        ?.trim()
-                                                        .isNotEmpty ==
-                                                    true
-                                                ? widget.referralCode!
-                                                : 'PARTNER',
-                                            label: 'Partner Code',
-                                          ),
-                                        ]
-                                      : <Widget>[
-                                          _SocialStat(
-                                            count: _formatCount(
-                                              effectiveFollowing,
-                                            ),
-                                            label: 'Following',
-                                            onTap: targetAuthorId.isEmpty
-                                                ? null
-                                                : () => TraderConnectionsPage.show(
-                                                    context,
-                                                    profileUserId:
-                                                        targetAuthorId,
-                                                    displayName:
-                                                        effectiveDisplayName,
-                                                    handle: _cleanHandle,
-                                                    repository:
-                                                        widget.repository ??
-                                                        CommunityRepository
-                                                            .instance,
-                                                    isCurrentUser:
-                                                        isViewingSelf,
-                                                    initialTab:
-                                                        TraderConnectionsTab
-                                                            .following,
-                                                    followersCount:
-                                                        effectiveFollowers,
-                                                    followingCount:
-                                                        effectiveFollowing,
-                                                    onOpenRef: widget.onOpenRef,
-                                                  ),
-                                          ),
-                                          _SocialStat(
-                                            count: _formatCount(
-                                              effectiveFollowers,
-                                            ),
-                                            label: 'Followers',
-                                            onTap: targetAuthorId.isEmpty
-                                                ? null
-                                                : () => TraderConnectionsPage.show(
-                                                    context,
-                                                    profileUserId:
-                                                        targetAuthorId,
-                                                    displayName:
-                                                        effectiveDisplayName,
-                                                    handle: _cleanHandle,
-                                                    repository:
-                                                        widget.repository ??
-                                                        CommunityRepository
-                                                            .instance,
-                                                    isCurrentUser:
-                                                        isViewingSelf,
-                                                    initialTab:
-                                                        TraderConnectionsTab
-                                                            .followers,
-                                                    followersCount:
-                                                        effectiveFollowers,
-                                                    followingCount:
-                                                        effectiveFollowing,
-                                                    onOpenRef: widget.onOpenRef,
-                                                  ),
-                                          ),
-                                          _SocialStat(
-                                            count: _formatCount(effectivePosts),
-                                            label: 'Public Posts',
-                                          ),
-                                        ]),
-                          ),
-
-                          // Trading Performance / Governance Strip - Full Width & Responsive
-                          SizedBox(height: context.sp(theme.spacing.md)),
-                          Container(
-                            width: double.infinity,
-                            padding: EdgeInsets.symmetric(
-                              horizontal: context.sp(theme.spacing.xs),
-                              vertical: context.sp(theme.spacing.xs),
-                            ),
-                            decoration: BoxDecoration(
-                              color: theme.colors.surfaceMuted.withValues(
-                                alpha: 0.5,
-                              ),
-                              borderRadius: context.radius(theme.radii.lg),
-                              border: Border.all(
-                                color: theme.colors.border.withValues(
-                                  alpha: 0.6,
-                                ),
-                                width: theme.borders.hairline,
-                              ),
-                            ),
-                            child: LayoutBuilder(
-                              builder:
-                                  (
-                                    BuildContext context,
-                                    BoxConstraints constraints,
-                                  ) {
-                                    if (isAdmin) {
-                                      final tradersCountStr =
-                                          _liveTotalTraders > 0
-                                          ? '$_liveTotalTraders Accounts'
-                                          : 'Active';
-                                      final journalsCountStr =
-                                          _liveTotalJournals > 0
-                                          ? '$_liveTotalJournals Logged'
-                                          : 'Live Stream';
-                                      if (constraints.maxWidth > 520) {
-                                        return Row(
-                                          children: <Widget>[
-                                            const Expanded(
-                                              child: _KpiPill(
-                                                label: 'Admin Clearance',
-                                                value: 'Root Superuser / L5',
-                                                isPositive: false,
-                                              ),
-                                            ),
-                                            _buildKpiDivider(theme),
-                                            Expanded(
-                                              child: _KpiPill(
-                                                label: 'Registered Accounts',
-                                                value: tradersCountStr,
-                                                isPositive: true,
-                                              ),
-                                            ),
-                                            _buildKpiDivider(theme),
-                                            Expanded(
-                                              child: _KpiPill(
-                                                label: 'Monitored Journals',
-                                                value: journalsCountStr,
-                                                isPositive: true,
-                                              ),
-                                            ),
-                                            _buildKpiDivider(theme),
-                                            const Expanded(
-                                              child: _KpiPill(
-                                                label: 'Platform Engine',
-                                                value: 'Direct DB Live',
-                                                isPositive: true,
-                                              ),
-                                            ),
-                                            _buildKpiDivider(theme),
-                                            const Expanded(
-                                              child: _KpiPill(
-                                                label: 'Governance',
-                                                value: 'Policy & Audit Controls',
-                                                isPositive: null,
-                                              ),
-                                            ),
-                                          ],
-                                        );
-                                      } else {
-                                        return Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: <Widget>[
-                                            Row(
-                                              children: <Widget>[
-                                                const Expanded(
-                                                  child: _KpiPill(
-                                                    label: 'Clearance',
-                                                    value: 'Root / L5',
-                                                    isPositive: false,
-                                                  ),
-                                                ),
-                                                Expanded(
-                                                  child: _KpiPill(
-                                                    label: 'Accounts',
-                                                    value: tradersCountStr,
-                                                    isPositive: true,
-                                                  ),
-                                                ),
-                                                Expanded(
-                                                  child: _KpiPill(
-                                                    label: 'Journals',
-                                                    value: journalsCountStr,
-                                                    isPositive: true,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                            Padding(
-                                              padding: EdgeInsets.symmetric(
-                                                vertical: context.sp(
-                                                  theme.spacing.xs,
-                                                ),
-                                              ),
-                                              child: Divider(
-                                                height: 1,
-                                                color: theme.colors.border
-                                                    .withValues(alpha: 0.5),
-                                              ),
-                                            ),
-                                            Row(
-                                              children: const <Widget>[
-                                                Expanded(
-                                                  child: _KpiPill(
-                                                    label: 'Engine',
-                                                    value: 'Live DB',
-                                                    isPositive: true,
-                                                  ),
-                                                ),
-                                                Expanded(
-                                                  child: _KpiPill(
-                                                    label: 'Governance',
-                                                    value: 'Policy Controls',
-                                                    isPositive: null,
-                                                  ),
-                                                ),
-                                                Expanded(
-                                                  child: _KpiPill(
-                                                    label: 'System Status',
-                                                    value: 'Nominal',
-                                                    isPositive: true,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ],
-                                        );
-                                      }
-                                    }
-
-                                    if (isAffiliate) {
-                                      final String nicheText =
-                                          effectiveMarket != null &&
-                                              effectiveMarket.trim().isNotEmpty
-                                          ? effectiveMarket
-                                          : 'Trading Education';
-                                      final String followersStr =
-                                          effectiveFollowers > 0
-                                          ? '$effectiveFollowers Traders'
-                                          : '0 Traders';
-                                      final String codeStr =
-                                          widget.referralCode
-                                                  ?.trim()
-                                                  .isNotEmpty ==
-                                              true
-                                          ? widget.referralCode!
-                                          : 'Active';
-                                      if (constraints.maxWidth > 520) {
-                                        return Row(
-                                          children: <Widget>[
-                                            const Expanded(
-                                              child: _KpiPill(
-                                                label: 'Partner Status',
-                                                value: 'Verified Creator',
-                                                isPositive: true,
-                                              ),
-                                            ),
-                                            _buildKpiDivider(theme),
-                                            Expanded(
-                                              child: _KpiPill(
-                                                label: 'Community Reach',
-                                                value: followersStr,
-                                                isPositive: true,
-                                              ),
-                                            ),
-                                            _buildKpiDivider(theme),
-                                            Expanded(
-                                              child: _KpiPill(
-                                                label: 'Partner Code',
-                                                value: codeStr,
-                                                isPositive: true,
-                                              ),
-                                            ),
-                                            _buildKpiDivider(theme),
-                                            Expanded(
-                                              child: _KpiPill(
-                                                label: 'Content Focus',
-                                                value: nicheText,
-                                                isPositive: null,
-                                              ),
-                                            ),
-                                            _buildKpiDivider(theme),
-                                            Expanded(
-                                              child: _KpiPill(
-                                                label: 'Public Posts',
-                                                value: '$effectivePosts Guides',
-                                                isPositive: effectivePosts > 0
-                                                    ? true
-                                                    : null,
-                                              ),
-                                            ),
-                                          ],
-                                        );
-                                      } else {
-                                        return Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: <Widget>[
-                                            Row(
-                                              children: <Widget>[
-                                                const Expanded(
-                                                  child: _KpiPill(
-                                                    label: 'Status',
-                                                    value: 'Verified Creator',
-                                                    isPositive: true,
-                                                  ),
-                                                ),
-                                                Expanded(
-                                                  child: _KpiPill(
-                                                    label: 'Community',
-                                                    value: followersStr,
-                                                    isPositive: true,
-                                                  ),
-                                                ),
-                                                Expanded(
-                                                  child: _KpiPill(
-                                                    label: 'Code',
-                                                    value: codeStr,
-                                                    isPositive: true,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                            Padding(
-                                              padding: EdgeInsets.symmetric(
-                                                vertical: context.sp(
-                                                  theme.spacing.xs,
-                                                ),
-                                              ),
-                                              child: Divider(
-                                                height: 1,
-                                                color: theme.colors.border
-                                                    .withValues(alpha: 0.5),
-                                              ),
-                                            ),
-                                            Row(
-                                              children: <Widget>[
-                                                Expanded(
-                                                  child: _KpiPill(
-                                                    label: 'Niche',
-                                                    value: nicheText,
-                                                    isPositive: null,
-                                                  ),
-                                                ),
-                                                Expanded(
-                                                  child: _KpiPill(
-                                                    label: 'Guides',
-                                                    value:
-                                                        '$effectivePosts Guides',
-                                                    isPositive:
-                                                        effectivePosts > 0
-                                                        ? true
-                                                        : null,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ],
-                                        );
-                                      }
-                                    }
-
-                                    // Pro Trader / Customer view (The user's actual profile)
-                                    final String winRateStr =
-                                        !effectivePublicStats
-                                        ? 'Private'
-                                        : (effectiveWinRate != null
-                                              ? '${effectiveWinRate.toStringAsFixed(1)}%'
-                                              : '--');
-                                    final String holdStr =
-                                        effectiveHold != null &&
-                                            effectiveHold.trim().isNotEmpty
-                                        ? effectiveHold
-                                        : 'Not Set';
-                                    final String marketText =
-                                        effectiveMarket != null &&
-                                            effectiveMarket.trim().isNotEmpty
-                                        ? effectiveMarket
-                                        : 'Not Set';
-                                    final String mantraStr =
-                                        effectiveRiskMantra != null &&
-                                            effectiveRiskMantra
-                                                .trim()
-                                                .isNotEmpty
-                                        ? effectiveRiskMantra
-                                        : 'Not Set';
-                                    final String topStrategyText =
-                                        effectiveStrategy != null &&
-                                            effectiveStrategy.trim().isNotEmpty
-                                        ? effectiveStrategy
-                                        : 'Not Set';
-
-                                    if (constraints.maxWidth > 520) {
-                                      return Row(
-                                        children: <Widget>[
-                                          Expanded(
-                                            child: _KpiPill(
-                                              label: 'Win Rate',
-                                              value: winRateStr,
-                                              isPositive: !effectivePublicStats
-                                                  ? null
-                                                  : (effectiveWinRate != null
-                                                        ? effectiveWinRate >=
-                                                              50.0
-                                                        : null),
-                                            ),
-                                          ),
-                                          _buildKpiDivider(theme),
-                                          Expanded(
-                                            child: _KpiPill(
-                                              label: 'Avg Hold',
-                                              value: holdStr,
-                                              isPositive: holdStr != 'Not Set'
-                                                  ? true
-                                                  : null,
-                                            ),
-                                          ),
-                                          _buildKpiDivider(theme),
-                                          Expanded(
-                                            child: _KpiPill(
-                                              label: 'Market Focus',
-                                              value: marketText,
-                                              isPositive: null,
-                                            ),
-                                          ),
-                                          _buildKpiDivider(theme),
-                                          Expanded(
-                                            child: _KpiPill(
-                                              label: 'Risk Mantra',
-                                              value: mantraStr,
-                                              isPositive: mantraStr != 'Not Set'
-                                                  ? true
-                                                  : null,
-                                            ),
-                                          ),
-                                          _buildKpiDivider(theme),
-                                          Expanded(
-                                            child: _KpiPill(
-                                              label: 'Top Strategy',
-                                              value: topStrategyText,
-                                              isPositive: null,
-                                            ),
-                                          ),
-                                        ],
-                                      );
-                                    } else {
-                                      return Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: <Widget>[
-                                          Row(
-                                            children: <Widget>[
-                                              Expanded(
-                                                child: _KpiPill(
-                                                  label: 'Win Rate',
-                                                  value: winRateStr,
-                                                  isPositive:
-                                                      !effectivePublicStats
-                                                      ? null
-                                                      : (effectiveWinRate !=
-                                                                null
-                                                            ? effectiveWinRate >=
-                                                                  50.0
-                                                            : null),
-                                                ),
-                                              ),
-                                              Expanded(
-                                                child: _KpiPill(
-                                                  label: 'Avg Hold',
-                                                  value: holdStr,
-                                                  isPositive:
-                                                      holdStr != 'Not Set'
-                                                      ? true
-                                                      : null,
-                                                ),
-                                              ),
-                                              Expanded(
-                                                child: _KpiPill(
-                                                  label: 'Market Focus',
-                                                  value: marketText,
-                                                  isPositive: null,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                          Padding(
-                                            padding: EdgeInsets.symmetric(
-                                              vertical: context.sp(
-                                                theme.spacing.xs,
-                                              ),
-                                            ),
-                                            child: Divider(
-                                              height: 1,
-                                              color: theme.colors.border
-                                                  .withValues(alpha: 0.5),
-                                            ),
-                                          ),
-                                          Row(
-                                            children: <Widget>[
-                                              Expanded(
-                                                child: _KpiPill(
-                                                  label: 'Risk Mantra',
-                                                  value: mantraStr,
-                                                  isPositive:
-                                                      mantraStr != 'Not Set'
-                                                      ? true
-                                                      : null,
-                                                ),
-                                              ),
-                                              Expanded(
-                                                child: _KpiPill(
-                                                  label: 'Top Strategy',
-                                                  value: topStrategyText,
-                                                  isPositive: null,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ],
-                                      );
-                                    }
-                                  },
-                            ),
-                          ),
-                        ],
+                        icon: bannerBadgeIcon,
+                        intent: isAdmin
+                            ? UiIntent.danger
+                            : (isAffiliate
+                                  ? UiIntent.warning
+                                  : UiIntent.primary),
+                        variant: UiBadgeVariant.solid,
+                        size: UiSize.xs,
                       ),
                     ),
                   ],
                 ),
+              ),
+            ),
+
+            // 2. Avatar + Action Buttons Row (Overlapping Banner)
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: context.sp(
+                  isMobile ? theme.spacing.md : theme.spacing.lg,
+                ),
+              ),
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: <Widget>[
+                  // Overlapping Avatar
+                  Positioned(
+                    top: -context.sz(isMobile ? 36 : 48),
+                    left: 0,
+                    child: Container(
+                      padding: const EdgeInsets.all(3.5),
+                      decoration: BoxDecoration(
+                        color: theme.colors.surface,
+                        shape: BoxShape.circle,
+                        boxShadow: <BoxShadow>[
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.25),
+                            blurRadius: 10,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      child: UiAvatar(
+                        name: effectiveDisplayName,
+                        imageUrl: effectiveAvatarUrl,
+                        size: isMobile ? UiSize.lg : UiSize.xl,
+                        verified: effectiveVerified,
+                        verifiedColor: verifiedColor,
+                      ),
+                    ),
+                  ),
+
+                  // Top-right Action Buttons (single aligned row alongside Share & Message)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                        top: context.sp(theme.spacing.sm),
+                        bottom: context.sp(theme.spacing.xs),
+                        left: context.sz(isMobile ? 76 : 108),
+                      ),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerRight,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: <Widget>[
+                            if (isAdmin) ...[
+                              UiButton(
+                                label: 'Root Terminal',
+                                leadingIcon: Icons.terminal_rounded,
+                                variant: UiVariant.primary,
+                                intent: UiIntent.danger,
+                                size: isMobile ? UiSize.sm : UiSize.md,
+                                expandOnMobile: false,
+                                onPressed: () {
+                                  UiToast.show(
+                                    context,
+                                    title: 'Admin Terminal',
+                                    message:
+                                        'Initializing root administrative session with Level 5 clearance...',
+                                    intent: UiIntent.danger,
+                                  );
+                                },
+                              ),
+                              SizedBox(width: context.sp(theme.spacing.xs)),
+                              UiIconButton(
+                                icon: Icons.crisis_alert_rounded,
+                                tooltip: 'Emergency Killswitch',
+                                variant: UiVariant.outline,
+                                rounded: true,
+                                size: isMobile ? UiSize.sm : UiSize.md,
+                                onPressed: () {
+                                  UiToast.show(
+                                    context,
+                                    title: 'Killswitch Armed',
+                                    message:
+                                        'Global trade matching and margin engines are nominal.',
+                                    intent: UiIntent.warning,
+                                  );
+                                },
+                              ),
+                              SizedBox(width: context.sp(theme.spacing.xs)),
+                              UiIconButton(
+                                icon: Icons.tune_rounded,
+                                tooltip: 'Risk Governance Config',
+                                variant: UiVariant.outline,
+                                rounded: true,
+                                size: isMobile ? UiSize.sm : UiSize.md,
+                                onPressed: () {
+                                  UiToast.show(
+                                    context,
+                                    title: 'Risk Config',
+                                    message:
+                                        'Opening institutional risk parameters panel.',
+                                    intent: UiIntent.info,
+                                  );
+                                },
+                              ),
+                            ] else ...[
+                              UiIconButton(
+                                icon: Icons.share_outlined,
+                                tooltip: isAffiliate
+                                    ? 'Share Referral Link'
+                                    : 'Share Profile',
+                                variant: UiVariant.outline,
+                                rounded: true,
+                                size: isMobile ? UiSize.sm : UiSize.md,
+                                onPressed: () {
+                                  final link = isAffiliate
+                                      ? AppShareLinks.referral(
+                                          widget.referralCode ?? _cleanHandle,
+                                        )
+                                      : AppShareLinks.profile(_cleanHandle);
+                                  ShareActions.showLinkShareSheet(
+                                    context,
+                                    title: isAffiliate
+                                        ? 'Share Affiliate Referral'
+                                        : 'Share Trader Profile',
+                                    subtitle: isAffiliate
+                                        ? effectiveDisplayName
+                                        : '@$_cleanHandle',
+                                    url: link,
+                                    copyToastTitle: isAffiliate
+                                        ? 'Referral link copied'
+                                        : 'Profile link copied',
+                                  );
+                                },
+                              ),
+                              if (isViewingSelf &&
+                                  widget.onEditProfile != null) ...[
+                                SizedBox(width: context.sp(theme.spacing.xs)),
+                                UiButton(
+                                  label: 'Edit Profile',
+                                  leadingIcon: Icons.edit_outlined,
+                                  variant: UiVariant.outline,
+                                  rounded: true,
+                                  size: isMobile ? UiSize.sm : UiSize.md,
+                                  onPressed: widget.onEditProfile,
+                                ),
+                              ],
+                              if (!isViewingSelf) ...[
+                                SizedBox(width: context.sp(theme.spacing.xs)),
+                                UiIconButton(
+                                  icon: Icons.mail_outline_rounded,
+                                  tooltip: 'Direct Message',
+                                  variant: UiVariant.outline,
+                                  rounded: true,
+                                  size: isMobile ? UiSize.sm : UiSize.md,
+                                  onPressed: () {
+                                    final AppTrader peer = AppTrader(
+                                      id: targetAuthorId.isNotEmpty
+                                          ? targetAuthorId
+                                          : 'trader_$_cleanHandle',
+                                      handle: '@$_cleanHandle',
+                                      displayName: effectiveDisplayName,
+                                      avatarUrl: effectiveAvatarUrl,
+                                      bio: displayBio,
+                                      tier:
+                                          widget.userRole == UserRole.affiliate
+                                          ? AppTier.premium
+                                          : AppTier.free,
+                                    );
+                                    if (widget.onDirectMessage != null) {
+                                      widget.onDirectMessage!(peer);
+                                    } else {
+                                      try {
+                                        final repo =
+                                            MessagesRepositoryScope.repository;
+                                        if (repo.isMessagingRestricted(peer)) {
+                                          UiDialog.show<void>(
+                                            context,
+                                            child: UiDialog(
+                                              title:
+                                                  'Cannot message @$_cleanHandle',
+                                              content: Padding(
+                                                padding: EdgeInsets.symmetric(
+                                                  vertical: context.sp(
+                                                    context.ui.spacing.sm,
+                                                  ),
+                                                ),
+                                                child: Text(
+                                                  '@$_cleanHandle does not accept direct messages from everyone. Only invited traders or accounts they follow can start a conversation.',
+                                                  style: context.uiText.body,
+                                                ),
+                                              ),
+                                              actions: <Widget>[
+                                                UiButton(
+                                                  label: 'OK',
+                                                  intent: UiIntent.primary,
+                                                  onPressed: () => Navigator.of(
+                                                    context,
+                                                  ).pop(),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                          return;
+                                        }
+                                        repo.startConversation(peer);
+                                        UiToast.show(
+                                          context,
+                                          title: 'Direct Message',
+                                          message:
+                                              'Started conversation with @$_cleanHandle',
+                                          intent: UiIntent.success,
+                                        );
+                                      } catch (_) {
+                                        UiToast.show(
+                                          context,
+                                          title: 'Direct Message',
+                                          message:
+                                              'Opening conversation with @$_cleanHandle',
+                                          intent: UiIntent.info,
+                                        );
+                                      }
+                                    }
+                                  },
+                                ),
+                                SizedBox(width: context.sp(theme.spacing.xs)),
+                                Builder(
+                                  builder: (btnCtx) {
+                                    final targetTid = targetAuthorId.isNotEmpty
+                                        ? targetAuthorId
+                                        : (widget.author?.id ?? '');
+
+                                    Future<void> toggleProfileFollow() async {
+                                      setState(() {
+                                        _isFollowing = !_isFollowing;
+                                        if (_isFollowing) {
+                                          _liveFollowers++;
+                                        } else if (_liveFollowers > 0) {
+                                          _liveFollowers--;
+                                        }
+                                      });
+
+                                      if (widget.repository != null &&
+                                          targetTid.isNotEmpty) {
+                                        await widget.repository!.toggleFollow(
+                                          targetTid,
+                                        );
+                                      } else if (SupabaseConfig.isConfigured &&
+                                          targetTid.isNotEmpty) {
+                                        try {
+                                          final client = SupabaseConfig.client!;
+                                          final curUid =
+                                              client.auth.currentUser?.id;
+                                          if (curUid != null &&
+                                              curUid.isNotEmpty) {
+                                            if (_isFollowing) {
+                                              await client
+                                                  .from('community_follows')
+                                                  .insert({
+                                                    'follower_id': curUid,
+                                                    'following_id': targetTid,
+                                                  });
+                                            } else {
+                                              await client
+                                                  .from('community_follows')
+                                                  .delete()
+                                                  .eq('follower_id', curUid)
+                                                  .eq(
+                                                    'following_id',
+                                                    targetTid,
+                                                  );
+                                            }
+                                          }
+                                        } catch (e) {
+                                          debugPrint(
+                                            '[TraderProfilePreviewPage] toggleFollow error: $e',
+                                          );
+                                        }
+                                      }
+
+                                      if (!mounted || !context.mounted) {
+                                        return;
+                                      }
+                                      UiToast.show(
+                                        context,
+                                        title: _isFollowing
+                                            ? (isAffiliate
+                                                  ? 'Subscribed to @$_cleanHandle'
+                                                  : 'Following @$_cleanHandle')
+                                            : (isAffiliate
+                                                  ? 'Unsubscribed from @$_cleanHandle'
+                                                  : 'Unfollowed @$_cleanHandle'),
+                                        message: _isFollowing
+                                            ? (isAffiliate
+                                                  ? 'You will receive creator playbooks and updates.'
+                                                  : 'Now following @$_cleanHandle.')
+                                            : 'You have unfollowed @$_cleanHandle.',
+                                        intent: _isFollowing
+                                            ? UiIntent.success
+                                            : UiIntent.neutral,
+                                      );
+                                    }
+
+                                    Future<void> openBellSheet() async {
+                                      if (widget.repository == null ||
+                                          targetTid.isEmpty) {
+                                        return;
+                                      }
+                                      final loaded = await widget.repository!
+                                          .loadTraderNotifyPreference(
+                                            targetTid,
+                                            displayName:
+                                                widget.author?.displayName ??
+                                                _cleanHandle,
+                                            handle: _cleanHandle,
+                                            avatarUrl: widget.author?.avatarUrl,
+                                          );
+                                      if (!btnCtx.mounted) return;
+                                      await AppTraderNotifySheet.show(
+                                        btnCtx,
+                                        initial: loaded,
+                                        pushDisabledHint:
+                                            PushService.instance.isConfigured &&
+                                            PushService.instance.status !=
+                                                'subscribed',
+                                        onEnablePush:
+                                            PushService.instance.enable,
+                                        onSave: widget
+                                            .repository!
+                                            .setTraderNotifyPreference,
+                                        onUnfollow: toggleProfileFollow,
+                                        unfollowLabel: isAffiliate
+                                            ? 'Unsubscribe from @$_cleanHandle'
+                                            : 'Unfollow @$_cleanHandle',
+                                      );
+                                    }
+
+                                    Widget buildSplit(
+                                      TraderNotifyPreference? pref,
+                                    ) {
+                                      return AppFollowBellSplitButton(
+                                        isFollowing: _isFollowing,
+                                        handleLabel: '@$_cleanHandle',
+                                        followLabel: isAffiliate
+                                            ? 'Subscribe'
+                                            : 'Follow',
+                                        followingLabel: isAffiliate
+                                            ? 'Subscribed'
+                                            : 'Following',
+                                        followIcon: isAffiliate
+                                            ? Icons.stars_rounded
+                                            : Icons.person_add_alt_1_rounded,
+                                        followingIcon: isAffiliate
+                                            ? Icons.stars_rounded
+                                            : Icons.how_to_reg_rounded,
+                                        intent: isAffiliate
+                                            ? UiIntent.warning
+                                            : UiIntent.primary,
+                                        size: isMobile ? UiSize.sm : UiSize.md,
+                                        iconOnlyOnMobile: true,
+                                        preference: pref,
+                                        onFollowTap: toggleProfileFollow,
+                                        onNotifyTap:
+                                            widget.repository != null &&
+                                                targetTid.isNotEmpty
+                                            ? openBellSheet
+                                            : null,
+                                      );
+                                    }
+
+                                    if (widget.repository != null &&
+                                        targetTid.isNotEmpty) {
+                                      return ListenableBuilder(
+                                        listenable: widget.repository!,
+                                        builder: (_, _) {
+                                          final pref = widget.repository!
+                                              .traderNotifyPreferenceFor(
+                                                targetTid,
+                                                displayName:
+                                                    widget
+                                                        .author
+                                                        ?.displayName ??
+                                                    _cleanHandle,
+                                                handle: _cleanHandle,
+                                                avatarUrl:
+                                                    widget.author?.avatarUrl,
+                                              );
+                                          return buildSplit(pref);
+                                        },
+                                      );
+                                    }
+                                    return buildSplit(null);
+                                  },
+                                ),
+                              ],
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // 3. User Identity & Details
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                context.sp(isMobile ? theme.spacing.md : theme.spacing.lg),
+                context.sp(isMobile ? theme.spacing.sm : theme.spacing.md),
+                context.sp(isMobile ? theme.spacing.md : theme.spacing.lg),
+                context.sp(theme.spacing.md),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  // Name + Checkmark + Role Badge
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: context.sp(theme.spacing.xs),
+                    runSpacing: context.sp(theme.spacing.xxs),
+                    children: <Widget>[
+                      Text(
+                        effectiveDisplayName,
+                        style: context.uiText.heading.copyWith(
+                          fontWeight: FontWeight.w800,
+                          fontSize: context.fs(isMobile ? 18 : 22),
+                        ),
+                      ),
+                      if (isAdminIdentity || effectiveVerified)
+                        UiTooltip(
+                          message: isAdminIdentity
+                              ? 'Desk Superadmin (Root Clearance)'
+                              : (isAffiliateIdentity
+                                    ? 'Verified Affiliate Partner'
+                                    : 'Verified market participant'),
+                          child: Icon(
+                            isAdmin
+                                ? Icons.admin_panel_settings_rounded
+                                : Icons.verified_rounded,
+                            color: verifiedColor,
+                            size: context.sz(20),
+                          ),
+                        ),
+                      UiBadge(
+                        label: roleBadgeText,
+                        intent: roleBadgeIntent,
+                        variant: isAdminIdentity
+                            ? UiBadgeVariant.solid
+                            : UiBadgeVariant.soft,
+                        size: UiSize.xs,
+                      ),
+                      if (effectiveStyle != null &&
+                          effectiveStyle.trim().isNotEmpty &&
+                          !_sameProfileValue(
+                            effectiveStyle,
+                            effectiveStrategy,
+                          ) &&
+                          !isAdminIdentity &&
+                          !isAffiliateIdentity)
+                        UiBadge(
+                          label: effectiveStyle,
+                          intent: UiIntent.success,
+                          variant: UiBadgeVariant.soft,
+                          size: UiSize.xs,
+                        ),
+                    ],
+                  ),
+
+                  // Handle & Meta row
+                  SizedBox(height: context.sp(theme.spacing.xxs)),
+                  Text(
+                    '@$_cleanHandle',
+                    style: context.uiText.body.copyWith(
+                      color: theme.colors.foregroundMuted,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+
+                  // Bio
+                  if (displayBio.trim().isNotEmpty) ...[
+                    SizedBox(height: context.sp(theme.spacing.sm)),
+                    Text(
+                      displayBio,
+                      style: context.uiText.body.copyWith(
+                        height: 1.45,
+                        fontSize: context.fs(14),
+                      ),
+                    ),
+                  ],
+
+                  // Metadata row (Location, Joined, Link, Style)
+                  SizedBox(height: context.sp(theme.spacing.sm)),
+                  Wrap(
+                    spacing: context.sp(theme.spacing.md),
+                    runSpacing: context.sp(theme.spacing.xs),
+                    children: <Widget>[
+                      if (isAdmin) ...[
+                        _MetaItem(
+                          icon: Icons.shield_rounded,
+                          text: widget.adminClearanceLevel?.isNotEmpty == true
+                              ? 'Clearance: ${widget.adminClearanceLevel}'
+                              : 'Clearance: Root Admin / L5',
+                        ),
+                        _MetaItem(
+                          icon: Icons.domain_rounded,
+                          text: widget.deskDivision?.isNotEmpty == true
+                              ? widget.deskDivision!
+                              : (effectiveStrategy?.trim().isNotEmpty == true
+                                    ? effectiveStrategy!
+                                    : 'Proprietary Trading Desk'),
+                        ),
+                        if (widget.adminDesignation?.isNotEmpty == true)
+                          _MetaItem(
+                            icon: Icons.badge_outlined,
+                            text: widget.adminDesignation!,
+                          ),
+                        if (widget.adminSupervisedCapital?.isNotEmpty == true)
+                          _MetaItem(
+                            icon: Icons.account_balance_wallet_outlined,
+                            text: 'Pool: ${widget.adminSupervisedCapital}',
+                          ),
+                        _MetaItem(
+                          icon: Icons.security_rounded,
+                          text: widget.adminAuditHashingEnabled
+                              ? 'Audit Trail: Cryptographic SHA-256'
+                              : 'Audit Trail: Standard Ledger',
+                        ),
+                        _MetaItem(
+                          icon: Icons.speed_rounded,
+                          text: widget.adminPreTradeVaREnabled
+                              ? 'Engine Latency: Nominal Direct'
+                              : 'Engine Latency: Standard',
+                        ),
+                        _MetaItem(
+                          icon: Icons.terminal_rounded,
+                          text: widget.adminTerminalUrl?.isNotEmpty == true
+                              ? widget.adminTerminalUrl!
+                              : 'alphajournal.internal/root',
+                          isLink: true,
+                        ),
+                      ] else ...[
+                        if (effectiveLocation != null &&
+                            effectiveLocation.trim().isNotEmpty)
+                          _MetaItem(
+                            icon: Icons.location_on_outlined,
+                            text: effectiveLocation,
+                          ),
+                        if (effectiveJoined != null &&
+                            effectiveJoined.trim().isNotEmpty)
+                          _MetaItem(
+                            icon: Icons.calendar_month_outlined,
+                            text: effectiveJoined,
+                          ),
+                        if (isAffiliate) ...[
+                          if (widget.referralCode?.isNotEmpty == true ||
+                              _cleanHandle.isNotEmpty)
+                            _MetaItem(
+                              icon: Icons.link_rounded,
+                              text: AppShareLinks.referral(
+                                widget.referralCode?.isNotEmpty == true
+                                    ? widget.referralCode!
+                                    : _cleanHandle,
+                              ),
+                              isLink: true,
+                            ),
+                          if (widget.channelHandle?.isNotEmpty == true)
+                            _MetaItem(
+                              icon: Icons.alternate_email_rounded,
+                              text: widget.channelHandle!.startsWith('@')
+                                  ? widget.channelHandle!
+                                  : '@${widget.channelHandle}',
+                            ),
+                          if (effectiveMarket != null &&
+                              effectiveMarket.isNotEmpty)
+                            _MetaItem(
+                              icon: Icons.category_outlined,
+                              text: effectiveMarket,
+                            ),
+                          if (widget.niche?.isNotEmpty == true &&
+                              widget.niche != effectiveMarket)
+                            _MetaItem(
+                              icon: Icons.category_outlined,
+                              text: widget.niche!,
+                            ),
+                          if (widget.audienceReach?.trim().isNotEmpty == true)
+                            _MetaItem(
+                              icon: Icons.groups_outlined,
+                              text: 'Reach: ${widget.audienceReach!}',
+                            ),
+                          if (widget.payoutMethod?.isNotEmpty == true)
+                            _MetaItem(
+                              icon: Icons.payments_outlined,
+                              text: 'Payout: ${widget.payoutMethod!}',
+                            ),
+                          if (widget.sampleLink?.isNotEmpty == true)
+                            _MetaItem(
+                              icon: Icons.play_circle_outline_rounded,
+                              text: widget.sampleLink!,
+                              isLink: true,
+                            ),
+                        ] else ...[
+                          if (effectiveWebsite != null &&
+                              effectiveWebsite.trim().isNotEmpty)
+                            _MetaItem(
+                              icon: Icons.link_rounded,
+                              text: effectiveWebsite,
+                              isLink: true,
+                            ),
+                          if (effectiveExperience != null &&
+                              effectiveExperience.trim().isNotEmpty)
+                            _MetaItem(
+                              icon: Icons.military_tech_outlined,
+                              text: effectiveExperience,
+                            ),
+                          // These trading metrics are shown in the
+                          // performance strip below.
+                        ],
+                      ],
+                    ],
+                  ),
+
+                  // Follower / Following Stats
+                  SizedBox(height: context.sp(theme.spacing.md)),
+                  Wrap(
+                    spacing: context.sp(theme.spacing.lg),
+                    runSpacing: context.sp(theme.spacing.sm),
+                    children: isAdmin
+                        ? <Widget>[
+                            _SocialStat(
+                              count: _liveTotalTraders > 0
+                                  ? '$_liveTotalTraders'
+                                  : '--',
+                              label: 'Registered Traders',
+                            ),
+                            _SocialStat(
+                              count: _liveTotalJournals > 0
+                                  ? '$_liveTotalJournals'
+                                  : '--',
+                              label: 'Journal Trades',
+                            ),
+                            const _SocialStat(
+                              count: 'Active (Live)',
+                              label: 'System Status',
+                            ),
+                            const _SocialStat(
+                              count: '0',
+                              label: 'Critical Breaches',
+                            ),
+                          ]
+                        : (isAffiliate
+                              ? <Widget>[
+                                  _SocialStat(
+                                    count: _formatCount(effectiveFollowers),
+                                    label: 'Followers',
+                                    onTap: targetAuthorId.isEmpty
+                                        ? null
+                                        : () => TraderConnectionsPage.show(
+                                            context,
+                                            profileUserId: targetAuthorId,
+                                            displayName: effectiveDisplayName,
+                                            handle: _cleanHandle,
+                                            repository: _effectiveRepository,
+                                            isCurrentUser: isViewingSelf,
+                                            initialTab:
+                                                TraderConnectionsTab.followers,
+                                            followersCount: effectiveFollowers,
+                                            followingCount: effectiveFollowing,
+                                            onOpenRef: widget.onOpenRef,
+                                          ),
+                                  ),
+                                  _SocialStat(
+                                    count: _formatCount(effectiveFollowing),
+                                    label: 'Following',
+                                    onTap: targetAuthorId.isEmpty
+                                        ? null
+                                        : () => TraderConnectionsPage.show(
+                                            context,
+                                            profileUserId: targetAuthorId,
+                                            displayName: effectiveDisplayName,
+                                            handle: _cleanHandle,
+                                            repository: _effectiveRepository,
+                                            isCurrentUser: isViewingSelf,
+                                            initialTab:
+                                                TraderConnectionsTab.following,
+                                            followersCount: effectiveFollowers,
+                                            followingCount: effectiveFollowing,
+                                            onOpenRef: widget.onOpenRef,
+                                          ),
+                                  ),
+                                  _SocialStat(
+                                    count: _formatCount(effectivePosts),
+                                    label: 'Public Posts',
+                                  ),
+                                  _SocialStat(
+                                    count:
+                                        widget.referralCode
+                                                ?.trim()
+                                                .isNotEmpty ==
+                                            true
+                                        ? widget.referralCode!
+                                        : 'PARTNER',
+                                    label: 'Partner Code',
+                                  ),
+                                ]
+                              : <Widget>[
+                                  _SocialStat(
+                                    count: _formatCount(effectiveFollowing),
+                                    label: 'Following',
+                                    onTap: targetAuthorId.isEmpty
+                                        ? null
+                                        : () => TraderConnectionsPage.show(
+                                            context,
+                                            profileUserId: targetAuthorId,
+                                            displayName: effectiveDisplayName,
+                                            handle: _cleanHandle,
+                                            repository: _effectiveRepository,
+                                            isCurrentUser: isViewingSelf,
+                                            initialTab:
+                                                TraderConnectionsTab.following,
+                                            followersCount: effectiveFollowers,
+                                            followingCount: effectiveFollowing,
+                                            onOpenRef: widget.onOpenRef,
+                                          ),
+                                  ),
+                                  _SocialStat(
+                                    count: _formatCount(effectiveFollowers),
+                                    label: 'Followers',
+                                    onTap: targetAuthorId.isEmpty
+                                        ? null
+                                        : () => TraderConnectionsPage.show(
+                                            context,
+                                            profileUserId: targetAuthorId,
+                                            displayName: effectiveDisplayName,
+                                            handle: _cleanHandle,
+                                            repository: _effectiveRepository,
+                                            isCurrentUser: isViewingSelf,
+                                            initialTab:
+                                                TraderConnectionsTab.followers,
+                                            followersCount: effectiveFollowers,
+                                            followingCount: effectiveFollowing,
+                                            onOpenRef: widget.onOpenRef,
+                                          ),
+                                  ),
+                                  _SocialStat(
+                                    count: _formatCount(effectivePosts),
+                                    label: 'Public Posts',
+                                  ),
+                                ]),
+                  ),
+                  if (widget.author?.mutualFollowers.isNotEmpty == true) ...[
+                    SizedBox(height: context.sp(theme.spacing.xs)),
+                    CommunityMutualFollowersRow(
+                      names: widget.author!.mutualFollowers,
+                      knownAuthors: _effectiveRepository.allKnownAuthors,
+                    ),
+                  ],
+
+                  // Trading Performance / Governance Strip - Full Width & Responsive
+                  SizedBox(height: context.sp(theme.spacing.md)),
+                  Container(
+                    width: double.infinity,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: context.sp(theme.spacing.xs),
+                      vertical: context.sp(theme.spacing.xs),
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.colors.surfaceMuted.withValues(alpha: 0.5),
+                      borderRadius: context.radius(theme.radii.lg),
+                      border: Border.all(
+                        color: theme.colors.border.withValues(alpha: 0.6),
+                        width: theme.borders.hairline,
+                      ),
+                    ),
+                    child: LayoutBuilder(
+                      builder: (BuildContext context, BoxConstraints constraints) {
+                        if (isAdmin) {
+                          final tradersCountStr = _liveTotalTraders > 0
+                              ? '$_liveTotalTraders Accounts'
+                              : 'Active';
+                          final journalsCountStr = _liveTotalJournals > 0
+                              ? '$_liveTotalJournals Logged'
+                              : 'Live Stream';
+                          if (constraints.maxWidth > 520) {
+                            return Row(
+                              children: <Widget>[
+                                const Expanded(
+                                  child: _KpiPill(
+                                    label: 'Admin Clearance',
+                                    value: 'Root Superuser / L5',
+                                    isPositive: false,
+                                  ),
+                                ),
+                                _buildKpiDivider(theme),
+                                Expanded(
+                                  child: _KpiPill(
+                                    label: 'Registered Accounts',
+                                    value: tradersCountStr,
+                                    isPositive: true,
+                                  ),
+                                ),
+                                _buildKpiDivider(theme),
+                                Expanded(
+                                  child: _KpiPill(
+                                    label: 'Monitored Journals',
+                                    value: journalsCountStr,
+                                    isPositive: true,
+                                  ),
+                                ),
+                                _buildKpiDivider(theme),
+                                const Expanded(
+                                  child: _KpiPill(
+                                    label: 'Platform Engine',
+                                    value: 'Direct DB Live',
+                                    isPositive: true,
+                                  ),
+                                ),
+                                _buildKpiDivider(theme),
+                                const Expanded(
+                                  child: _KpiPill(
+                                    label: 'Governance',
+                                    value: 'Policy & Audit Controls',
+                                    isPositive: null,
+                                  ),
+                                ),
+                              ],
+                            );
+                          } else {
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Row(
+                                  children: <Widget>[
+                                    const Expanded(
+                                      child: _KpiPill(
+                                        label: 'Clearance',
+                                        value: 'Root / L5',
+                                        isPositive: false,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: _KpiPill(
+                                        label: 'Accounts',
+                                        value: tradersCountStr,
+                                        isPositive: true,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: _KpiPill(
+                                        label: 'Journals',
+                                        value: journalsCountStr,
+                                        isPositive: true,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    vertical: context.sp(theme.spacing.xs),
+                                  ),
+                                  child: Divider(
+                                    height: 1,
+                                    color: theme.colors.border.withValues(
+                                      alpha: 0.5,
+                                    ),
+                                  ),
+                                ),
+                                Row(
+                                  children: const <Widget>[
+                                    Expanded(
+                                      child: _KpiPill(
+                                        label: 'Engine',
+                                        value: 'Live DB',
+                                        isPositive: true,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: _KpiPill(
+                                        label: 'Governance',
+                                        value: 'Policy Controls',
+                                        isPositive: null,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: _KpiPill(
+                                        label: 'System Status',
+                                        value: 'Nominal',
+                                        isPositive: true,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            );
+                          }
+                        }
+
+                        if (isAffiliate) {
+                          final String nicheText =
+                              effectiveMarket != null &&
+                                  effectiveMarket.trim().isNotEmpty
+                              ? effectiveMarket
+                              : 'Trading Education';
+                          final String followersStr = effectiveFollowers > 0
+                              ? '$effectiveFollowers Traders'
+                              : '0 Traders';
+                          final String codeStr =
+                              widget.referralCode?.trim().isNotEmpty == true
+                              ? widget.referralCode!
+                              : 'Active';
+                          if (constraints.maxWidth > 520) {
+                            return Row(
+                              children: <Widget>[
+                                const Expanded(
+                                  child: _KpiPill(
+                                    label: 'Partner Status',
+                                    value: 'Verified Creator',
+                                    isPositive: true,
+                                  ),
+                                ),
+                                _buildKpiDivider(theme),
+                                Expanded(
+                                  child: _KpiPill(
+                                    label: 'Community Reach',
+                                    value: followersStr,
+                                    isPositive: true,
+                                  ),
+                                ),
+                                _buildKpiDivider(theme),
+                                Expanded(
+                                  child: _KpiPill(
+                                    label: 'Partner Code',
+                                    value: codeStr,
+                                    isPositive: true,
+                                  ),
+                                ),
+                                _buildKpiDivider(theme),
+                                Expanded(
+                                  child: _KpiPill(
+                                    label: 'Content Focus',
+                                    value: nicheText,
+                                    isPositive: null,
+                                  ),
+                                ),
+                                _buildKpiDivider(theme),
+                                Expanded(
+                                  child: _KpiPill(
+                                    label: 'Public Posts',
+                                    value: '$effectivePosts Guides',
+                                    isPositive: effectivePosts > 0
+                                        ? true
+                                        : null,
+                                  ),
+                                ),
+                              ],
+                            );
+                          } else {
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Row(
+                                  children: <Widget>[
+                                    const Expanded(
+                                      child: _KpiPill(
+                                        label: 'Status',
+                                        value: 'Verified Creator',
+                                        isPositive: true,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: _KpiPill(
+                                        label: 'Community',
+                                        value: followersStr,
+                                        isPositive: true,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: _KpiPill(
+                                        label: 'Code',
+                                        value: codeStr,
+                                        isPositive: true,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Padding(
+                                  padding: EdgeInsets.symmetric(
+                                    vertical: context.sp(theme.spacing.xs),
+                                  ),
+                                  child: Divider(
+                                    height: 1,
+                                    color: theme.colors.border.withValues(
+                                      alpha: 0.5,
+                                    ),
+                                  ),
+                                ),
+                                Row(
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: _KpiPill(
+                                        label: 'Niche',
+                                        value: nicheText,
+                                        isPositive: null,
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: _KpiPill(
+                                        label: 'Guides',
+                                        value: '$effectivePosts Guides',
+                                        isPositive: effectivePosts > 0
+                                            ? true
+                                            : null,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            );
+                          }
+                        }
+
+                        // Pro Trader / Customer view (The user's actual profile)
+                        final String winRateStr = !effectivePublicStats
+                            ? 'Private'
+                            : (effectiveWinRate != null
+                                  ? '${effectiveWinRate.toStringAsFixed(1)}%'
+                                  : '--');
+                        final String holdStr =
+                            effectiveHold != null &&
+                                effectiveHold.trim().isNotEmpty
+                            ? effectiveHold
+                            : 'Not Set';
+                        final String marketText =
+                            effectiveMarket != null &&
+                                effectiveMarket.trim().isNotEmpty
+                            ? effectiveMarket
+                            : 'Not Set';
+                        final String mantraStr =
+                            effectiveRiskMantra != null &&
+                                effectiveRiskMantra.trim().isNotEmpty
+                            ? effectiveRiskMantra
+                            : 'Not Set';
+                        final String topStrategyText =
+                            effectiveStrategy != null &&
+                                effectiveStrategy.trim().isNotEmpty
+                            ? effectiveStrategy
+                            : 'Not Set';
+
+                        if (constraints.maxWidth > 520) {
+                          return Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: _KpiPill(
+                                  label: 'Win Rate',
+                                  value: winRateStr,
+                                  isPositive: !effectivePublicStats
+                                      ? null
+                                      : (effectiveWinRate != null
+                                            ? effectiveWinRate >= 50.0
+                                            : null),
+                                ),
+                              ),
+                              _buildKpiDivider(theme),
+                              Expanded(
+                                child: _KpiPill(
+                                  label: 'Avg Hold',
+                                  value: holdStr,
+                                  isPositive: holdStr != 'Not Set'
+                                      ? true
+                                      : null,
+                                ),
+                              ),
+                              _buildKpiDivider(theme),
+                              Expanded(
+                                child: _KpiPill(
+                                  label: 'Market Focus',
+                                  value: marketText,
+                                  isPositive: null,
+                                ),
+                              ),
+                              _buildKpiDivider(theme),
+                              Expanded(
+                                child: _KpiPill(
+                                  label: 'Risk Mantra',
+                                  value: mantraStr,
+                                  isPositive: mantraStr != 'Not Set'
+                                      ? true
+                                      : null,
+                                ),
+                              ),
+                              _buildKpiDivider(theme),
+                              Expanded(
+                                child: _KpiPill(
+                                  label: 'Top Strategy',
+                                  value: topStrategyText,
+                                  isPositive: null,
+                                ),
+                              ),
+                            ],
+                          );
+                        } else {
+                          return Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: _KpiPill(
+                                      label: 'Win Rate',
+                                      value: winRateStr,
+                                      isPositive: !effectivePublicStats
+                                          ? null
+                                          : (effectiveWinRate != null
+                                                ? effectiveWinRate >= 50.0
+                                                : null),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: _KpiPill(
+                                      label: 'Avg Hold',
+                                      value: holdStr,
+                                      isPositive: holdStr != 'Not Set'
+                                          ? true
+                                          : null,
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: _KpiPill(
+                                      label: 'Market Focus',
+                                      value: marketText,
+                                      isPositive: null,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              Padding(
+                                padding: EdgeInsets.symmetric(
+                                  vertical: context.sp(theme.spacing.xs),
+                                ),
+                                child: Divider(
+                                  height: 1,
+                                  color: theme.colors.border.withValues(
+                                    alpha: 0.5,
+                                  ),
+                                ),
+                              ),
+                              Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: _KpiPill(
+                                      label: 'Risk Mantra',
+                                      value: mantraStr,
+                                      isPositive: mantraStr != 'Not Set'
+                                          ? true
+                                          : null,
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: _KpiPill(
+                                      label: 'Top Strategy',
+                                      value: topStrategyText,
+                                      isPositive: null,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
 
         const UiDivider(spacing: 0),
 
@@ -2566,7 +2457,9 @@ class _TraderProfilePreviewPageState extends State<TraderProfilePreviewPage> {
                     border: isMobile
                         ? Border(
                             top: BorderSide(
-                              color: theme.colors.border.withValues(alpha: 0.72),
+                              color: theme.colors.border.withValues(
+                                alpha: 0.72,
+                              ),
                               width: theme.borders.hairline,
                             ),
                           )
@@ -3054,10 +2947,13 @@ class _SocialStat extends StatelessWidget {
     final theme = context.ui;
     final Widget row = Row(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: <Widget>[
         Text(
           count,
-          style: context.uiText.bodyStrong.copyWith(fontWeight: FontWeight.w700),
+          style: context.uiText.bodyStrong.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
         ),
         const SizedBox(width: 4),
         Flexible(
@@ -3074,7 +2970,18 @@ class _SocialStat extends StatelessWidget {
       ],
     );
 
-    if (onTap == null) return row;
+    final Widget paddedRow = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: context.sp(theme.spacing.xxs),
+          vertical: context.sp(theme.spacing.xxs),
+        ),
+        child: row,
+      ),
+    );
+
+    if (onTap == null) return paddedRow;
 
     return Semantics(
       button: true,
@@ -3085,16 +2992,7 @@ class _SocialStat extends StatelessWidget {
           onTap: onTap,
           borderRadius: context.radius(theme.radii.sm),
           hoverColor: theme.colors.surfaceHover,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 36),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: context.sp(theme.spacing.xxs),
-                vertical: context.sp(theme.spacing.xxs),
-              ),
-              child: row,
-            ),
-          ),
+          child: paddedRow,
         ),
       ),
     );
@@ -3230,7 +3128,9 @@ class _TwitterFeedPreview extends StatelessWidget {
               variant: community.CommunityPostCardVariant.feed,
               currentUser: repository!.currentAuthor,
               repository: repository,
-              onTap: onPostTap != null ? () => onPostTap!(authorPosts[i]) : null,
+              onTap: onPostTap != null
+                  ? () => onPostTap!(authorPosts[i])
+                  : null,
               onOpenRef: onOpenRef,
             ),
           ],
@@ -6043,9 +5943,7 @@ class _TraderActivityHistoryPreviewState
                                     ),
                                   ],
                                 ),
-                                SizedBox(
-                                  height: context.sp(theme.spacing.xs),
-                                ),
+                                SizedBox(height: context.sp(theme.spacing.xs)),
                                 Text(
                                   item.title,
                                   style: context.uiText.bodyStrong,

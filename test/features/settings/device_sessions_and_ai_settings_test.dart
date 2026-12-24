@@ -68,8 +68,15 @@ class _TestDeviceProfileRepo implements ProfileSettingsRepository {
   }) => _delegate.updateProfile(displayName: displayName);
 
   @override
-  Future<String> uploadAvatar(Uint8List imageBytes, String contentType) =>
-      _delegate.uploadAvatar(imageBytes, contentType);
+  Future<String> uploadAvatar(
+    Uint8List imageBytes,
+    String contentType, {
+    void Function(double progress, String stage)? onProgress,
+  }) => _delegate.uploadAvatar(
+    imageBytes,
+    contentType,
+    onProgress: onProgress,
+  );
 
   @override
   Future<void> removeAvatar() => _delegate.removeAvatar();

@@ -76,7 +76,6 @@ class StaleCacheStore {
   }
 
   /// Clears the fresh-launch boundary (for deterministic unit tests).
-  @visibleForTesting
   static void clearFreshLaunchBoundaryForTest() {
     _freshLaunchBoundary = null;
   }

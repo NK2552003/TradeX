@@ -284,142 +284,125 @@ class _OAuthLegalOnboardingPageState extends State<OAuthLegalOnboardingPage> {
                           ),
                         ),
                         SizedBox(height: context.sp(theme.spacing.md)),
-                        Container(
-                          padding: EdgeInsets.all(context.sp(theme.spacing.sm)),
-                          decoration: BoxDecoration(
-                            color: colors.surfaceMuted.withValues(alpha: 0.45),
-                            borderRadius: context.radius(theme.radii.md),
-                            border: Border.all(
-                              color: (termsMissing || privacyMissing)
-                                  ? colors.destructive
-                                  : colors.border,
-                              width: (termsMissing || privacyMissing)
-                                  ? theme.borders.thick
-                                  : theme.borders.hairline,
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            UiCheckbox(
+                              key: const ValueKey<String>(
+                                'oauth-accept-terms-checkbox',
+                              ),
+                              density: UiDensity.compact,
+                              value: _acceptedTerms,
+                              error: termsMissing,
+                              errorText: termsMissing
+                                  ? 'Please accept the Terms of Service.'
+                                  : null,
+                              semanticLabel: 'Accept Terms of Service',
+                              onChanged: (v) => setState(() {
+                                _acceptedTerms = v;
+                                if (_acceptedTerms && _acceptedPrivacy) {
+                                  _consentValidationTriggered = false;
+                                }
+                              }),
+                              labelWidget: Text.rich(
+                                TextSpan(
+                                  text: 'I accept the ',
+                                  style: context.uiText.caption.copyWith(
+                                    color: colors.foreground,
+                                    fontSize: context.fs(12.5),
+                                  ),
+                                  children: [
+                                    WidgetSpan(
+                                      alignment: PlaceholderAlignment.baseline,
+                                      baseline: TextBaseline.alphabetic,
+                                      child: MouseRegion(
+                                        cursor: SystemMouseCursors.click,
+                                        child: GestureDetector(
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap: () =>
+                                              _openLegalOverlay('terms'),
+                                          child: Text(
+                                            'Terms of Service',
+                                            style: context.uiText.caption
+                                                .copyWith(
+                                                  color: colors.primary,
+                                                  fontWeight: FontWeight.w600,
+                                                  fontSize: context.fs(12.5),
+                                                  decoration: TextDecoration
+                                                      .underline,
+                                                ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              UiCheckbox(
-                                key: const ValueKey<String>(
-                                  'oauth-accept-terms-checkbox',
-                                ),
-                                asCard: true,
-                                density: UiDensity.compact,
-                                value: _acceptedTerms,
-                                error: termsMissing,
-                                errorText: termsMissing
-                                    ? 'Please accept the Terms of Service.'
-                                    : null,
-                                semanticLabel: 'Accept Terms of Service',
-                                onChanged: (v) => setState(() {
-                                  _acceptedTerms = v;
-                                  if (_acceptedTerms && _acceptedPrivacy) {
-                                    _consentValidationTriggered = false;
-                                  }
-                                }),
-                                labelWidget: Text.rich(
-                                  TextSpan(
-                                    text: 'I accept the ',
-                                    style: context.uiText.caption.copyWith(
-                                      color: colors.foreground,
-                                      fontSize: context.fs(12.5),
-                                    ),
-                                    children: [
-                                      WidgetSpan(
-                                        alignment: PlaceholderAlignment.baseline,
-                                        baseline: TextBaseline.alphabetic,
-                                        child: MouseRegion(
-                                          cursor: SystemMouseCursors.click,
-                                          child: GestureDetector(
-                                            behavior: HitTestBehavior.opaque,
-                                            onTap: () =>
-                                                _openLegalOverlay('terms'),
-                                            child: Text(
-                                              'Terms of Service',
-                                              style: context.uiText.caption
-                                                  .copyWith(
-                                                    color: colors.primary,
-                                                    fontWeight: FontWeight.w600,
-                                                    fontSize: context.fs(12.5),
-                                                    decoration: TextDecoration
-                                                        .underline,
-                                                  ),
-                                            ),
+                            SizedBox(height: context.sp(theme.spacing.sm)),
+                            UiCheckbox(
+                              key: const ValueKey<String>(
+                                'oauth-accept-privacy-checkbox',
+                              ),
+                              density: UiDensity.compact,
+                              value: _acceptedPrivacy,
+                              error: privacyMissing,
+                              errorText: privacyMissing
+                                  ? 'Please accept the Privacy Policy & DPDP Act Notice.'
+                                  : null,
+                              semanticLabel:
+                                  'Accept Privacy Policy and DPDP Act Notice',
+                              onChanged: (v) => setState(() {
+                                _acceptedPrivacy = v;
+                                if (_acceptedTerms && _acceptedPrivacy) {
+                                  _consentValidationTriggered = false;
+                                }
+                              }),
+                              labelWidget: Text.rich(
+                                TextSpan(
+                                  text: 'I consent to the ',
+                                  style: context.uiText.caption.copyWith(
+                                    color: colors.foreground,
+                                    fontSize: context.fs(12.5),
+                                  ),
+                                  children: [
+                                    WidgetSpan(
+                                      alignment: PlaceholderAlignment.baseline,
+                                      baseline: TextBaseline.alphabetic,
+                                      child: MouseRegion(
+                                        cursor: SystemMouseCursors.click,
+                                        child: GestureDetector(
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap: () =>
+                                              _openLegalOverlay('privacy'),
+                                          child: Text(
+                                            'Privacy Policy',
+                                            style: context.uiText.caption
+                                                .copyWith(
+                                                  color: colors.primary,
+                                                  fontWeight: FontWeight.w600,
+                                                  fontSize: context.fs(12.5),
+                                                  decoration: TextDecoration
+                                                      .underline,
+                                                ),
                                           ),
                                         ),
                                       ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              SizedBox(height: context.sp(theme.spacing.sm)),
-                              UiCheckbox(
-                                key: const ValueKey<String>(
-                                  'oauth-accept-privacy-checkbox',
-                                ),
-                                asCard: true,
-                                density: UiDensity.compact,
-                                value: _acceptedPrivacy,
-                                error: privacyMissing,
-                                errorText: privacyMissing
-                                    ? 'Please accept the Privacy Policy & DPDP Act Notice.'
-                                    : null,
-                                semanticLabel:
-                                    'Accept Privacy Policy and DPDP Act Notice',
-                                onChanged: (v) => setState(() {
-                                  _acceptedPrivacy = v;
-                                  if (_acceptedTerms && _acceptedPrivacy) {
-                                    _consentValidationTriggered = false;
-                                  }
-                                }),
-                                labelWidget: Text.rich(
-                                  TextSpan(
-                                    text: 'I consent to the ',
-                                    style: context.uiText.caption.copyWith(
-                                      color: colors.foreground,
-                                      fontSize: context.fs(12.5),
                                     ),
-                                    children: [
-                                      WidgetSpan(
-                                        alignment: PlaceholderAlignment.baseline,
-                                        baseline: TextBaseline.alphabetic,
-                                        child: MouseRegion(
-                                          cursor: SystemMouseCursors.click,
-                                          child: GestureDetector(
-                                            behavior: HitTestBehavior.opaque,
-                                            onTap: () =>
-                                                _openLegalOverlay('privacy'),
-                                            child: Text(
-                                              'Privacy Policy',
-                                              style: context.uiText.caption
-                                                  .copyWith(
-                                                    color: colors.primary,
-                                                    fontWeight: FontWeight.w600,
-                                                    fontSize: context.fs(12.5),
-                                                    decoration: TextDecoration
-                                                        .underline,
-                                                  ),
-                                            ),
-                                          ),
-                                        ),
+                                    TextSpan(
+                                      text: ' & DPDP Act, 2023 Notice',
+                                      style: context.uiText.caption.copyWith(
+                                        color: colors.foreground,
+                                        fontSize: context.fs(12.5),
                                       ),
-                                      TextSpan(
-                                        text: ' & DPDP Act, 2023 Notice',
-                                        style: context.uiText.caption.copyWith(
-                                          color: colors.foreground,
-                                          fontSize: context.fs(12.5),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
+                                    ),
+                                  ],
                                 ),
-                                description:
-                                    'Revocable anytime in Settings → Privacy (which deletes your account).',
                               ),
-                            ],
-                          ),
+                              description:
+                                  'Revocable anytime in Settings → Privacy (which deletes your account).',
+                            ),
+                          ],
                         ),
                         SizedBox(height: context.sp(theme.spacing.lg)),
                         UiButton(

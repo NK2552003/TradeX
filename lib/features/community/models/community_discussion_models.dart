@@ -680,6 +680,7 @@ class CommunityDiscussion {
   final CommunityDiscussionStance? viewerStance;
 
   bool get isEdited => editedAt != null;
+  bool get isClosed => status == CommunityDiscussionStatus.closed;
   bool get isLocked => status == CommunityDiscussionStatus.locked;
   bool get isAnswered =>
       status == CommunityDiscussionStatus.answered || acceptedReplyId != null;

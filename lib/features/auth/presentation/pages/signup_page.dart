@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:alphajournal/core/config/customer_data_policy.dart';
 import 'package:alphajournal/core/network/request_throttler.dart';
 import 'package:alphajournal/core/privacy/legal_consent_record.dart';
 import 'package:alphajournal/core/privacy/legal_consent_repository.dart';
@@ -131,9 +132,13 @@ class _SignupPageState extends State<SignupPage> {
     });
   }
 
+  bool _isAllowedDemoEmail(String raw) =>
+      CustomerDataPolicy.allowDemo &&
+      RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(raw.toLowerCase());
+
   bool get _hasDisallowedEmailInput {
     final String raw = _emailController.text.trim();
-    if (raw.isEmpty) return false;
+    if (raw.isEmpty || _isAllowedDemoEmail(raw)) return false;
     return AuthEmailPolicy.hasDisallowedDomain(raw) ||
         (raw.contains('@') && !AuthEmailPolicy.validateGmail(raw).isValid);
   }
@@ -144,7 +149,7 @@ class _SignupPageState extends State<SignupPage> {
     }
     final String trimmed = value.trim();
     String? inlineError;
-    if (trimmed.isNotEmpty) {
+    if (trimmed.isNotEmpty && !_isAllowedDemoEmail(trimmed)) {
       if (AuthEmailPolicy.hasDisallowedDomain(trimmed)) {
         inlineError =
             'Only @gmail.com addresses are accepted. Other email providers are disabled.';
@@ -224,7 +229,7 @@ class _SignupPageState extends State<SignupPage> {
     final AuthEmailValidationResult emailCheck = AuthEmailPolicy.validateGmail(
       email,
     );
-    if (!emailCheck.isValid) {
+    if (!emailCheck.isValid && !_isAllowedDemoEmail(email)) {
       setState(() {
         _emailInlineError =
             emailCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage;
@@ -1197,55 +1202,44 @@ class _SignupPageState extends State<SignupPage> {
         _consentValidationTriggered && !_acceptedPrivacyPolicy;
     final bool hasMissing = termsMissing || privacyMissing;
 
-    return Container(
+    return Column(
       key: const ValueKey<String>('signup-legal-consent-section'),
-      padding: EdgeInsets.all(context.sp(theme.spacing.sm)),
-      decoration: BoxDecoration(
-        color: colors.surfaceMuted.withValues(alpha: 0.45),
-        borderRadius: context.radius(theme.radii.md),
-        border: Border.all(
-          color: hasMissing ? colors.destructive : colors.border,
-          width: hasMissing ? theme.borders.thick : theme.borders.hairline,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(
-                Icons.verified_user_outlined,
-                size: context.sz(16),
-                color: colors.primary,
-              ),
-              SizedBox(width: context.sp(theme.spacing.xs)),
-              Expanded(
-                child: Text(
-                  'Legal & DPDP Act, 2023 Consent',
-                  style: context.uiText.caption.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: colors.foreground,
-                  ),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(
+              Icons.verified_user_outlined,
+              size: context.sz(16),
+              color: colors.primary,
+            ),
+            SizedBox(width: context.sp(theme.spacing.xs)),
+            Expanded(
+              child: Text(
+                'Legal & DPDP Act, 2023 Consent',
+                style: context.uiText.caption.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: colors.foreground,
                 ),
               ),
-              SizedBox(width: context.sp(theme.spacing.xs)),
-              UiBadge(
-                label: (_acceptedTerms && _acceptedPrivacyPolicy)
-                    ? 'Accepted'
-                    : 'Required',
-                intent: (_acceptedTerms && _acceptedPrivacyPolicy)
-                    ? UiIntent.bullish
-                    : (hasMissing ? UiIntent.danger : UiIntent.primary),
-                size: UiSize.xs,
-                variant: UiBadgeVariant.soft,
-              ),
-            ],
-          ),
-          SizedBox(height: context.sp(theme.spacing.sm)),
-          UiCheckbox(
-            key: const ValueKey<String>('signup-accept-terms-checkbox'),
-            asCard: true,
-            density: UiDensity.compact,
+            ),
+            SizedBox(width: context.sp(theme.spacing.xs)),
+            UiBadge(
+              label: (_acceptedTerms && _acceptedPrivacyPolicy)
+                  ? 'Accepted'
+                  : 'Required',
+              intent: (_acceptedTerms && _acceptedPrivacyPolicy)
+                  ? UiIntent.bullish
+                  : (hasMissing ? UiIntent.danger : UiIntent.primary),
+              size: UiSize.xs,
+              variant: UiBadgeVariant.soft,
+            ),
+          ],
+        ),
+        SizedBox(height: context.sp(theme.spacing.sm)),
+        UiCheckbox(
+          key: const ValueKey<String>('signup-accept-terms-checkbox'),
+          density: UiDensity.compact,
             value: _acceptedTerms,
             error: termsMissing,
             errorText: termsMissing
@@ -1306,7 +1300,6 @@ class _SignupPageState extends State<SignupPage> {
           SizedBox(height: context.sp(theme.spacing.sm)),
           UiCheckbox(
             key: const ValueKey<String>('signup-accept-privacy-checkbox'),
-            asCard: true,
             density: UiDensity.compact,
             value: _acceptedPrivacyPolicy,
             error: privacyMissing,
@@ -1400,7 +1393,6 @@ class _SignupPageState extends State<SignupPage> {
             ),
           ),
         ],
-      ),
     );
   }
 

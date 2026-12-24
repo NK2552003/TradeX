@@ -119,49 +119,51 @@ class _CommunitySidebarState extends State<CommunitySidebar> {
             ),
             650,
           ),
-        if (news.isNotEmpty)
-          deferred(
-            (_) => CommunityNewsWidget(
-              items: news,
-              snapshot: widget.repository.marketSnapshot,
-              onShowMore: widget.onNewsShowMore,
+          if (news.isNotEmpty)
+            deferred(
+              (_) => CommunityNewsWidget(
+                items: news,
+                snapshot: widget.repository.marketSnapshot,
+                onShowMore: widget.onNewsShowMore,
+              ),
+              300,
             ),
-            300,
-          ),
-        if (widget.discussionsRepo != null)
-          deferred(
-            (_) => CommunityHotDiscussionsWidget(
-              discussionsRepo: widget.discussionsRepo!,
-              onDiscussionTap: widget.onDiscussionTap,
-              onViewAll: widget.onViewAllDiscussions,
+          if (widget.discussionsRepo != null)
+            deferred(
+              (_) => CommunityHotDiscussionsWidget(
+                discussionsRepo: widget.discussionsRepo!,
+                onDiscussionTap: widget.onDiscussionTap,
+                onViewAll: widget.onViewAllDiscussions,
+              ),
+              260,
             ),
-            260,
-          ),
-        if (trending.isNotEmpty)
-          deferred(
-            (_) => CommunityTrendingWidget(
-              items: trending,
-              onShowMore: widget.onExplore,
+          if (trending.isNotEmpty)
+            deferred(
+              (_) => CommunityTrendingWidget(
+                items: trending,
+                onShowMore: widget.onExplore,
+              ),
+              300,
             ),
-            300,
-          ),
-        if (widget.showWhoToFollow)
-          deferred(
-            (_) => CommunityWhoToFollowCard(
-              traders: widget.repository.suggestedTraders
-                  .where(
-                    (author) => author.id != widget.repository.currentAuthor.id,
-                  )
-                  .toList(),
-              onFollow: (author) => widget.onFollow?.call(author),
-              onAuthorTap: widget.onAuthorTap,
-              onShowMore: widget.onShowMore,
+          if (widget.showWhoToFollow)
+            deferred(
+              (_) => CommunityWhoToFollowCard(
+                traders: widget.repository.suggestedTraders
+                    .where(
+                      (author) =>
+                          author.id != widget.repository.currentAuthor.id,
+                    )
+                    .toList(),
+                knownAuthors: widget.repository.allKnownAuthors,
+                onFollow: (author) => widget.onFollow?.call(author),
+                onAuthorTap: widget.onAuthorTap,
+                onShowMore: widget.onShowMore,
+              ),
+              300,
             ),
-            300,
-          ),
-        deferred((_) => const CommunityDisclaimerCard(), 200),
-        deferred((_) => const CommunityFooterLinks(), 80),
-      ],
+          deferred((_) => const CommunityDisclaimerCard(), 200),
+          deferred((_) => const CommunityFooterLinks(), 80),
+        ],
       ),
     );
   }
@@ -399,16 +401,13 @@ class CommunityNewsWidget extends StatelessWidget {
     final UiTheme theme = context.ui;
     final seenHeadlines = <String>{};
     final List<CommunityNewsItem> visibleItems =
-        items
-            .where((CommunityNewsItem item) {
-              final key = item.headline.trim().toLowerCase();
-              return key.isNotEmpty && seenHeadlines.add(key);
-            })
-            .toList()
-          ..sort(
-            (CommunityNewsItem a, CommunityNewsItem b) =>
-                b.publishedAt.compareTo(a.publishedAt),
-          );
+        items.where((CommunityNewsItem item) {
+          final key = item.headline.trim().toLowerCase();
+          return key.isNotEmpty && seenHeadlines.add(key);
+        }).toList()..sort(
+          (CommunityNewsItem a, CommunityNewsItem b) =>
+              b.publishedAt.compareTo(a.publishedAt),
+        );
     if (visibleItems.isEmpty) return const SizedBox.shrink();
 
     final bool isLatestBatchToday = AppTokens.isSameDay(
@@ -659,11 +658,13 @@ class CommunityWhoToFollowCard extends StatelessWidget {
     super.key,
     required this.traders,
     required this.onFollow,
+    this.knownAuthors = const <CommunityAuthor>[],
     this.onAuthorTap,
     this.onShowMore,
   });
 
   final List<CommunityAuthor> traders;
+  final List<CommunityAuthor> knownAuthors;
   final ValueChanged<CommunityAuthor> onFollow;
   final ValueChanged<CommunityAuthor>? onAuthorTap;
   final VoidCallback? onShowMore;
@@ -689,6 +690,7 @@ class CommunityWhoToFollowCard extends StatelessWidget {
               ),
             CommunityTraderRow(
               trader: traders[i],
+              knownAuthors: knownAuthors,
               showBio: true,
               outlinedFollowButton: true,
               onTap: () => onAuthorTap?.call(traders[i]),
@@ -767,9 +769,7 @@ class _CommunityPushNotificationsCardState
           ? 'Notifications are unavailable on this device platform.'
           : 'Push notifications require HTTPS and a supported browser.';
     }
-    return raw.isEmpty
-        ? 'Could not update device notification status.'
-        : raw;
+    return raw.isEmpty ? 'Could not update device notification status.' : raw;
   }
 
   Future<void> _enable() async {
@@ -1066,14 +1066,18 @@ class CommunityHotDiscussionsWidget extends StatelessWidget {
                       children: <Widget>[
                         Row(
                           children: <Widget>[
-                            Text(
-                              '${hot[i].topicEmoji} ${hot[i].topicName}',
-                              style: tileCtx.uiText.caption.copyWith(
-                                color: colors.foregroundSubtle,
-                                fontWeight: FontWeight.w600,
+                            Expanded(
+                              child: Text(
+                                '${hot[i].topicEmoji} ${hot[i].topicName}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: tileCtx.uiText.caption.copyWith(
+                                  color: colors.foregroundSubtle,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
-                            const Spacer(),
+                            SizedBox(width: tileCtx.sp(6)),
                             Text(
                               '▲ ${hot[i].upvotesCount} · ${hot[i].repliesCount}',
                               style: tileCtx.uiText.caption.copyWith(

@@ -130,8 +130,15 @@ class _FakeProfileSecurityRepository implements ProfileSettingsRepository {
   }) async {}
 
   @override
-  Future<String> uploadAvatar(Uint8List imageBytes, String contentType) =>
-      _delegate.uploadAvatar(imageBytes, contentType);
+  Future<String> uploadAvatar(
+    Uint8List imageBytes,
+    String contentType, {
+    void Function(double progress, String stage)? onProgress,
+  }) => _delegate.uploadAvatar(
+    imageBytes,
+    contentType,
+    onProgress: onProgress,
+  );
 
   @override
   Future<void> removeAvatar() => _delegate.removeAvatar();
@@ -430,7 +437,10 @@ void main() {
         expect(followBtn, findsOneWidget);
         await tester.tap(followBtn);
         await tester.pumpAndSettle();
-        expect(find.byTooltip('Following @quant_alpha'), findsOneWidget);
+        expect(
+          find.byTooltip('Following @quant_alpha — tap to unfollow'),
+          findsOneWidget,
+        );
       },
     );
   });

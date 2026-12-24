@@ -245,6 +245,14 @@ class SupabaseAuthBackendService implements AuthRepository {
     final cleanEmail = email.trim().toLowerCase();
     final rawHandle = cleanHandle.replaceAll('@', '').toLowerCase();
 
+    // Admin identities are provisioned privately and can only sign in.
+    if (role == UserRole.userAdmin) {
+      return AuthResult.failure(
+        'Administrator accounts are provisioned privately. Use Admin sign in.',
+        errorCode: 'admin_signup_disabled',
+      );
+    }
+
     // 2. Input Validation Rules — strict @gmail.com-only policy runs BEFORE any
     //    network, OTP, or database write so non-Gmail addresses are blocked with
     //    zero outbound traffic and zero DB rows created.
@@ -264,14 +272,6 @@ class SupabaseAuthBackendService implements AuthRepository {
     }
     if (password.length < 8) {
       return AuthResult.failure('Password must be at least 8 characters long.');
-    }
-
-    // Admin identities are provisioned privately and can only sign in.
-    if (role == UserRole.userAdmin) {
-      return AuthResult.failure(
-        'Administrator accounts are provisioned privately. Use Admin sign in.',
-        errorCode: 'admin_signup_disabled',
-      );
     }
 
     // DPDP Act, 2023 Section 6: explicit affirmative consent is mandatory.
@@ -568,10 +568,15 @@ class SupabaseAuthBackendService implements AuthRepository {
 
     final AuthEmailValidationResult identifierCheck =
         AuthEmailPolicy.validateLoginIdentifier(cleanInput);
-    if (!identifierCheck.isValid) {
+    if (!identifierCheck.isValid && role == UserRole.customer) {
       return AuthResult.failure(
         identifierCheck.errorMessage ?? AuthEmailPolicy.gmailOnlyMessage,
         errorCode: identifierCheck.errorCode,
+      );
+    }
+    if (cleanInput.isEmpty) {
+      return AuthResult.failure(
+        'Enter your @gmail.com address or Handler ID (@handle).',
       );
     }
     if (password.isEmpty) {
@@ -612,7 +617,8 @@ class SupabaseAuthBackendService implements AuthRepository {
         errorCode: 'invalid_admin_key',
       );
     }
-    const String signInThrottleKey = 'auth:signin';
+    final String signInThrottleKey =
+        'auth:signin:${role.name}:${cleanInput.toLowerCase()}';
     final ThrottleDecision signInDecision = ActionThrottleGuard.shared.check(
       signInThrottleKey,
       maxRequests: 6,
