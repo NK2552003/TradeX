@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-24T05:45:51+00:00",
+  "generated_at": "2026-12-24T07:27:45+00:00",
   "release_notes_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.11",
   "platforms": {
     "web": {
@@ -10,7 +10,7 @@
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
       "update_url": "https://app.alphajournal.in",
-      "summary": "AlphaJournal web updates are applied automatically on fresh opens by securely reloading the latest deployed build.",
+      "summary": "AlphaJournal web updates are applied by securely reloading the latest deployed build.",
       "channel": "beta",
       "prerelease": true,
       "release_tag": "v1.0.0-beta.11",
@@ -59,7 +59,7 @@
       "latest_build_number": 12,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.10",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.11",
       "summary": "Download the latest AlphaJournal iOS beta archive (.ipa) or release notes from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
@@ -72,7 +72,7 @@
       "latest_build_number": 12,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-macos-universal.dmg",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.11",
       "summary": "Download the latest AlphaJournal macOS beta disk image (.dmg) or portable .zip from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
@@ -109,7 +109,7 @@
       "latest_build_number": 12,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-windows-x64-portable.zip",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.11",
       "summary": "Download the latest AlphaJournal Windows beta installer (.exe), portable .zip, or .msix from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
@@ -146,7 +146,7 @@
       "latest_build_number": 12,
       "minimum_supported_version": "1.0.0-beta",
       "minimum_build_number": 1,
-      "update_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.5/AlphaJournal-1.0.0-beta.5-linux-x64.AppImage",
+      "update_url": "https://github.com/NK2552003/TradeX/releases/tag/v1.0.0-beta.11",
       "summary": "Download the latest AlphaJournal Linux beta package (.AppImage, .deb, .rpm, or .tar.gz) from GitHub Releases.",
       "channel": "beta",
       "prerelease": true,
@@ -206,11 +206,11 @@
   "web_release_notes_url": "https://alphajournal.in/help/release-notes",
   "checksums_url": "https://github.com/NK2552003/TradeX/releases/download/v1.0.0-beta.11/SHA256SUMS.txt",
   "changes": [
-    "Resilient Image Uploads Across Every Surface: Fixed Web revoked blob: URL errors by reading image bytes directly into memory via AppImagePicker with magic-byte header & size validation, live staged upload progress, automatic compression/WebP fallback, and owner-scoped Storage RLS across all buckets.",
-    "7-Day Unpaid Verified Badge Revocation & Billing Alerts: Shortened unpaid verified badge removal to 7 days past expiry in both app and PostgreSQL (preserving Admin and Partner role badges), with 5-day expiry reminders, 48-hour final grace warnings, and deduplicated Focus-Mode-exempt billing notifications routed straight to Billing Settings.",
-    "Mutual-Follow Connections & Profile Header Polish: Added a dedicated Followers & Following screen strictly gated to mutual followers on client and server, live staged avatar upload progress, flush profile header capsule alignment, and accurate Desk Superadmin & Official Partner identity badges.",
-    "YouTube-Style Bell | Following Split Pill & Full-Row Notification Taps: Unified follower alert bells and Following status into AppFollowBellSplitButton (compact icon-only on mobile with Unfollow inside the alert sheet) and upgraded Notification Center tiles with full-width hit targets and instant actor/discussion/post routing.",
-    "Strategy-Linked Topic Discussions & Author Lifecycle Controls: Launch Community Discussion Topics directly from your own Strategies, edit full thread metadata, and toggle Open/Closed thread status as author while keeping moderator-locked threads protected server-side.",
-    "Version 1.0.0-beta.11+12 & Private Migration Split: Bumped canonical version to 1.0.0-beta.11+12 (Android versionCode 12), moved confidential forward-only Supabase SQL migrations to alphajournal-private, and refreshed the product README landing page."
+    "Combined Notification Bell + Following Split Pill (AppFollowBellSplitButton): Unified the follower notification bell and Following/Subscribed control into a single...",
+    "Strategy-Linked Topic Discussions & Author Lifecycle Controls: Added CommunityCreateTopicDialog (From My Strategy | Custom Topic) so traders can launch Community Discussion...",
+    "Dedicated Mutual-Follow Followers & Following Screen (TraderConnectionsPage): Tapping Followers or Following on any profile now opens a dedicated connections screen displaying...",
+    "Upgraded Subscription Lifecycle Notifications (Billing Inbox Filter & Focus Mode Bypass): Added subscriptionExpiringSoon and subscriptionBadgeRevoked notification types, a...",
+    "Expanded Regression & Security Test Suites: Added unit, widget, and backend security tests across test/features/community/community_ux_and_badge_policy_test.dart...",
+    "Shortened Unpaid Verified Badge Removal Grace Period (30 Days → 7 Days): Updated both client SubscriptionBadgePolicy and server SQL..."
   ]
 }
